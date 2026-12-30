@@ -156,7 +156,8 @@ async function start() {
   };
   const retryHistory = button("Retry", () => { clearHistory(); own.retry(); }, { class: "btn" });
   const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
-  shell.notices.append(historyNotice, historyLive);
+  shell.notices.append(historyNotice);
+  shell.notices.after(historyLive);
   const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
     if (!status) return clearHistory();
     if (status.cause) { clearHistory(false); return showHistory(status); }
@@ -325,7 +326,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
-        watchReads(context, () => signer.signing > 0);
+        watchReads(context, shell.notices, () => signer.signing > 0);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -426,7 +427,7 @@ async function start() {
         );
         return;
       }
-      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0, page !== recentPage);
+      if (readingPages.has(page)) watchReads(context, shell.notices, () => signer.signing > 0, page !== recentPage);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {

@@ -118,17 +118,22 @@ export function buildShell(
   const keepVisible = () => {
     const active = document.activeElement;
     if (!notices.offsetHeight || !active || !root.contains(active) || notices.contains(active) ||
-        active.closest(".page-status, dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
+        active.closest("dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
     const { top, bottom } = active.getBoundingClientRect();
     const overlap = bottom - notices.getBoundingClientRect().top;
-    if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
+    if (overlap > 0 && top > 0 && top < innerHeight) scrollBy(0, Math.min(top, overlap));
   };
-  new ResizeObserver(() => {
-    const next = notices.offsetHeight;
+  let noticeHeight = 0;
+  const syncNotices = () => {
+    const next = getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0;
+    if (next === noticeHeight) return;
     if (next) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
     else document.documentElement.style.removeProperty("--shell-notices");
-  }).observe(notices);
-  new MutationObserver(keepVisible).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    if (next > noticeHeight) keepVisible();
+    noticeHeight = next;
+  };
+  new ResizeObserver(syncNotices).observe(notices);
+  matchMedia("(max-height: 16em)").addEventListener("change", syncNotices);
   root.addEventListener("focusin", () => requestAnimationFrame(keepVisible));
   const showRediscovery = async (identity = session.identity) => {
     if (!session.storageAvailable || !identity) return;

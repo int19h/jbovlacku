@@ -1324,11 +1324,6 @@ async function watchHistoryLayoutAndSpeech(page: Page) {
       attributes: true,
       attributeFilter: ["hidden", "style", "class"],
     });
-    const tick = () => {
-      sample();
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
   });
 }
 
@@ -1354,11 +1349,13 @@ test("a short signing-history read shows nothing and moves nothing", async ({
       },
     });
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   await page.goto("/trust");
   await expect(
     page.getByText("Nobody yet.", { exact: false }).first(),
   ).toBeVisible();
-  await page.waitForTimeout(150);
+  await page.clock.runFor(1500);
   const watch = await page.evaluate(() => (window as any).historyWatch);
   expect(watch.shown).toBe(0);
   expect(watch.live).toEqual([]);
@@ -1393,6 +1390,8 @@ test("a long signing-history read waits one second, speaks once, and moves nothi
       },
     });
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   const secondPage = page.waitForRequest(
     (request) =>
       request.url().includes("/activity?") &&
@@ -1401,12 +1400,14 @@ test("a long signing-history read waits one second, speaks once, and moves nothi
   await page.goto("/trust");
   await secondPage;
   const notice = page.getByRole("region", { name: "Signing history" });
-  // Within the first second, the notice stays hidden.
-  await expect(notice).toBeHidden();
   const radio = page.getByRole("radio", { name: "Mine: site view + my choices" });
   await expect(radio).toBeVisible();
   const radioTopBefore = (await radio.boundingBox())!.y;
-  await expect(notice).toBeVisible({ timeout: 3000 });
+  // At 999 ms the notice is still hidden; at 1000 ms it appears.
+  await page.clock.runFor(999);
+  await expect(notice).toBeHidden();
+  await page.clock.runFor(1);
+  await expect(notice).toBeVisible();
   await expect(notice).toContainText(
     "Loading your signing history. Saved 1 record.",
   );
@@ -1440,11 +1441,9 @@ test("a signing-history read that stops within one second shows its cause and Re
   const { identity, head, pages } = await seedSelectedHistory(page, 98, 2);
   await watchHistoryLayoutAndSpeech(page);
   let fail = true;
-  let readStarted = 0;
-  await page.route("**/api/v1/identity-heads/**", (route) => {
-    if (!readStarted) readStarted = Date.now();
-    return route.fulfill({ json: { snapshot, identity, heads: [head], next: null } });
-  });
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
   await page.route("**/api/v1/identities/**/activity?**", async (route) => {
     const after = new URL(route.request().url()).searchParams.get("after");
     if (after && fail)
@@ -1464,12 +1463,12 @@ test("a signing-history read that stops within one second shows its cause and Re
       },
     });
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   await page.goto("/trust");
   const notice = page.getByRole("region", { name: "Signing history" });
+  // Stopped notice appears at 0 ms while the browser clock is paused.
   await expect(notice).toBeVisible();
-  const elapsed = Date.now() - readStarted;
-  expect(readStarted).toBeGreaterThan(0);
-  expect(elapsed).toBeLessThan(950);
   await expect(notice).toContainText("History load stopped. Saved 1 record.");
   await expect(notice).toContainText("History server temporarily unavailable.");
   await expect(notice.getByRole("button", { name: "Retry" })).toBeVisible();
@@ -1486,6 +1485,8 @@ test("a signing-history read that stops within one second shows its cause and Re
   await expect(
     page.getByText("Nobody yet.", { exact: false }).first(),
   ).toBeVisible();
+  await page.clock.runFor(1500);
+  await expect(notice).toBeHidden();
   const watchAfter = await page.evaluate(() => (window as any).historyWatch);
   expect(watchAfter.tops).toHaveLength(1);
 });
@@ -1514,12 +1515,21 @@ test("a press near the top of Trust succeeds while the signing-history notice co
       },
     });
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const secondPage = page.waitForRequest(
+    (request) =>
+      request.url().includes("/activity?") &&
+      new URL(request.url()).searchParams.get("after") === pages[0].id,
+  );
   await page.goto("/trust");
+  await secondPage;
   const notice = page.getByRole("region", { name: "Signing history" });
   const radio = page.getByRole("radio", { name: "Mine: site view + my choices" });
   await expect(radio).toBeVisible();
   await expect(radio).not.toBeChecked();
-  await expect(notice).toBeVisible({ timeout: 3000 });
+  await page.clock.runFor(1000);
+  await expect(notice).toBeVisible();
   const before = (await radio.boundingBox())!;
   await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
   await page.mouse.down();
@@ -1651,9 +1661,313 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
   await page.setViewportSize({ width: 390, height: 240 });
   await expect(async () => {
     const mBox = await box(page.locator("main"));
-    const pBox = await box(pageNotice);
     const hBox = await box(historyNotice);
-    expect(mBox.y + mBox.height).toBeLessThanOrEqual(pBox.y + 1);
-    expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
+    const pBox = await box(pageNotice);
+    expect(mBox.y + mBox.height).toBeLessThanOrEqual(hBox.y + 1);
+    expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
   }).toPass({ timeout: 2000 });
+});
+
+test("three bottom notices keep half the viewport free, keep buttons reachable, and keep status on screen", async ({
+  page,
+  browserName,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 101, 2);
+  await page.evaluate(
+    async ({ identity, id }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("keys", `discarded:${id}`, {
+        id,
+        identity,
+        discardedAt: "2026-12-29T00:00:00.000Z",
+      });
+    },
+    { identity, id: pages[0].id },
+  );
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    if (after)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "History server busy." },
+      });
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [pages[0]],
+        next: pages[0].id,
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/(?:manifest|words\/)/, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "retry-after": "30" },
+      json: {
+        code: "starting",
+        message: "The server is starting. Try again soon.",
+        event: null,
+        field: null,
+      },
+    }),
+  );
+  await page.goto("/search?q=e&lang=en");
+  const hits = page.locator("main article.hit");
+  await expect(hits.nth(3)).toBeVisible();
+  const recovered = page.getByRole("region", {
+    name: "Rediscovered public record",
+    exact: true,
+  });
+  const historyNotice = page.getByRole("region", { name: "Signing history" });
+  const pageNotice = page.getByRole("region", { name: "Page status" });
+  await expect(recovered).toBeVisible();
+  await expect(historyNotice).toBeVisible();
+  await expect(pageNotice).toContainText("The server is starting.");
+  const statusToast = page.locator("#app > .status");
+  await statusToast.evaluate((node) => {
+    node.textContent = "The server is ready. This page reads again.";
+  });
+  const measureFixedStack = () =>
+    page.evaluate(() => {
+      const fixed = [
+        ...document.querySelectorAll<HTMLElement>(".shell-notices, .page-status"),
+      ].filter(
+        (el) =>
+          getComputedStyle(el).position === "fixed" &&
+          el.getBoundingClientRect().height > 0,
+      );
+      const top = fixed.length
+        ? Math.min(...fixed.map((el) => el.getBoundingClientRect().top))
+        : innerHeight;
+      const status = document.querySelector<HTMLElement>("#app > .status")!.getBoundingClientRect();
+      return {
+        fixedCount: fixed.length,
+        freeTop: top,
+        half: innerHeight / 2,
+        statusTop: status.top,
+        statusBottom: status.bottom,
+        innerHeight,
+        overflow:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+      };
+    });
+  const checkReachable = async (
+    label: string,
+    region: ReturnType<Page["getByRole"]>,
+  ) => {
+    const btn = region.getByRole("button", { name: label, exact: true });
+    await btn.focus();
+    await expect(btn).toBeFocused();
+    await expect(async () => {
+      const hit = await btn.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const cx = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1);
+        const cy = Math.min(Math.max(rect.top + rect.height / 2, 1), innerHeight - 1);
+        const topEl = document.elementFromPoint(cx, cy);
+        return {
+          inView:
+            rect.top >= -1 &&
+            rect.bottom <= innerHeight + 1 &&
+            rect.height > 0,
+          hit: Boolean(topEl && (topEl === el || el.contains(topEl))),
+        };
+      });
+      expect(hit).toEqual({ inView: true, hit: true });
+    }).toPass({ timeout: 2000 });
+  };
+  const doubledCss =
+    "html { font-size: 32px } .page-status, .shell-notice, .status { font-size: 28px }";
+  // 1) 390 x 844 with doubled text: at least half the window stays free, status stays on screen, every button reachable.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const styleTag = await page.addStyleTag({ content: doubledCss });
+  await expect(async () => {
+    const m = await measureFixedStack();
+    expect(m.freeTop).toBeGreaterThanOrEqual(m.half - 1);
+    expect(m.statusTop).toBeGreaterThanOrEqual(0);
+    expect(m.statusBottom).toBeLessThanOrEqual(m.freeTop + 1);
+    expect(m.overflow).toBe(false);
+  }).toPass({ timeout: 2000 });
+  if (process.env.JVC_HISTORY_SCREENSHOTS && browserName === "chromium") {
+    await page.screenshot({
+      path: `${process.env.JVC_HISTORY_SCREENSHOTS}/three-notices-390x844-doubled.png`,
+    });
+  }
+  await checkReachable("Dismiss", recovered);
+  await checkReachable("Retry", historyNotice);
+  await checkReachable("Retry reading", pageNotice);
+  await checkReachable("Close notice", pageNotice);
+
+  // 2) 390 x 400 with doubled text (open keyboard + doubled text).
+  await page.setViewportSize({ width: 390, height: 400 });
+  await page.evaluate(() => {
+    document.querySelector(".shell-notices")!.scrollTop = 0;
+  });
+  await expect(async () => {
+    const m = await measureFixedStack();
+    expect(m.freeTop).toBeGreaterThanOrEqual(m.half - 1);
+    expect(m.statusTop).toBeGreaterThanOrEqual(0);
+    expect(m.statusBottom).toBeLessThanOrEqual(m.freeTop + 1);
+    expect(m.overflow).toBe(false);
+  }).toPass({ timeout: 2000 });
+  if (process.env.JVC_HISTORY_SCREENSHOTS && browserName === "chromium") {
+    await page.screenshot({
+      path: `${process.env.JVC_HISTORY_SCREENSHOTS}/three-notices-390x400.png`,
+    });
+  }
+  await checkReachable("Dismiss", recovered);
+  await checkReachable("Retry", historyNotice);
+  await checkReachable("Close notice", pageNotice);
+  await styleTag.evaluate((node) => node.parentNode?.removeChild(node));
+
+  // 3) 195 x 350 (browser 200% zoom).
+  await page.setViewportSize({ width: 195, height: 350 });
+  await expect(async () => {
+    const m = await measureFixedStack();
+    expect(m.freeTop).toBeGreaterThanOrEqual(m.half - 1);
+    expect(m.statusTop).toBeGreaterThanOrEqual(0);
+    expect(m.statusBottom).toBeLessThanOrEqual(m.freeTop + 1);
+    expect(m.overflow).toBe(false);
+  }).toPass({ timeout: 2000 });
+  await checkReachable("Dismiss", recovered);
+  await checkReachable("Retry", historyNotice);
+  await checkReachable("Close notice", pageNotice);
+
+  // 4) 390 x 240 (open keyboard, too low for fixed notices): notices stand in flow, zero reserved padding, status on screen.
+  await page.setViewportSize({ width: 390, height: 240 });
+  await expect(async () => {
+    const state = await page.evaluate(() => {
+      const notices = document.querySelector<HTMLElement>(".shell-notices")!;
+      const appStyle = getComputedStyle(document.querySelector("#app")!);
+      const htmlStyle = getComputedStyle(document.documentElement);
+      const status = document
+        .querySelector<HTMLElement>("#app > .status")!
+        .getBoundingClientRect();
+      return {
+        position: getComputedStyle(notices).position,
+        appPad: parseFloat(appStyle.paddingBottom) || 0,
+        scrollPad: parseFloat(htmlStyle.scrollPaddingBottom) || 0,
+        statusTop: status.top,
+        statusBottom: status.bottom,
+        innerHeight,
+      };
+    });
+    expect(state.position).toBe("static");
+    expect(state.appPad).toBe(0);
+    expect(state.scrollPad).toBe(0);
+    expect(state.statusTop).toBeGreaterThanOrEqual(0);
+    expect(state.statusBottom).toBeLessThanOrEqual(state.innerHeight + 1);
+  }).toPass({ timeout: 2000 });
+
+  // 5) 1280 x 800 (desktop).
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(async () => {
+    const m = await measureFixedStack();
+    expect(m.freeTop).toBeGreaterThanOrEqual(m.half - 1);
+    expect(m.statusTop).toBeGreaterThanOrEqual(0);
+    expect(m.statusBottom).toBeLessThanOrEqual(m.freeTop + 1);
+    expect(m.overflow).toBe(false);
+  }).toPass({ timeout: 2000 });
+  if (process.env.JVC_HISTORY_SCREENSHOTS && browserName === "chromium") {
+    await page.screenshot({
+      path: `${process.env.JVC_HISTORY_SCREENSHOTS}/three-notices-1280.png`,
+    });
+  }
+});
+
+test("shrinking or hiding a bottom notice or changing root style never scrolls the page", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 102, 2);
+  let fail = true;
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    if (after && fail)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "History server busy." },
+      });
+    const index = after ? 1 : 0;
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [item],
+        next: index === 0 ? item.id : null,
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/(?:manifest|words\/)/, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "retry-after": "30" },
+      json: {
+        code: "starting",
+        message: "The server is starting. Try again soon.",
+        event: null,
+        field: null,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/search?q=e&lang=en");
+  const hits = page.locator("main article.hit");
+  await expect(hits.nth(3)).toBeVisible();
+  const historyNotice = page.getByRole("region", { name: "Signing history" });
+  const pageNotice = page.getByRole("region", { name: "Page status" });
+  await expect(historyNotice).toBeVisible();
+  await expect(pageNotice).toContainText("The server is starting.");
+  // Focus a link lower in main, then scroll back to the top while keeping focus there.
+  await hits.last().locator(".hw").focus();
+  await page.evaluate(() => scrollTo(0, 0));
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  // Changing another root style property (like overflowAnchor from page update) must not scroll.
+  await page.evaluate(async () => {
+    document.documentElement.style.overflowAnchor = "none";
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  // Shrinking the bottom notices (closing page status) must not scroll.
+  await page.evaluate(() => {
+    const close = document.querySelector<HTMLButtonElement>(
+      '.page-status button:last-of-type',
+    );
+    close?.click();
+  });
+  await expect(pageNotice).toHaveCount(0);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  // Hiding the remaining signing-history notice must not scroll.
+  fail = false;
+  await page.evaluate(() => {
+    const retry = document.querySelector<HTMLButtonElement>(
+      'section[aria-label="Signing history"] button',
+    );
+    retry?.click();
+  });
+  await expect(historyNotice).toBeHidden();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  expect(await page.evaluate(() => scrollY)).toBe(0);
 });
