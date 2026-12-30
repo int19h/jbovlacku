@@ -131,7 +131,7 @@ The search page uses one box and separate Lojban word, definition, and optional 
 Each group has its own pages and show all action. Known complete dictionary spellings put word matches first. Other queries put definitions first.
 Pause periods, commas, and the `h` apostrophe alias count as the same complete dictionary spellings.
 
-Version 2 packages store their ordering view once, with a status per entry. Older packages without evidence ask for a refresh.
+Version 3 packages store their ordering view once, with a status per entry. Older formats require a fresh download in Settings. A failed refresh leaves the saved package usable.
 A chosen view that differs from the package view keeps Definitions first and explains that limit without asking for another download.
 
 Meaning search uses inline consent for the named provider and scope. It stays absent when AI is off or the service is unavailable.
@@ -152,7 +152,8 @@ One screen-reader count region announces lexical groups in displayed order. Loca
 A settled meaning update includes those lexical counts before its meaning count. Smaller group headings show their counts on the same line.
 Each expansion preserves keyboard focus. Search cards keep votes beside attribution and omit reviewer disclosures.
 Word pages fold snapshot and view IDs into Source and scores. In the site view the disclosure also holds the local score comparison. Reading language lists show names and omit the test tag unless it is active.
-Downloaded search packages permit local search without a request for each query. Version 2 packages carry authors, notes, and rafsi for result rows.
+Downloaded search packages permit local search without a request for each query. Version 3 packages carry authors, notes and rafsi for result rows.
+They store the exact spelling and the glosses of each permitted place conversion. Search still matches stored definitions only.
 A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. Package manifests carry `Cache-Control: no-store`, and each part remains available for at least 60 minutes after the server last served a manifest that names it. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
 
 Local and server search share TypeScript morphology and match ranking. Compound cmavo match exact component sequences, contiguous runs, and ordered subsequences.
@@ -193,7 +194,7 @@ Meaning retrieval and rafsi claim previews use literal search. Natural-language 
 Patterns return headword matches before retained rafsi matches, with normalized spelling order and a final word-ID tie break and the usual "Show all" behavior.
 
 The rafsi page accepts the same patterns and keeps each matched assignment separate.
-Version 1 packages expose headword patterns only. Version 2 packages supply bounded rafsi metadata.
+Version 3 packages supply bounded rafsi metadata.
 The shared engine caps compilation, per-candidate work, and total work by compiled state count.
 
 Node reuses two initialized workers and starts each task deadline after initialization.
@@ -429,7 +430,7 @@ The editor reads version 2 drafts. If it cannot open a draft, it explains why an
 ### Word forms, lujvo, and gismu
 
 The lujvo builder says whether a candidate spelling is taken in the local package and on the server.
-The rafsi page lists known assignments across words from version 2 packages, and the claim page signs a claim with its pair blessing.
+The rafsi page lists known assignments across words from version 3 packages, and the claim page signs a claim with its pair blessing.
 New submissions of own text in the wizard, rafsi claim preview, profile preview, and abuse-report preview show the shared linked CC0 1.0 notice before signing without a checkbox. Judgments, trust choices, and account links show no CC0 notice.
 The lujvo builder offers short rafsi, gismu stems, whole gismu, whole-word parts under the extended profile, locks, CLL scores, recovered parts, and every competing rafsi claim from the local package.
 Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, ignores repeated events from a held key, and announces when several words match.
