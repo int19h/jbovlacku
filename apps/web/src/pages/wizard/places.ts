@@ -1152,7 +1152,7 @@ export async function placesPage(
       );
       if (aiRecord)
         reason.append(
-          button("How the assistant decided", () => inferenceLog(aiRecord), {
+          button("How the assistant decided", () => inferenceLog(aiRecord, draft), {
             class: "btn btn-quiet small",
           }),
         );

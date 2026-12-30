@@ -12,6 +12,7 @@ import {
   PASSPHRASE,
   press,
   presses,
+  settledPerson,
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
@@ -64,6 +65,8 @@ const savedHere = /signed and saved here|Signed and saved here/;
 const unknown = "Your judgment is unknown here";
 const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
 const openTrust = async (page: Page) => {
+  if (await page.locator('ol[aria-label="Recent activity"]').count())
+    await settledPerson(page);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await expect(
     page.getByRole("heading", { name: "Site view", exact: true }),
@@ -710,7 +713,7 @@ test("offline Undo keeps the other known public trust row visible", async ({
   await createIdentity(page);
   await publicTrust(page, trustSubject());
   await publicTrust(page, trustSubject(), false);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toHaveCount(2);
   await context.setOffline(true);
@@ -795,7 +798,7 @@ test("Undo refuses a stale public trust row when its subject changed keys", asyn
     await endorseCukta(subjectPage, fixture().definitions.cukta1);
     await createIdentity(page);
     await publicTrust(page, original.identity);
-    await page.getByRole("link", { name: /^Trust:/ }).click();
+    await openTrust(page);
     const undo = page.getByRole("button", { name: "Undo", exact: true });
     await expect(undo).toHaveCount(1);
 

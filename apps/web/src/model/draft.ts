@@ -1905,7 +1905,7 @@ export function retainedNullPronunciations(
   });
 }
 /** Builds the signed body from the draft and lists every problem. */
-export function draftToBody(input: Draft): {
+export function draftToBody(input: Draft, sourceNumbers?: number[]): {
   body: DefinitionBody | null;
   problems: DraftProblem[];
   wordId: string | null;
@@ -2187,12 +2187,13 @@ export function draftToBody(input: Draft): {
     });
   const sources: SourceReference[] = [];
   draft.sources.forEach((s, i) => {
+    const number = sourceNumbers?.[i] ?? i + 1;
     if (!s.fromParent && !s.label.trim()) {
       if (s.url || s.event || s.locator)
         problems.push({
           field: "sources",
-          row: `Source ${i + 1} label`,
-          message: `Complete source ${i + 1} or remove it.`,
+          row: `Source ${number} label`,
+          message: `Complete source ${number} or remove it.`,
           blocking: true,
         });
       return;

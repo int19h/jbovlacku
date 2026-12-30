@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { corePath } from "./helpers.ts";
+import { corePath, settledWord } from "./helpers.ts";
 
 const DEFAULT_PUBLIC_REPO = "https://github.com/int19h/jbovlacku";
 
@@ -89,6 +89,7 @@ test("first visit to a word page or the start page reaches the operator source t
       }
       const page = await context.newPage();
       await page.goto(firstPath);
+      if (firstPath === "/word/cukta") await settledWord(page);
       const footerSource = page
         .locator("footer")
         .getByRole("link", { name: "Source", exact: true });

@@ -18,6 +18,8 @@ before(async () =>
 );
 
 const row = (): GismuRowState => ({
+  id: "row-en",
+  aiNoteGroup: [],
   language: "en",
   name: "English",
   word: "book",

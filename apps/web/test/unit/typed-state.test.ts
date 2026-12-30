@@ -360,8 +360,7 @@ function acceptSuggestion(draft: Draft, result: Suggestion) {
   const after = structuredClone(draft);
   return {
     key: "lujvo",
-    before,
-    after,
+    before: { lujvo: before.lujvo },
     patches: undoPatches(before, after),
   } as AssistanceRecord;
 }
@@ -566,8 +565,8 @@ test("source Undo after default interpretation preserves later evidence and sign
   const after = structuredClone(draft);
   const record = {
     key: "source-source-en",
-    before,
-    after,
+    before: { gismu: before.gismu },
+    after: { gismu: after.gismu },
     patches: undoPatches(before, after),
   } as AssistanceRecord;
   draft = normalizeDraft(structuredClone(draft));
@@ -976,8 +975,8 @@ test("gismu source apply and conditional Undo preserve headword and evidence bin
     const after = structuredClone(draft);
     const record = {
       key: "source-source-en",
-      before,
-      after,
+      before: { gismu: before.gismu },
+      after: { gismu: after.gismu },
       patches: undoPatches(before, after),
     } as AssistanceRecord;
     assert.equal(draft.spelling, "CUKTA");
@@ -1094,8 +1093,7 @@ test("Undo keeps typed spelling and origin together after later headword edits",
     prepareLujvoBuilder(draft, cached);
     restorePatches(draft, {
       key: "lujvo",
-      before,
-      after,
+      before: { lujvo: before.lujvo },
       patches: undoPatches(before, after),
     } as AssistanceRecord);
     assert.equal(Boolean(draft.lujvo?.typed), Boolean(draft.lujvo?.typedOrigin));
@@ -1826,8 +1824,8 @@ test("random production event sequences preserve draft invariants after every ev
               const after = structuredClone(draft);
               acceptedSource = {
                 key: `source-${draft.gismu.rows[0].id}`,
-                before: old,
-                after,
+                before: { gismu: old.gismu },
+                after: { gismu: after.gismu },
                 patches: undoPatches(old, after),
               } as AssistanceRecord;
               assert.equal(draft.evidenceForm, old.evidenceForm);

@@ -621,6 +621,8 @@ test("builder metadata for a chosen lujvo and a generated gismu satisfies the bo
     assert.match(pr.source_digest, /^[0-9a-f]{64}$/, pr.id);
   const preset = builderPresets().find((pr) => pr.id === "cll-1995")!;
   const rows = preset.languages.map((l) => ({
+    id: `row-${l.language}`,
+    aiNoteGroup: [],
     language: l.language,
     name: l.name,
     word: l.language,
@@ -712,6 +714,8 @@ test("builder metadata for a chosen lujvo and a generated gismu satisfies the bo
 
 test("builders sign word pronunciation and keep stem evidence in their input rows", () => {
   const row: GismuRowState = {
+    id: "row-en",
+    aiNoteGroup: [],
     language: "en",
     name: "English",
     word: "running",
@@ -794,6 +798,8 @@ test("builders sign word pronunciation and keep stem evidence in their input row
 
 test("an alternative source row clears word evidence and preserves its language and weight", () => {
   const row: GismuRowState = {
+    id: "row-en",
+    aiNoteGroup: [],
     language: "en",
     name: "English",
     word: "running",
@@ -1146,6 +1152,8 @@ test("cached draft formation keeps private evidence but publishes signed source 
   const formation = manualFormation(
     [
       {
+        id: "row-en",
+        aiNoteGroup: [],
         language: "en",
         name: "English",
         word: "running",
@@ -2835,6 +2843,7 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
     input: "",
     weight: null,
     id: "english",
+    aiNoteGroup: [],
     word_ipa: "old word",
     ipa: "old stem",
     stem: "run",
@@ -2847,6 +2856,8 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
           old,
           { ...old, id: "another-english", word_ipa: null, ipa: "new stem" },
           {
+            id: "french",
+            aiNoteGroup: [],
             language: "fr",
             name: "French",
             word: "",
@@ -2861,6 +2872,7 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
   assert.equal(typeof draft.gismu!.rows[0].id, "string");
   assert.deepEqual(draft.gismu!.rows[0], {
     id: draft.gismu!.rows[0].id,
+    aiNoteGroup: [],
     language: "en",
     name: "English",
     word: "running",
@@ -2882,6 +2894,8 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
   const pronunciationOnly = manualFormation(
     [
       {
+        id: "pronunciation",
+        aiNoteGroup: [],
         language: "en",
         name: "English",
         word: "",
@@ -2898,6 +2912,8 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
       manualFormation(
         [
           {
+            id: `private-${field}`,
+            aiNoteGroup: [],
             language: "en",
             name: "English",
             word: "",
@@ -2917,6 +2933,8 @@ test("source rows keep explicit nulls and private stem evidence separate", () =>
   const blankEvidence = manualFormation(
     [
       {
+        id: "blank",
+        aiNoteGroup: [],
         language: "en",
         name: "English",
         word: "",
