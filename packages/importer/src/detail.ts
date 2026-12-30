@@ -199,6 +199,7 @@ export async function stageDetails(
   if (total === undefined || scanned < total)
     unresolved(report, null, list, "The list scan ended before its reported total.");
   for (const id of conflicts) {
+    rows.delete(id);
     report.conflicts.push(id);
     failed(id, "The list has incomplete or conflicting comparison fields.");
   }
@@ -211,9 +212,8 @@ export async function stageDetails(
   const accepted = new Map<number, DetailRow>();
   const attempted = new Set<number>();
   const detail = async (id: number) => {
-    if (attempted.has(id)) return;
+    if (attempted.has(id) || !rows.has(id)) return;
     attempted.add(id);
-    if (conflicts.has(id)) return;
     const answer = capture ? await capture.get(`definition-${id}`, `${api}/definition/${id}`) : answers.get(id);
     if (capture && answer) manifest.details.push({ ...answer, id });
     answers.delete(id);
@@ -250,7 +250,7 @@ export async function stageDetails(
     const before = observation && JSON.parse(String(observation)).source_values?.summary;
     return forced.has(id) || pending?.get(id) || !before || canonical(before) !== canonical(summary);
   }).map(([id]) => id);
-  capture?.planned(candidates.filter((id) => !conflicts.has(id)));
+  capture?.planned(candidates);
   for (const id of candidates) await detail(id);
   for (const id of forced) if (!seen.has(id)) failed(id, "The requested definition is absent from the list.");
   for (const [word, ids] of words) {
@@ -263,6 +263,6 @@ export async function stageDetails(
       if (accepted.delete(id)) failed(id, "The word's official rafsi evidence is incomplete or conflicting.");
   }
   for (const response of answers.values()) await read(response);
-  const unchanged = [...rows.keys()].filter((id) => !attempted.has(id) && !conflicts.has(id)).length;
+  const unchanged = rows.size - attempted.size;
   return { accepted, seen, outside, unchanged };
 }

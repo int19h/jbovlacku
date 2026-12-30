@@ -2,6 +2,7 @@ This importer prepares signed proposals offline from pinned Lensisku SQL dumps o
 
 ## Public details
 
+Run `npm run build:core` to build the required Wasm files before you capture, sign, or load.
 Capture the public responses in a new directory for each batch. Pass the directory that holds the proposal journal, or a new proposal directory for a first import.
 
 ```sh
@@ -21,18 +22,20 @@ If capture stops, run the same command in the same capture directory. It reuses 
 - The list schedules reads only. A definition is a candidate when there is no successful observation or when its word, language, type, selma'o, text, notes, jargon, etymology, or time differs from the last successful observation. It also retries unresolved IDs. A changed official rafsi set requires the other listed definitions of the same word.
 - A detail must match the listed ID and comparison fields and include both keyword arrays and both separate rafsi fields. An empty keyword array means known empty. Null rafsi means no assignment. Failed, missing, incomplete and conflicting details leave the previous selection and comparison values in place. The report names their IDs.
 
-Use an external file with a disposable seed of 64 lowercase hexadecimal digits and a JSON roots file with explicit identity allocations or `[]`. Keep the seed outside the output directory.
+Use a persistent importer seed file with 64 lowercase hexadecimal digits. Keep it outside the output directory and use it for every repeat. Use a JSON roots file with explicit identity allocations or `[]`.
 
 ```sh
 npx tsx packages/importer/src/cli.ts \
   --manifest .cache/capture/manifest.json \
-  --seed .cache/import-input/disposable-seed.hex \
+  --seed .cache/import-input/importer-seed.hex \
   --roots .cache/import-input/roots.json \
   --output .cache/import-sql \
   --sign
 ```
 
-Use the same output directory and key as for SQL. The manifest and exact response files enter the archive before the journal commits. A signed detail names its own response digest. List files stay in the archive for diagnostics. The journal refuses a capture pinned to a different run. Repeating the exact last committed detail manifest with the same rights choice can finish an interrupted export.
+Use the same output directory and importer seed file as for SQL. The manifest and exact response files enter the archive before the journal commits. A signed detail names its own response digest. List files stay in the archive for diagnostics. The journal refuses a capture pinned to a different run. Repeating the exact last committed detail manifest with the same rights choice can finish an interrupted export.
+
+After signing, follow [Load a signed proposal](#load-a-signed-proposal) to load it into the Node data directory.
 
 Only SQL supplies numeric authorship and keyword languages. Detail keeps place keywords in their original order and leaves their numbers and languages unknown. The writer uses the definition language for glosses and records this inference. Both commands skip wiki, phrase, nalvla and non-Lojban source words. Both accept `--lensisku-public-domain` for the exact Lensisku origin.
 
@@ -84,14 +87,14 @@ Keep the external dump available at that path. The proposal does not contain a c
 Use a distinct immutable file for each later SQL snapshot.
 The command refuses a new digest at a path that an earlier archive reference uses.
 
-Use an external disposable seed and an explicit roots file, as for the detail command.
+Use the persistent importer seed file and an explicit roots file, as for the detail command.
 From the repository root, run the SQL command with your local input paths:
 
 ```sh
 npx tsx packages/importer/src/sql-cli.ts \
   --source /path/to/lensisku-public-data.sanitized-v3.sql \
   --manifest /path/to/lensisku-public-data.manifest.toml \
-  --seed .cache/import-input/disposable-seed.hex \
+  --seed .cache/import-input/importer-seed.hex \
   --roots .cache/import-input/roots.json \
   --output .cache/import-sql \
   --sign

@@ -118,7 +118,8 @@ test("capture resumes a batch and imports the same public evidence without a sec
   onInterrupt = () => { child.kill("SIGKILL"); };
   assert.deepEqual(await once(child, "exit"), [null, "SIGKILL"]);
   assert.deepEqual(requests.slice(5), [detail(4), detail(100)]);
-  await writeFile(join(output, "definition-100.next"), "{");
+  const unfinished = join(output, `definition-100.${Date.now()}.200.json.next`);
+  await writeFile(unfinished, "{");
   const manifestPath = await run();
   assert.deepEqual(requests.slice(7), [detail(100), detail(101), detail(102), detail(103), detail(998)]);
   assert.match(messages.join("\n"), /5 candidate details.*4 requests/);
@@ -136,14 +137,22 @@ test("capture resumes a batch and imports the same public evidence without a sec
     assert.ok(entry.url.startsWith("https://lensisku.lojban.org/"));
     assert.ok(Number.isFinite(Date.parse(entry.retrieved_at)));
   }
-  assert.ok(!(await readdir(output)).some((name) => name.endsWith(".next")));
+  assert.equal(await readFile(unfinished, "utf8"), "{");
+  assert.equal(await run(), manifestPath);
+  await t.test("a finished batch refuses different refresh IDs", async () => {
+    await assert.rejects(run(output, [4]), /different journal run or refresh list/);
+    assert.equal(requests.length, 12);
+  });
   const first = await importManifest(manifestPath);
   assert.equal(first.report.added, 1);
   assert.equal(first.report.revised, 2);
   assert.equal(first.report.fidelity.official_rafsi_claims, 2);
   assert.ok(first.report.omitted.includes(999));
   const before = await readFile(join(journal, "carriers.jsonl"));
-  assert.equal(await run(), manifestPath);
+  await t.test("a finished batch refuses a different journal run", async () => {
+    await assert.rejects(run(), /different journal run or refresh list/);
+    assert.equal(requests.length, 12);
+  });
   assert.equal(requests.length, 12);
   const again = await importManifest(await run(join(root, "next-capture")));
   assert.deepEqual(requests.slice(12), [catalog, list(1), list(2), detail(101), detail(102), detail(103)]);
@@ -152,4 +161,80 @@ test("capture resumes a batch and imports the same public evidence without a sec
 
   await run(join(root, "forced"), [4]);
   assert.deepEqual(requests.slice(18), [catalog, list(1), list(2), detail(4), detail(101), detail(102), detail(103)]);
+});
+
+test("capture stops on a broken service and retries saved failures in the next batch", async (t) => {
+  await initializeCore(await readFile(wasm));
+  const root = await mkdtemp(join(tmpdir(), "jvc-capture-service-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const journal = join(root, "journal");
+  const [base] = sampleDetails(await readFile(new URL("../fixtures/lensisku-sample.json", import.meta.url)));
+  const rows = [4, 5, 6, 7, 8].map((id) => ({ ...base, definitionid: id, valsiid: id, official_rafsi: null }));
+  const importManifest = (manifestPath: string) => importDetailCapture({ output: journal, seed, roots: [], manifestPath });
+  await importManifest(await writeDetailCapture(root, rows));
+
+  const hits: number[] = [];
+  let answer: (id: number) => { status: number; body: string; cut?: boolean };
+  const ok = (id: number) => ({ status: 200, body: JSON.stringify(rows.find((row) => row.definitionid === id)) });
+  const definitions = `${api}/definitions/list`;
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url!, "http://localhost");
+    if (pathname === catalog) {
+      response.end(JSON.stringify([{ id: 1, tag: "jbo" }, { id: 2, tag: "en" }]));
+    } else if (pathname === definitions) {
+      response.end(JSON.stringify({ definitions: rows, total: rows.length, page: 1, per_page: 100 }));
+    } else {
+      const id = Number(pathname.split("/").at(-1));
+      hits.push(id);
+      const { status, body, cut } = answer(id);
+      if (cut) {
+        response.writeHead(status, { "Content-Length": 100 });
+        response.write(body);
+        setTimeout(() => response.destroy(), 20);
+      } else {
+        response.writeHead(status).end(body);
+      }
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const host = `http://127.0.0.1:${address.port}`;
+  const fetcher: typeof fetch = (url, init) => {
+    const { pathname, search } = new URL(String(url));
+    return fetch(new URL(pathname + search, host), init);
+  };
+  const capture = (output: string, refreshIds?: number[]) =>
+    captureDetails({ output, journal, refreshIds, fetcher, pauseMs: 1 });
+
+  for (const [label, body] of [["HTML", "<html>Maintenance</html>"], ["array", "[]"], ["scalar", "1"]] as const) {
+    await t.test(`a detail with a 200 ${label} response stops before saving it`, async () => {
+      hits.length = 0;
+      answer = () => ({ status: 200, body });
+      const output = join(root, label);
+      await assert.rejects(capture(output, [4, 5]), /run the same capture again/);
+      assert.deepEqual(hits, [4]);
+      assert.ok(!(await readdir(output)).some((name) => name.startsWith("definition-") || name === "manifest.json"));
+    });
+  }
+
+  await t.test("three consecutive server failures stop and leave the saved failures pending after import", async () => {
+    hits.length = 0;
+    const output = join(root, "streak");
+    const refresh = rows.map(({ definitionid }) => definitionid);
+    answer = (id) => id === 6 ? { status: 200, body: "{", cut: true } : { status: 500, body: "Unavailable" };
+    await assert.rejects(capture(output, refresh), /run the same capture again/);
+    assert.deepEqual(hits, [4, 5, 6]);
+    assert.equal((await readdir(output)).filter((name) => name.endsWith(".500.json")).length, 2);
+    answer = ok;
+    hits.length = 0;
+    const { report } = await importManifest(await capture(output, refresh));
+    assert.deepEqual(hits, [6, 7, 8]);
+    assert.deepEqual(report.unresolved.map(({ record }) => record), [4, 5]);
+    hits.length = 0;
+    await capture(join(root, "next"));
+    assert.deepEqual(hits, [4, 5]);
+  });
 });

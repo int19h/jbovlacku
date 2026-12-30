@@ -1,4 +1,4 @@
-import { readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { contentHash, utf8 } from "../../core/src/index.ts";
@@ -23,7 +23,6 @@ export async function captureDetails(options: {
   const release = await lockDataDirectory(output, "capture");
   try {
     const names = await readdir(output);
-    if (names.includes("manifest.json")) return manifestPath;
     using journal = openExistingLedger(options.journal, true);
     journal?.exec("BEGIN");
     const journal_run = Number(journal?.prepare("SELECT value FROM state WHERE key='run'").get()?.value ?? 0);
@@ -32,11 +31,13 @@ export async function captureDetails(options: {
     const pinPath = join(output, "batch.json");
     if (names.includes("batch.json") && await readFile(pinPath, "utf8") !== pin)
       throw new Error("This capture pins a different journal run or refresh list, so start a new capture directory.");
+    if (names.includes("manifest.json")) return manifestPath;
     await immutableFile(pinPath, utf8(pin));
     await syncDirectory(output);
 
     const saved = new Map<string, { file: string; time: number; status: number }>();
     let retry = 0;
+    let failures = 0;
     for (const file of names) {
       const response = /^(.+)\.(\d+)\.(\d+)\.json$/.exec(file);
       if (response) {
@@ -75,6 +76,8 @@ export async function captureDetails(options: {
           if ((check && status !== 200) || status === 401 || status === 403 || (status >= 300 && status < 400))
             throw new Error(`Lensisku returned HTTP ${status}, so run the same capture again when the request can succeed.`);
           const body = await response.arrayBuffer().catch(() => undefined);
+          failures = status >= 500 || !body ? failures + 1 : 0;
+          if (failures === 3) throw later();
           if (!body) {
             if (check) throw later();
             options.progress?.(`Lensisku cut off ${name}.`);
@@ -82,15 +85,18 @@ export async function captureDetails(options: {
           }
           bytes = new Uint8Array(body);
           try {
-            check?.(bytes);
+            if (check) check(bytes);
+            else if (status === 200) {
+              const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+              if (!value || typeof value !== "object" || Array.isArray(value))
+                throw new Error("The detail response must be an object.");
+            }
           } catch {
             throw new Error(`Lensisku sent an incomplete ${name}, so run the same capture again when the service returns complete answers.`);
           }
           const time = Date.now();
           entry = { file: `${name}.${time}.${status}.json`, time, status };
-          const temporary = join(output, `${name}.next`);
-          await writeFile(temporary, bytes, { flush: true });
-          await rename(temporary, join(output, entry.file));
+          await immutableFile(join(output, entry.file), bytes);
           await syncDirectory(output);
           saved.set(name, entry);
         }
