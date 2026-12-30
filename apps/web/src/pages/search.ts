@@ -37,6 +37,7 @@ import {
   languageName,
   placeGlyph,
   plural,
+  shownValue,
 } from "../lib/format.ts";
 import {
   navigate,
@@ -1059,7 +1060,7 @@ function hitRow(
       rafsiSpan.hidden = false;
     }
     if (preview.selmaho?.length) {
-      selmaho.textContent = preview.selmaho.join(", ");
+      selmaho.textContent = preview.selmaho.map(shownValue).join(", ");
       selmaho.hidden = false;
     }
     if (preview.issuer) {
@@ -1218,7 +1219,8 @@ function hitRow(
           preview?.selmaho === undefined &&
           record.body?.classification.selmaho.length
         ) {
-          selmaho.textContent = record.body.classification.selmaho.join(", ");
+          selmaho.textContent =
+            record.body.classification.selmaho.map(shownValue).join(", ");
           selmaho.hidden = false;
         }
       } catch {
@@ -1270,6 +1272,7 @@ function hitRow(
     } else meta.append(text("Author unavailable in this package"));
     if (entry?.classification.selmaho.length) {
       selmaho.textContent = entry.classification.selmaho
+        .map(shownValue)
         .join(", ");
       selmaho.hidden = false;
     }

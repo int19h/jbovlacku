@@ -1805,7 +1805,7 @@ export async function placesPage(
           p(
             isZeiCompound(draft.compound)
               ? `Component words: ${draft.compound.components.map((c) => c.word.spelling).join(" zei ")}. Read-only.`
-              : `Compound evidence: ${draft.compound.components.map((c) => `${c.word.spelling} (${c.rafsi})`).join(" + ")}${draft.compound.score !== null ? ` · score ${draft.compound.score}` : ""}. Read-only.`,
+              : `Compound evidence: ${draft.compound.components.map((c) => c.word.spelling + senseSuffix(c.rafsi)).join(" + ")}${draft.compound.score !== null ? ` · score ${draft.compound.score}` : ""}. Read-only.`,
             "small",
           ),
         );
