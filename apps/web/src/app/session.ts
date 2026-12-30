@@ -160,6 +160,7 @@ export class Session {
     this.changed();
   }
   async refreshPreferences() {
+    if (!this.storageAvailable) return this.preferences;
     const preferences = await this.store.preferences();
     if (JSON.stringify(preferences) !== JSON.stringify(this.preferences)) {
       this.preferences = preferences;

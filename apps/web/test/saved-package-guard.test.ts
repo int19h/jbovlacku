@@ -458,7 +458,7 @@ test("the publish page keeps a valid package beside a malformed one that ranks f
       spelling: "broda",
       text: "___ is a book.",
       step: 5,
-      rafsiClaims: [{ rafsi: "cuk", rationale: "" }],
+      rafsiClaims: [{ rafsi: "cuk", rationale: [] }],
     },
     { fr: malformedPackage },
   );
@@ -776,7 +776,7 @@ test("the publish page reports a version 2 package of version 1 rows and keeps t
       spelling: "broda",
       text: "It is a book.",
       step: 5,
-      rafsiClaims: [{ rafsi: "cuk", rationale: "" }],
+      rafsiClaims: [{ rafsi: "cuk", rationale: [] }],
     },
     { fr: v2WithV1Rows },
   );

@@ -516,7 +516,7 @@ for (const [path, draft, copy] of [
       meaning: "A disposable meaning.",
       text: "A disposable meaning.",
       step: 5,
-      rafsiClaims: [{ rafsi: "zel" }],
+      rafsiClaims: [{ rafsi: "zel", rationale: [] }],
     },
     "No usable local package is available. Conflict coverage is unknown.",
   ],

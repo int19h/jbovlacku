@@ -774,11 +774,7 @@ test("a blank alternative keeps the scored formation and its selection reason", 
     .click();
   await page.getByRole("button", { name: "Use brodu", exact: true }).click();
   await expect(page).toHaveURL(/\/new\/places$/);
-  expect((await stored(page)).formation).toEqual({
-    ...formation,
-    sources: formation.sources.map((source) => ({ ...source, word_ipa: null })),
-  });
-  expect(formation.sources[0]).not.toHaveProperty("word_ipa");
+  expect((await stored(page)).formation).toEqual(formation);
 });
 
 test("dropping notes after Use this form then publishing through the step bar signs current source text", async ({

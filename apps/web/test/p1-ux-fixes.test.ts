@@ -438,32 +438,22 @@ test("a draft that another tab discarded lets the request open", async ({
   expect((await storage(page)).saved).toEqual([]);
 });
 
-test("a draft from an earlier version keeps its choice and the requested revision", async ({
+test("a revision request leaves an unreadable current draft and its address intact", async ({
   page,
 }) => {
   const parent = fixture().definitions.cukta1;
-  await page.goto("/about");
-  const legacy = { word: "brodu", language: "en", text: "An older sense." };
-  await page.evaluate(async (legacy) => {
+  await storeDraft(page, { spelling: "brodu", meaning: "My draft." });
+  await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("drafts", "current", legacy);
-  }, legacy);
-  for (const path of ["/new/editor", revise(parent)]) {
-    await page.goto(path);
-    await expect(
-      page.getByRole("heading", { name: "An older draft is saved" }),
-    ).toBeVisible();
-  }
-  expect((await storage(page)).current).toEqual(legacy);
-  await button(page, "Convert it into a new draft").click();
-  await expect(continueButton(page)).toHaveText(
-    "Continue my draft for ‘brodu’ (en)",
-  );
-  await startButton(page).click();
-  await expect(page.getByLabel("Headword")).toHaveValue("cukta");
-  const state = await storage(page);
-  expect(state.current.parents).toEqual([parent]);
-  expect(state.saved.map((draft) => draft.meaning)).toEqual([legacy.text]);
+    const store = new LocalStore();
+    const { revision, ...unreadable } = await store.get("drafts", "current");
+    await store.put("drafts", "current", unreadable);
+  });
+  const before = await storage(page);
+  await page.goto(revise(parent));
+  await expect(page.getByText("This draft is damaged. It stays in this browser.")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("revise")).toBe(parent);
+  expect(await storage(page)).toEqual(before);
 });
 
 test("a failed switch writes nothing and can be tried again", async ({
@@ -850,23 +840,6 @@ test.describe("a double press on a control that opens a draft", () => {
       await editElsewhere(page, "B unique work");
       await meaningField(page).fill("A changed after B");
       return [button(page, KEEP), "A changed after B", ["B unique work"]];
-    },
-    "Convert it into a new draft": async (page) => {
-      await page.goto("/about");
-      await page.evaluate(async () => {
-        const { LocalStore } = await import(String("/src/data/store.ts"));
-        await new LocalStore().put("drafts", "current", {
-          word: "brodu",
-          language: "en",
-          text: "An older sense.",
-        });
-      });
-      await page.goto("/new/meaning");
-      return [
-        button(page, "Convert it into a new draft"),
-        "An older sense.",
-        [],
-      ];
     },
   };
   for (const [name, prepare] of Object.entries(controls))
@@ -1339,7 +1312,7 @@ async function openPublish(page: Page, options: PublishCase) {
           compound,
           formation,
           rafsiClaims: options.claim
-            ? [{ rafsi: options.claim, rationale: "Disposable claim." }]
+            ? [{ rafsi: options.claim, rationale: [["Disposable claim."]] }]
             : [],
           evidenceForm: compound || formation ? spelling : null,
         }),

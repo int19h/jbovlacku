@@ -80,10 +80,10 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
       (error: Error) => [error.constructor.name, error.message],
     );
     indexedDB.deleteDatabase(name);
-    return { before, ran, failure, afterFailure, upgraded, old };
+    return { before, ran, failure, afterFailure, upgraded, old, baseVersion: databaseSteps.length };
   });
   expect(result.before).toMatchObject({
-    version: 2,
+    version: result.baseVersion,
     draft: { version: 2, spelling: "cukta" },
     theme: "dark",
   });
@@ -91,7 +91,7 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
   expect(result.failure).toContain("Local storage did not open.");
   expect(result.afterFailure).toEqual(result.before);
   expect(result.upgraded).toEqual({
-    version: 3,
+    version: result.baseVersion + 1,
     stores: [...result.before.stores, "next"].sort(),
     draft: { version: 2, spelling: "cukta", added: true },
     theme: "dark",
@@ -101,6 +101,87 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
     expect.stringContaining("This version does not read or change that data."),
   ]);
   expect(pageErrors).toEqual([]);
+});
+
+test("a skipped database version runs each step after the previous one", async ({ page }) => {
+  await page.goto("/about");
+  const result = await page.evaluate(async () => {
+    const { LocalStore, databaseSteps } = await import(String("/src/data/store.ts"));
+    const request = <T>(operation: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        operation.onsuccess = () => resolve(operation.result);
+        operation.onerror = () => reject(operation.error);
+      });
+    const step = (number: number) => async (_db: IDBDatabase, tx: IDBTransaction) => {
+      const meta = tx.objectStore("meta");
+      const row = await request(meta.get("step-order"));
+      await request(meta.put([...row, number], "step-order"));
+    };
+    const steps = [...databaseSteps, step(2), step(3)];
+    const read = async (incremental: boolean, fail = false) => {
+      const name = crypto.randomUUID();
+      const first = new LocalStore(name);
+      await first.put("meta", "step-order", [1]);
+      (await first.database).close();
+      if (incremental) (await new LocalStore(name, steps.slice(0, databaseSteps.length + 1)).database).close();
+      const latest = new LocalStore(name, fail ? [
+        ...steps.slice(0, databaseSteps.length + 1),
+        (db: IDBDatabase, tx: IDBTransaction) => {
+          const work = step(3)(db, tx).then(() => {
+            throw new Error("The last step failed.");
+          });
+          void work.catch(() => {});
+          return work;
+        },
+      ] : steps);
+      const failure = await latest.database.then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      const store = failure ? new LocalStore(name) : latest;
+      const db = await store.database;
+      return { failure, version: db.version, order: await store.get("meta", "step-order") };
+    };
+    const incremental = await read(true);
+    const skipped = await read(false);
+    return { incremental, skipped, failed: await read(false, true), baseVersion: databaseSteps.length };
+  });
+  expect(result.incremental).toEqual({ failure: null, version: result.baseVersion + 2, order: [1, 2, 3] });
+  expect(result.skipped).toEqual(result.incremental);
+  expect(result.failed).toEqual({
+    failure: expect.stringContaining("Local storage did not open"),
+    version: result.baseVersion,
+    order: [1],
+  });
+});
+
+test("a stopped tab ignores a preference change from the newer tab", async ({ page, context }) => {
+  await page.goto("/about");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const newer = await context.newPage();
+  await newer.goto("/about");
+  await openNextVersion(newer);
+  await expect(page.getByRole("alert")).toContainText("A newer version");
+  await page.evaluate(async () => {
+    const { Session } = await import(String("/src/app/session.ts"));
+    const refresh = Session.prototype.refreshPreferences;
+    Session.prototype.refreshPreferences = async function () {
+      try {
+        return await refresh.call(this);
+      } finally {
+        document.documentElement.dataset.preferencesRefreshed = "true";
+      }
+    };
+  });
+  await newer.evaluate(async () => {
+    await (window as any).nextStore.setPreferences({ theme: "dark" });
+    const channel = new BroadcastChannel("jbovlacku-preferences");
+    channel.postMessage("changed");
+    channel.close();
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-preferences-refreshed", "true");
+  expect(errors).toEqual([]);
 });
 
 test("a blocked upgrade reports the open tab and closes its late connection", async ({
@@ -127,13 +208,13 @@ test("a blocked upgrade reports the open tab and closes its late connection", as
       (next: IDBDatabase) => next.createObjectStore("third"),
     ]);
     const latest = await retry.database;
-    const outcome = [message, latest.version, (await retry.preferences()).theme];
+    const outcome = [message, latest.version - databaseSteps.length, (await retry.preferences()).theme];
     latest.close();
     return outcome;
   });
   expect(outcome).toEqual([
     expect.stringContaining("Local storage is blocked by another open tab."),
-    4,
+    2,
     "dark",
   ]);
 });
