@@ -390,7 +390,7 @@ export function scoreSlot(
 }
 /** The explanation of an unavailable personal score, for one reason. */
 export function personalReasonText(reason: string | undefined): string {
-  return `Your personal view applies private choices from this browser. ${reason ?? "The local ranking has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
+  return `Your personal view applies private choices from this browser. ${reason ?? "The local ranking has no score for this item."} No numeric score is assumed. You can switch to the site view on the Trust page.`;
 }
 /** The reviewer disclosure. It states the aggregate evidence of the calculation. */
 export function scoreDetails(

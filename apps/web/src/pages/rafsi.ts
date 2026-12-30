@@ -332,7 +332,8 @@ async function pairCard(
       const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
       const score = view.scores.find((s) => s.target === pair) ?? null;
-      if (view.reason) card.append(p(view.reason, "small"));
+      const reason = assignment ? view.reason ?? undefined : undefined;
+      if (reason) card.append(p(reason, "small"));
       scoreSlot(
         app,
         target,
@@ -344,7 +345,7 @@ async function pairCard(
             view.unavailable_scores.includes(pair) ||
             !score,
           personal: false,
-          reason: view.reason ?? undefined,
+          reason,
           calculation: view.calculation,
           view: word.view,
           large: true,
