@@ -2526,3 +2526,27 @@ test("a later clear replaces an earlier pending endorsement on the word page", a
   await expect(endorse).toHaveAttribute("aria-pressed", "false");
   await expect(label).toHaveText("");
 });
+
+test("an open score for missing text keeps Clear focused when the ranking arrives", async ({ page, request }) => {
+  const id = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  await block(page, id).getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(page.getByRole("status")).toHaveText("Your endorsement is published.");
+  const release = await heldPersonal(page);
+  const envelope = await (await request.get(`/api/v1/events/${encodeURIComponent(id)}`)).json();
+  await page.route(`**/api/v1/bodies/${encodeURIComponent(envelope.header.content.hash)}*`,
+    route => route.fulfill({ status: 404, json: { code: "missing", message: "Missing body" } }));
+  await page.goto(`/definition/${encodeURIComponent(id)}`);
+  const details = page.locator(".judgment-details");
+  await details.locator("summary").click({ timeout: 10000 });
+  await expect(details).toContainText("Personal scores are not ready yet.");
+  const clear = details.getByRole("button", { name: "Clear my judgment" });
+  await expect(clear).toBeVisible();
+  await clear.focus();
+  release();
+  await expect(details.locator("summary")).toContainText("reviewer");
+  await expect(details).not.toContainText("Personal scores are not ready yet.");
+  await expect(clear).toBeFocused();
+});

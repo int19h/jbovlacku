@@ -2686,7 +2686,7 @@ test("missing ranking offers a view switch without promising scores", async ({ p
   const details = page.locator(".definition-list .judgment-details").first();
   await details.locator("summary").click();
   await expect(details.getByRole("link", { name: "Open the Trust page" })).toHaveAttribute("href", "/trust");
-  expect.soft(await details.locator("[data-personal-reason]").innerText())
+  expect.soft(await details.innerText())
     .toContain("You can switch to the site view on the Trust page.");
   await site.click();
   await expect(page.getByText(omission, { exact: true })).toBeVisible();

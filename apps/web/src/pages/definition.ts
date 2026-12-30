@@ -35,9 +35,8 @@ import {
   definitionBlock,
   updateDefinitionScore,
 } from "../components/definition.ts";
-import { personalReasonText } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
-import { cutoffOf, receiptLines } from "../components/cutoff.ts";
+import { cutoffOf, definitionExclusion, receiptLines } from "../components/cutoff.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
@@ -174,8 +173,10 @@ export async function definitionPage(
     forgetWord(wordKey);
     navigate(location.href, { replace: true });
   };
+  const noRank = definitionExclusion(word, id);
+  const status = word?.statuses.find((s) => s.event === id)?.state;
   const viewPromise =
-    personal && word
+    personal && word && !noRank
       ? viewScores(app, wordKey, word, {
           personal: true,
           signal: context.signal,
@@ -191,25 +192,19 @@ export async function definitionPage(
       }),
     );
   if (!context.live()) return;
-  const inWord = word?.definitions.includes(id) ?? false;
-  const cutoff = cutoffOf(word, id);
-  const noRank = !word || inWord ? undefined
-    : cutoff === "outside_retained_history" ? "This definition has no rank."
-    : cutoff === "cutoff_pending" ? "The cutoff for this definition is still pending."
-    : "This view did not select this definition.";
-  const status = word?.statuses.find((s) => s.event === id)?.state;
-  if (!personal) {
-    const reason = inWord && word?.ranking_failure ? RANKING_OMITTED : undefined;
+  if (!personal || noRank) {
+    const reason = !noRank && word?.ranking_failure ? RANKING_OMITTED : undefined;
     if (reason) main.append(p(reason, "small"));
     const score = word?.scores.find((s) => s.target === id) ?? null;
     main.append(
       definitionBlock(app, definition, {
         score,
+        personal,
         reason,
         unavailable:
           !word ||
           word.calculation === null ||
-          !inWord ||
+          !!noRank ||
           word.unavailable_scores.includes(id) ||
           !score,
         status,
@@ -247,7 +242,6 @@ export async function definitionPage(
         return live.reason;
       },
       status,
-      noRank,
       calculation: null,
       revisions: siblings,
       word,
@@ -265,7 +259,6 @@ export async function definitionPage(
       const score = settled.scores.find((s) => s.target === id) ?? null;
       const unavailable =
         settled.calculation === null ||
-        !inWord ||
         settled.unavailable_scores.includes(id) ||
         !score;
       live.reason = settled.reason ?? undefined;
@@ -276,10 +269,6 @@ export async function definitionPage(
       });
       if (settled.reason !== null) {
         scoresNote.showUnavailable(settled.reason, settled.retry);
-        for (const reasonNode of block.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          reasonNode.textContent = personalReasonText(settled.reason);
       } else {
         scoresNote.settle(
           block.querySelector(".judgment .score:not(.unavailable)") !== null,
@@ -287,7 +276,7 @@ export async function definitionPage(
       }
     });
   }
-  if (word && !inWord && !cutoff)
+  if (noRank && !cutoffOf(word, id))
     main.append(
       p(
         "This revision is not among the definitions that the selected view shows for its word.",

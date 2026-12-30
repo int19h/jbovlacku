@@ -36,7 +36,7 @@ import type {
   WordResponse,
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
-import { scoreSlot, scoreDetails, type ScoreSlot } from "./judgment.ts";
+import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
@@ -525,21 +525,7 @@ export function definitionBlock(
       large: true,
       onChange: options.onChange,
     };
-    if (body)
-      slots.set(
-        article,
-        scoreSlot(
-          app,
-          target,
-          judgmentOptions,
-          byline,
-          options.deferScoreDetails,
-        ),
-      );
-    else
-      byline.append(
-        scoreDetails(app, target, { ...judgmentOptions, unavailable: true }),
-      );
+    slots.set(article, scoreSlot(app, target, judgmentOptions, byline, options.deferScoreDetails, !body));
   }
   article.append(byline);
   const status =
