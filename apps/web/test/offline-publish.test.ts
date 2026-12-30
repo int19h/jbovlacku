@@ -1200,21 +1200,14 @@ test("a first send whose POST started says that it waits for confirmation", asyn
   );
 });
 
-test("the local-only setting names its condition and how to publish without it", async ({
+test("the local-only setting explains which keys can sign offline", async ({
   page,
 }) => {
   await createIdentity(page);
   await page.getByText("Offline signing", { exact: true }).click();
   await expect(page.locator("main")).toContainText(
-    "after this key has published at least one record in this browser",
+    "A key made here can sign offline. A restored key needs a complete history read from its home server",
   );
-  await page.getByLabel("Sign from history saved in this browser only").check();
-  await openWord(page, "cukta");
-  await endorseFirst(page);
-  await expect(page.getByRole("status")).toContainText(
-    "Clear “Sign from history saved in this browser only” and publish with a connection.",
-  );
-  expect(await outboxItems(page)).toHaveLength(0);
 });
 
 test("the open publication page shows a started first send while its POST is open", async ({
