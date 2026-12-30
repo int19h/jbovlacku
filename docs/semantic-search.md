@@ -285,7 +285,7 @@ npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command run --j
 Inspect ambiguous batches before selecting them, including with `--all`.
 The provider can still process and charge an earlier timed-out or interrupted request.
 A retry can repeat that paid work. It does not cancel or refund the earlier request.
-Bulk selection walks every diagnostic page and skips older attempts whose inputs now belong to a later attempt.
+Bulk selection walks every diagnostic page and skips older attempts whose inputs now belong to a later attempt or were removed.
 Its `retry` event reports `selected` and `skipped` batch counts. It selects no batch from another job.
 Use exactly one of `--all` and `--batch ID`. Selection alone sends no provider request.
 

@@ -1624,13 +1624,14 @@ export class SqlVectorStore implements VectorStore {
       const generation = this.active(batch.generation);
       if (
         generation.state !== "paused" ||
-        !batch.inputs.length ||
         !["failed", "ambiguous"].includes(batch.state)
       )
         fail(
           "semantic_retry",
           "Pause the generation and select a failed or ambiguous batch for retry.",
         );
+      if (!batch.inputs.length)
+        fail("semantic_retry", "This batch has no remaining inputs to retry.");
       // A later explicit attempt owns these inputs. Never replay an older attempt again.
       if (
         batch.inputs.some(

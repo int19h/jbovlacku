@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect, type Page } from "@playwright/test";
-import { createIdentity, openWord } from "./helpers.ts";
+import { createIdentity, fixture, openWord, settledWord } from "./helpers.ts";
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -1175,5 +1175,149 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeAllConnections();
     await closed;
+  }
+});
+
+test("changing the view drops cached words and profiles across tabs while other settings keep them", async ({
+  page,
+  context,
+}) => {
+  const f = fixture();
+  // Use an identity that /word/cukta does not resolve in the background.
+  const person = f.identities.loner;
+  const otherView = f.views.shun;
+  const personPath = `/identity/${encodeURIComponent(person)}`;
+  const openRoute = (tab: Page, path: string) =>
+    tab.evaluate(async (path) => {
+      const { navigate } = await import(String("/src/app/router.ts"));
+      navigate(path);
+    }, path);
+  const trackReads = async (tab: Page) => {
+    const identityViews: (string | null)[] = [];
+    const wordViews: (string | null)[] = [];
+    await tab.route(
+      (url) =>
+        decodeURIComponent(url.pathname) === `/api/v1/identities/${person}`,
+      async (route) => {
+        const view = new URL(route.request().url()).searchParams.get("view");
+        identityViews.push(view);
+        const response = await route.fetch();
+        const json = await response.json();
+        const label = view === otherView ? "Shun view author" : "Default view author";
+        json.profile = {
+          state: "known",
+          claims: [
+            {
+              event: "jve1:" + "1".padStart(64, "0"),
+              body: { name: label, bio: [], links: [] },
+            },
+          ],
+        };
+        await route.fulfill({ response, json });
+      },
+    );
+    await tab.route(
+      (url) =>
+        decodeURIComponent(url.pathname) === `/api/v1/words/${f.words.cukta}`,
+      async (route) => {
+        wordViews.push(new URL(route.request().url()).searchParams.get("view"));
+        await route.continue();
+      },
+    );
+    return { identityViews, wordViews };
+  };
+
+  const tab1 = await trackReads(page);
+  const other = await context.newPage();
+  const tab2 = await trackReads(other);
+  try {
+    await page.goto("/word/cukta");
+    await settledWord(page);
+    await expect(page.locator(".word-head h1")).toHaveText("cukta");
+    expect(tab1.wordViews).toEqual([null]);
+
+    await openRoute(page, personPath);
+    await expect(page.locator("main h1")).toHaveText("Default view author");
+    expect(tab1.identityViews).toEqual([null]);
+
+    await other.goto(personPath);
+    await expect(other.locator("main h1")).toHaveText("Default view author");
+    expect(tab2.identityViews).toEqual([null]);
+    await openRoute(other, "/about");
+    await expect(other.locator("main h1")).toHaveText("About jbovlacku");
+
+    // Saving a setting that leaves the view unchanged keeps cached answers and Back sends no new request.
+    await openRoute(page, "/preferences");
+    await page.getByLabel("Theme", { exact: true }).selectOption("dark");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    await page.goBack();
+    await expect(page.locator("main h1")).toHaveText("Default view author");
+    expect(tab1.identityViews).toEqual([null]);
+    await page.goBack();
+    await settledWord(page);
+    await expect(page.locator(".word-head h1")).toHaveText("cukta");
+    expect(tab1.wordViews).toEqual([null]);
+
+    await openRoute(other, personPath);
+    await expect(other.locator("main h1")).toHaveText("Default view author");
+    expect(tab2.identityViews).toEqual([null]);
+    await openRoute(other, "/about");
+    await expect(other.locator("main h1")).toHaveText("About jbovlacku");
+
+    // Changing the view drops cached words and profiles in this tab and the other tab.
+    await openRoute(page, "/trust");
+    await page.getByLabel("Signed view event ID", { exact: true }).fill(otherView);
+    await page.getByRole("button", { name: "Use this view", exact: true }).click();
+    await expect(page.locator("main")).toContainText(otherView);
+    await expect
+      .poll(() =>
+        other.evaluate(async () => {
+          const { getPreferredView } = await import(String("/src/data/api.ts"));
+          return getPreferredView();
+        }),
+      )
+      .toBe(otherView);
+
+    await openRoute(page, personPath);
+    await expect(page.locator("main h1")).toHaveText("Shun view author");
+    expect(tab1.identityViews).toEqual([null, otherView]);
+
+    await openRoute(other, personPath);
+    await expect(other.locator("main h1")).toHaveText("Shun view author");
+    expect(tab2.identityViews).toEqual([null, otherView]);
+
+    await openRoute(page, "/word/cukta");
+    await settledWord(page);
+    await expect(page.locator(".word-head h1")).toHaveText("cukta");
+    expect(tab1.wordViews).toEqual([null, otherView]);
+
+    // Returning to the server's view drops the chosen-view profile cache in both tabs too.
+    await openRoute(other, "/about");
+    await expect(other.locator("main h1")).toHaveText("About jbovlacku");
+    await openRoute(page, "/trust");
+    await page
+      .getByRole("button", { name: "Back to the server's view", exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        other.evaluate(async () => {
+          const { getPreferredView } = await import(String("/src/data/api.ts"));
+          return getPreferredView();
+        }),
+      )
+      .toBe(null);
+
+    await openRoute(page, personPath);
+    await expect(page.locator("main h1")).toHaveText("Default view author");
+    expect(tab1.identityViews).toEqual([null, otherView, null]);
+
+    await openRoute(other, personPath);
+    await expect(other.locator("main h1")).toHaveText("Default view author");
+    expect(tab2.identityViews).toEqual([null, otherView, null]);
+  } finally {
+    await other.unrouteAll({ behavior: "ignoreErrors" });
+    await other.close();
   }
 });
