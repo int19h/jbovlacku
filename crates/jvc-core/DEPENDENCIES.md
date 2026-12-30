@@ -1,6 +1,6 @@
 This crate is licensed under `AGPL-3.0-only`. Dependency licenses apply to their own source code. The disposable fixture corpus declares CC0-1.0 rights for its new test inputs.
 
-DEPENDENCIES.json records the resolved library versions, source repositories, and license expressions from Cargo metadata. It includes native test dependencies. Cargo.lock pins the source versions for this prototype.
+DEPENDENCIES.json records the resolved library versions, source repositories, and license expressions from Cargo metadata. It includes native test dependencies. Cargo.lock pins the source versions for this release.
 
 The core uses ssh-key 0.6.7 for SSHSIG parsing and signing. It uses ed25519-dalek 2.2.0 for the Ed25519 equation. It uses curve25519-dalek 4.1.3 for canonical point and subgroup tests. Both Dalek libraries declare BSD-3-Clause. The SSH libraries declare Apache-2.0 OR MIT.
 

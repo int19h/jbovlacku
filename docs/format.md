@@ -1,7 +1,7 @@
 # Jbovlacku repository format and tooling
 
-This specification defines target behavior for format version 1. It does not claim that every requirement exists in the prototype.
-The [frontend specification](frontend.md) defines the web app. The [implemented scope](implemented-scope.md) describes what the prototype does today.
+This specification defines target behavior for format version 1.
+The [frontend specification](frontend.md) defines the web app. The [implemented scope](implemented-scope.md) describes what the software does today.
 
 ## 1. Scope and authority
 
@@ -934,7 +934,7 @@ Require `lensisku-detail-fidelity-v1` or `lensisku-sql-fidelity-v3`, the express
 A reference counts as the notice only when all four fields match after defaults. Keep every other reference as an ordinary citation, even if it shares a field with the notice.
 The reference client sets the notice from the authenticated parent. If the parent does not qualify, leave the source rights unknown and omit exact notice references.
 The contributor releases only their own text under CC0 1.0.
-Prototype fixtures declare their own rights and do not establish rights for real source content.
+Test fixtures declare their own rights and do not establish rights for real source content.
 
 ### Example of a structured definition
 
@@ -2511,7 +2511,7 @@ The target CLI exposes these commands:
 | `jvc import-sync SOURCE --ledger PATH` | Prepare a repeat import batch with explicit additions, revisions, omissions, and conflicts. |
 | `jvc sign FILE --identity KEY` | Sign a prepared event with a local key or an explicitly configured local SSH signer. |
 
-These are target interface requirements. The [implemented scope](implemented-scope.md) identifies commands available in the prototype.
+These are target interface requirements. The [implemented scope](implemented-scope.md) identifies available commands.
 Ordinary sign rejects lifecycle events and directs the user to the dedicated handover or compromise flow.
 Handover stores both events and the new encrypted key before it releases either event for upload.
 Before signing, it searches configured peers and local history for existing transfer or acceptance records. Retries never mint replacement nonces.
@@ -2579,7 +2579,7 @@ The implementations must agree on logical state from the same fixtures. Their ce
 Performance measurements must cover the imported dictionary and adversarial trust graphs. The design does not claim completed runtime benchmarks.
 Before release, measure candidate-comparison coverage on stated synthetic verdict scenarios and realistic graph sizes.
 
-Measure the specified complete-stage profile itself. Earlier prototype coverage cannot substitute for those results.
+Measure the specified complete-stage profile.
 For equal completed stages, the relaxed first frontier gives wider intervals than a separately computed exact first frontier.
 A later derived profile can budget exact frontier work separately, but it must not label that extra work as this reference calculation. Actor-pair coverage alone is insufficient.
 If practical graphs produce unusably broad intervals, change a named calculation profile or propose a new ranking version openly.
@@ -2600,4 +2600,4 @@ These distinctions support open annotations. They do not require Brismu's comple
 See its [abstractor discussion](https://brismu.systems/0-midju/8-abstractors.html) and [dictionary conventions](https://brismu.systems/vlaste.html).
 
 The ranking coefficients define a reference calculation. They do not establish real contributor expertise or dictionary quality.
-The [prototype plan](prototype-plan.md) defines implementation stages. The [handover cases](handover-cases.md) define required account-control outcomes.
+The [release checklist](release-checklist.md) lists the steps before a public release. The [handover cases](handover-cases.md) define required account-control outcomes.

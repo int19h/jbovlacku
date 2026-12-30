@@ -1,6 +1,6 @@
 # Development
 
-The prototype runs locally. The [implemented scope](implemented-scope.md) distinguishes implemented features from the full target specifications.
+The commands in this guide run locally. The [implemented scope](implemented-scope.md) distinguishes implemented features from the full target specifications.
 The commands below use paths relative to a repository checkout or directories selected through environment variables.
 Keep unrelated projects and services available throughout the work.
 
@@ -28,7 +28,7 @@ The generated bindings require `wasm-bindgen-cli` 0.2.105 to match the Rust depe
 
 Use packages compatible with the host operating system when the task needs a system tool.
 Use `npx` for compatible npm tools when necessary. Keep project dependency versions pinned.
-Do not install packages for another operating system or distribution. Do not replace shared system libraries for a prototype dependency.
+Do not install packages for another operating system or distribution. Do not replace shared system libraries for a project dependency.
 Use the smallest task-relevant privileged action. Keep existing services usable.
 
 If the matching binding tool is absent, install it through Cargo:
@@ -143,7 +143,7 @@ The Node adapter accepts these environment variables:
 | `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes of semantic inputs and vectors. An omitted value is off. A set value is a positive safe integer.                    |
 | `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                                      |
 | `JVC_CORS_ORIGINS`                | Comma-separated additional permitted browser origins in exact `http:` or `https:` origin form.                                    |
-| `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
+| `JVC_POLICY_URL`                  | Operator policy URL. Set a published policy URL on a public server.                                                               |
 | `JVC_SOURCE_URL`                  | Source code URL for the running software. The default is `https://github.com/int19h/jbovlacku`.                                   |
 | `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                                     |
 | `JVC_WRITE_LIMIT_MINUTE`          | Records per minute for each signing key and each client network. The default is 30. A whole number from 1 through 100000, or `off`. |
@@ -202,7 +202,7 @@ The server refuses the legacy single-table `coordinator` blob. It does not conve
 Legacy object-store wrappers and the old snapshot-ID table remain as one-time cleanup debt.
 Anonymous event and selection admission has no contributor quota. Signed object retention remains unbounded.
 
-This prototype needs an admission policy and resource limits before public use.
+For public admission and limits, use the [operator guide](operator.md#public-server-configuration).
 New admissions store wrappers in bounded coordinator rows and create no more legacy wrapper objects.
 
 At most two distinct evaluation jobs and two package jobs run at once.
@@ -1628,7 +1628,7 @@ Keep authorized test services available for human testing.
 
 ## Release boundary
 
-Prototype work includes local implementation, tests, reviews, and user acceptance tests.
+Development work includes local implementation, tests, reviews, and user acceptance tests.
 It does not authorize production deployment, live dictionary contributions, external account mutation, or a public release.
 Expressly authorized private GitHub issues and pull requests remain development work.
 Do not merge or deploy through an inferred review approval.

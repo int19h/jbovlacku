@@ -1937,7 +1937,7 @@ test("B21: leaving a first personal search of 20 distinct words while the worker
 
       await navigateInApp(p, "/about");
       await expect(
-        p.getByText("This is a local prototype. It is not a public service."),
+        p.getByRole("heading", { name: "Source and notices", exact: true }),
       ).toBeVisible();
       releaseWorkerLoad();
       await settle(p);
@@ -2011,7 +2011,7 @@ test("B21: leaving a first personal search of 20 distinct words while the worker
 
       await navigateInApp(p, "/about");
       await expect(
-        p.getByText("This is a local prototype. It is not a public service."),
+        p.getByRole("heading", { name: "Source and notices", exact: true }),
       ).toBeVisible();
       releaseWorkerLoad();
 

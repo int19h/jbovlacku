@@ -1,6 +1,6 @@
 # Required handover cases
 
-These are behavioral fixtures for the prototype. They are not executed tests or final serialized records.
+These cases describe expected account-control behavior.
 The [format specification](format.md) defines field names and evidence requirements.
 Every case runs with delivery permutations, duplicate delivery, and reconstruction from the complete input set.
 
