@@ -43,6 +43,7 @@ export interface RankingBaseResponse {
 }
 
 export interface WordWithInputs {
+  withSpelling?: boolean;
   snapshot: string;
   view: string;
   ranking_inputs?: unknown;
@@ -327,9 +328,8 @@ export class Ranker {
     );
     const base = await this.ensureBase(baseId, word.snapshot, word.view, signal);
     const { identity, overlay, digest } = await this.binding(base, word.view, signal);
-    // Snapshot, view, and word ID fix the inputs until a request parameter
-    // gives distinct conversion groups for one word, which must then join this key.
     const resultKey = JSON.stringify([
+      !!word.withSpelling,
       word.snapshot,
       word.view,
       wordId,

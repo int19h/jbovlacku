@@ -7,6 +7,7 @@
 import { el, p, text, button, link } from "../lib/dom.ts";
 import type { App } from "../app/context.ts";
 import { navigate, type RenderContext } from "../app/router.ts";
+import { forgetWord } from "../data/api.ts";
 import { RankerError } from "../data/ranker.ts";
 import type { Calculation, ScoreRecord, WordResponse } from "../model/types.ts";
 
@@ -261,3 +262,10 @@ export function offerRankingRetry(parent: HTMLElement, view: ViewScores, run: ()
 }
 
 export const inactivePair = "This pair is inactive because all claims or all definitions are retired.";
+
+export const retryWordScores = (context: RenderContext, wordKey: () => string | undefined) => async () => {
+  if ((await context.allowRedraw?.()) === false || !context.live()) return;
+  const key = wordKey();
+  if (key) forgetWord(key);
+  navigate(location.href, { replace: true });
+};
