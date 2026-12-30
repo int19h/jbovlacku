@@ -928,8 +928,8 @@ export async function searchPage(
     ),
     retired,
   );
-  if (!pattern)
-    void meaningSearchGroup(
+  if (!pattern) {
+    const meanings = meaningSearchGroup(
       results,
       query,
       language,
@@ -960,6 +960,8 @@ export async function searchPage(
         },
       },
     ).catch(() => {});
+    if (context.update) await meanings;
+  }
 }
 
 function hitRow(

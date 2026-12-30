@@ -1200,7 +1200,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   ) => {
     const block = definitionBlock(app, record, {
       ...blockOptions(definition),
-      scrollToSource: retried || !context.again,
+      scrollToSource: retried || (!context.again && !context.update),
       resolveAuthor: false,
     });
     block.dataset.state = "ready";

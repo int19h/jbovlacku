@@ -670,7 +670,7 @@ export function definitionBlock(
       location.hash === `#${encodeURIComponent(`source-${id}`)}`
     ) {
       source.open = true;
-      if (options.scrollToSource ?? !options.context?.again)
+      if (options.scrollToSource ?? (!options.context?.again && !options.context?.update))
         requestAnimationFrame(() => {
           if (source.isConnected) source.scrollIntoView();
         });

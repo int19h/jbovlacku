@@ -162,7 +162,6 @@ export async function meaningSearchGroup(
   context.signal.addEventListener("abort", unsubscribe, { once: true });
   context.signal.addEventListener("abort", unsubscribeOff, { once: true });
   const before = context.update && savedMeaning(query, language)?.count;
-  if (before) group.setAttribute("aria-busy", "true");
   try {
     let saved =
       !context.update && (context.restoringHistory || context.readRetryAttempt || context.again)
@@ -564,7 +563,6 @@ export async function meaningSearchGroup(
   } catch {
     group.remove();
   } finally {
-    group.removeAttribute("aria-busy");
     if (group.hidden) group.remove();
   }
 }
