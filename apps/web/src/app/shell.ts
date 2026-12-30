@@ -129,14 +129,15 @@ export function buildShell(
     if (bottom > box.top && top > 0 && top < limit) scrollBy(0, Math.min(top, bottom - box.top));
   };
   let noticeHeight = 0, noticeSpace = 0, noticeTop = Infinity, viewHeight = innerHeight;
-  const setVar = (name: string, px: number) => px ? document.documentElement.style.setProperty(name, `${px}px`) : document.documentElement.style.removeProperty(name);
+  const setSpace = (px: number) => ((noticeSpace = px) ? document.documentElement.style.setProperty("--shell-space", `${px}px`) : document.documentElement.style.removeProperty("--shell-space"));
   const fixedHeight = () => (getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0);
   const syncNotices = () => {
     const next = fixedHeight();
     const nextTop = next ? innerHeight - next : Infinity;
     if (next !== noticeHeight) {
-      setVar("--shell-notices", noticeHeight = next);
-      if (next > noticeSpace) setVar("--shell-space", noticeSpace = next);
+      if ((noticeHeight = next)) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
+      else document.documentElement.style.removeProperty("--shell-notices");
+      if (next > noticeSpace) setSpace(next);
     }
     if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
     noticeTop = nextTop;
@@ -209,7 +210,7 @@ export function buildShell(
   return {
     main,
     notices,
-    resetNoticeSpace: () => setVar("--shell-space", noticeSpace = fixedHeight()),
+    resetNoticeSpace: () => setSpace(fixedHeight()),
     status,
     searchInput,
     announce(message: string) {
