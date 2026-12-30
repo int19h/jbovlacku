@@ -509,7 +509,7 @@ async function mirrorBranchSetup(page: Page) {
       body: JSON.stringify(parent),
     });
     if (!response.ok) throw new Error(await response.text());
-    await new LocalStore().restoreServerOwn(old.identity, [parent.envelope]);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), old.identity, [parent.envelope]);
     return { parent: parent.envelope.id, branch };
   }, { old, corePath, passphrase: PASSPHRASE, target: fixture().definitions.cukta1 });
   await expect.poll(async () => {

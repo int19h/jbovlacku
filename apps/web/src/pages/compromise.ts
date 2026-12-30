@@ -43,7 +43,7 @@ import {
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, HistoryCheckStopped, lifecycleProgress, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
   type KeyBackup,
@@ -624,7 +624,7 @@ export async function compromisePage(
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
     const { history: current, knowledge, stopped } = await readLifecycleHistory(
-      app.store, identity, offline ? [] : peers, offline ? null : app.own.load.bind(app.own), signal, progress,
+      app.store, identity, offline ? [] : peers, !offline, signal, progress,
     );
     const failed = stopped ?? knowledge.find((peer) => peer.outcome !== "complete");
     if (failed)
@@ -877,7 +877,11 @@ export async function compromisePage(
       } catch (error) {
         if (!context.live() || isAbort(error)) return;
         if (!noticeApproval.owns(attempt)) return;
-        app.announce(couldNotCheck(error));
+        if (error instanceof HistoryCheckStopped) {
+          failure = couldNotCheck(error);
+          await renderList();
+          renderActions();
+        } else app.announce(couldNotCheck(error));
         return;
       }
       if (!context.live() || !noticeApproval.owns(attempt)) return;

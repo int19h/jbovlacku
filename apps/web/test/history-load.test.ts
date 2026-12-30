@@ -307,6 +307,8 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     "missing parent",
     "bad signature",
     "foreign record",
+    "foreign head",
+    "wrong history mode",
     "invalid action",
     "quota",
     "rediscovery",
@@ -316,7 +318,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     const seed = new Uint8Array(32).fill(fill);
     const identity = identityFromSeed(seed);
     const original = createEvent(
-      mode === "foreign record" ? new Uint8Array(32).fill(140) : seed,
+      (mode === "foreign record" || mode === "foreign head") ? new Uint8Array(32).fill(140) : seed,
       mode === "missing parent" ? [target(9000)] : [],
       nonce(1),
       {
@@ -355,7 +357,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
             },
           });
         if (url.pathname.includes("/events/"))
-          return route.fulfill({
+          return mode === "foreign head" ? route.fulfill({ json: envelope }) : route.fulfill({
             status: 404,
             json: { code: "missing", message: "The parent record is missing." },
           });
@@ -363,8 +365,8 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
           json: {
             identity,
             snapshot,
-            history: "accepted",
-            envelopes: [envelope],
+            history: mode === "wrong history mode" ? "evaluated" : "accepted",
+            envelopes: mode === "foreign head" ? [] : [envelope],
             next: null,
           },
         });
@@ -408,8 +410,9 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
         frontier: null,
         pending: true,
       });
-    if (mode === "foreign record")
+    if (mode === "foreign record" || mode === "wrong history mode")
       expect(outcome.error).toContain("The server sent an invalid page");
+    if (mode === "foreign head") expect(outcome.error).toContain("signed record for another key");
     if (mode === "invalid action")
       expect(outcome).toMatchObject({
         saved: 1,
@@ -596,7 +599,7 @@ async function browserSign(
 }
 
 for (const leave of [false, true]) {
-  test(leave ? "leaving handover stops its history notice" : "the history notice shows progress and a retry after a stopped page", async ({
+  test(leave ? "leaving handover leaves no signing history notice" : "the history notice shows progress and a retry after a stopped page", async ({
     page,
     browserName,
   }) => {
@@ -672,14 +675,18 @@ for (const leave of [false, true]) {
         });
       }
     };
+    if (leave) {
+      await expect(page.locator("main")).toContainText("Saved 1 record.");
+      await expect(notice).toBeHidden();
+      await page.getByRole("link", { name: "About", exact: true }).click();
+      release();
+      await expect(notice).toBeHidden();
+      return;
+    }
     await expect(notice).toContainText(
       "Loading your signing history. Saved 1 record.",
     );
     await capture("running");
-    if (leave) {
-      await page.getByRole("link", { name: "About", exact: true }).click();
-      await expect(notice).toContainText("You left before the read finished.");
-    }
     release();
     await expect(notice).toContainText("History load stopped. Saved 1 record.");
     await expect(notice).toContainText(
@@ -1244,7 +1251,7 @@ test("a complete history with 65 branches still gives the branch limit", async (
     const core = await import(corePath);
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().recordBranch(identity, records);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), identity, records);
   }, { corePath, identity, records });
   expect(await browserSign(page, identity, fill, true)).toMatchObject({
     error: expect.stringContaining("Own history has more than 64 branches, which is the format limit for one record."),

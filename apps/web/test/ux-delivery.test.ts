@@ -426,8 +426,7 @@ test("only verified server evidence clears a discard marker and notice claims ar
     const identity = envelope.header.issuer;
     const marker = `discarded:${envelope.id}`;
     await store.put("keys", marker, true);
-    await store.recordBranch(identity, [envelope]);
-    await store.rememberOwn(identity, [envelope]);
+    await store.put("ownhistory", envelope.id, envelope);
     const localMarker = await store.get("keys", marker);
     const localNotice = await store.takeOwnRediscoveries(identity);
     const stale = core.createEvent(
@@ -455,14 +454,12 @@ test("only verified server evidence clears a discard marker and notice claims ar
     );
     const invalid = structuredClone(envelope);
     invalid.header.nonce = "3".repeat(32);
-    const invalidBlocked = await store
-      .restoreServerOwn(identity, [invalid])
+    const invalidBlocked = await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [invalid])
       .then(
         () => false,
         () => true,
       );
-    const wrongIdentityBlocked = await store
-      .restoreServerOwn("ed25519:" + "0".repeat(64), [envelope])
+    const wrongIdentityBlocked = await (await import(String("/test/seed-own.ts"))).seedOwn(store, "ed25519:" + "0".repeat(64), [envelope])
       .then(
         () => false,
         () => true,
@@ -505,14 +502,14 @@ test("only verified server evidence clears a discard marker and notice claims ar
     // A separately authenticated server fetch can now restore the same public record.
     const unknownHead = "jve1:" + "e".repeat(64);
     await store.put("heads", identity, [unknownHead]);
-    await store.restoreServerOwn(identity, [envelope]);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [envelope]);
     const restoredHeads = await store.get("heads", identity);
     const claims = await Promise.all([
       store.takeOwnRediscoveries(identity),
       new LocalStore("rediscovery-negative").takeOwnRediscoveries(identity),
     ]);
     await store.queueGroup([item]);
-    await store.restoreServerOwn(identity, [envelope]);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [envelope]);
     const duplicateNotice = await store.takeOwnRediscoveries(identity);
     return {
       id: envelope.id,
@@ -586,7 +583,7 @@ test("rediscovery shows the author a notice for an owned key that is not selecte
         follow: () => () => {},
       },
     );
-    await store.restoreServerOwn(retired.backup.identity, [record.envelope]);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(store, retired.backup.identity, [record.envelope]);
   }, corePath);
   const shell = page.locator("#nonselected-key-shell");
   const notice = shell.getByRole("region", {

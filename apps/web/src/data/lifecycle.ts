@@ -14,7 +14,7 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import { RequestError, TransportError, selfPeer, type Peer } from "./api.ts";
 import {
-  historyPeer, loadOwnHistory, ownAncestors, OwnHistoryInterrupted, type HistoryOptions, type OwnHistory,
+  historyPeer, loadOwnHistory, ownAncestors, type OwnHistory,
 } from "./history.ts";
 import { freshPeer } from "./delivery.ts";
 import {
@@ -28,7 +28,6 @@ import {
   ownLoadKey,
   type KeyBackup,
   type LocalStore,
-  type OwnLoad,
   type OutboxItem,
   type SavedRecipient,
 } from "./store.ts";
@@ -91,44 +90,36 @@ export interface PeerKnowledge {
   heads: string[];
   transfers: { id: string; successor: string }[];
   compromises: string[];
+  events: string[];
 }
 
 export async function readLifecycleHistory(
   store: LocalStore,
   identity: string,
   peers: Peer[],
-  readHome: ((identity: string, options: HistoryOptions) => Promise<OwnHistory>) | null,
+  home: boolean,
   signal: AbortSignal,
   progress: (peer: Peer, saved: number) => void,
 ) {
-  const before = await loadOwnHistory(store, identity, { offline: true, signal });
-  const pending = (await store.get<OwnLoad>("keys", ownLoadKey(identity)))?.pending;
-  const configuredHome = peers.find((peer) => historyPeer(peer) === historyPeer());
-  const order = readHome && !configuredHome ? [selfPeer, ...peers] : [...peers];
-  const resume = order.findIndex((peer) => historyPeer(peer) === pending?.peer);
-  if (resume > 0) order.unshift(...order.splice(resume, 1));
-  const knowledge = new Map<Peer, PeerKnowledge>();
-  let stopped: PeerKnowledge | undefined;
-  for (const peer of order) {
+  const readSaved = (committed: boolean) => loadOwnHistory(store, identity, { offline: true, committed, signal });
+  const before = await readSaved(true);
+  const atHome = (peer: Peer) => historyPeer(peer) === historyPeer();
+  const order = home && !peers.some(atHome) ? [selfPeer, ...peers] : peers;
+  const results = await Promise.all(order.map(async (peer): Promise<PeerKnowledge> => {
     let answered = false;
-    let changed = false;
     const result: PeerKnowledge = {
-      peer, status: "answered", outcome: "complete", heads: [], transfers: [], compromises: [],
+      peer, status: "answered", outcome: "complete", heads: [], transfers: [], compromises: [], events: [],
     };
-    const atHome = historyPeer(peer) === historyPeer();
     try {
-      const options = {
+      const history = await loadOwnHistory(store, identity, {
         peer, signal,
         answered: () => { answered = true; },
-        progress: (saved: number) => {
-          changed = true;
-          progress(peer, saved);
-        },
-      };
-      const history = atHome && readHome ? await readHome(identity, options)
-        : await loadOwnHistory(store, identity, options);
+        progress: (saved) => progress(peer, saved),
+      });
       result.heads = history.serverHeads ?? [];
-      for (const event of ownAncestors(history, result.heads).values()) {
+      const records = ownAncestors(history, result.heads);
+      result.events = [...records.keys()];
+      for (const event of records.values()) {
         if (history.invalidActions?.has(event.id)) continue;
         const action = event.header.action;
         if (action.kind === "identity.transfer")
@@ -138,26 +129,29 @@ export async function readLifecycleHistory(
     } catch (error) {
       signal.throwIfAborted();
       const cause = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
-      const unanswered = !answered && !(error instanceof OwnHistoryInterrupted) &&
-        (error instanceof RequestError || error instanceof TransportError);
+      const unanswered = !answered && (error instanceof RequestError || error instanceof TransportError);
       result.outcome = unanswered ? "unreachable" : "partial";
       result.status = unanswered ? cause : `incomplete: ${cause}`;
-      if (!unanswered || (readHome && atHome)) stopped ??= result;
-    } finally {
-      if (changed && !(atHome && readHome)) store.onOwnBranchSaved?.(identity);
     }
-    knowledge.set(peer, result);
+    return result;
+  }));
+  const history = await readSaved(order.length > 0);
+  const sources = new Map<string, Peer>();
+  for (const result of results) {
+    if (result.heads.some((id) => !history.events.has(id))) {
+      result.outcome = "partial";
+      result.status = "incomplete: The saved history changed during the check";
+    }
+    for (const id of result.events)
+      if (!before.events.has(id) && !sources.has(id)) sources.set(id, result.peer);
   }
-  const history = await loadOwnHistory(store, identity, { offline: true, signal });
-  for (const result of knowledge.values()) {
-    if (result.heads.every((id) => history.events.has(id))) continue;
-    result.outcome = "partial";
-    result.status = "incomplete: The saved history changed during the check";
-    stopped ??= result;
-  }
+  const fetched = [...history.events.keys()].filter((id) => !before.events.has(id)).length;
+  if (fetched) store.onOwnBranchSaved?.(identity);
   return {
-    history, stopped, knowledge: peers.map((peer) => knowledge.get(peer)!),
-    fetched: [...history.events.keys()].filter((id) => !before.events.has(id)).length,
+    history, sources, fetched,
+    stopped: results.find((k) => k.outcome === "partial") ??
+      results.find((k) => home && atHome(k.peer) && k.outcome === "unreachable"),
+    knowledge: results.filter((k) => peers.includes(k.peer)),
   };
 }
 /** A persisted handover: both events and the successor, for status and retries. */

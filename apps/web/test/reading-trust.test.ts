@@ -161,7 +161,7 @@ test("conflicting public trust has its own section and names the shun effect", a
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup,
@@ -1227,7 +1227,7 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
           value: "clear",
         },
       );
-      await store.recordBranch(data.old.identity, [concurrent.envelope]);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(store, data.old.identity, [concurrent.envelope]);
       const transports = await Promise.all(
         [0, 1].map(() =>
           signWith(key, data.successor.identity, [], {

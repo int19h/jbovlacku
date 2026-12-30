@@ -82,7 +82,9 @@ export function snapshotExpired(error: unknown): boolean {
 export type HistoryOptions = {
   offline?: boolean;
   registers?: boolean;
-  judgments?: string[];
+  enough?: (history: OwnHistory) => boolean;
+  prefix?: (history: OwnHistory) => void;
+  committed?: boolean;
   transfer?: string;
   signal?: AbortSignal;
   peer?: Peer;
@@ -125,7 +127,7 @@ export async function loadOwnHistory(
       return await readOwnHistory(store, identity, options, seen, reported);
     } catch (error) {
       if (!(error instanceof OwnHistoryChanged)) throw error;
-      options.signal?.throwIfAborted();
+      if (options.signal?.aborted) throw new OwnHistoryInterrupted(options.signal.reason);
     }
   }
 }
@@ -138,6 +140,10 @@ async function readOwnHistory(
 ): Promise<OwnHistory> {
   const readState = () => timed(store.get<OwnLoad>("keys", ownLoadKey(identity)), storageSignal(options.signal));
   let state = (await readState()) ?? {};
+  const scope = !options.offline && (options.peer || options.transfer)
+    ? `own-pages:${JSON.stringify([identity, historyPeer(options.peer), options.transfer])}` : null;
+  let staged = scope ? await store.get<OwnLoad>("meta", scope) ?? {} : state;
+  const scoped = scope || options.committed;
   const [heads, items, branches] = await timed(Promise.all([
     store.get<string[]>("heads", identity),
     store.list<OutboxItem>("outbox"),
@@ -153,7 +159,7 @@ async function readOwnHistory(
     if (seen.size > WORK_LIMIT + Number(!!options.transfer && seen.has(options.transfer))) throw workLimit();
   };
   const local = new Map<string, Envelope>();
-  const verified = new Map<string, Envelope>();
+  let verified = new Map<string, Envelope>();
   const invalidActions = new Set<string>();
   const unmarked = new Map<string, CheckedOwn>();
   const add = ({ ownCheck, ...envelope }: CheckedOwn) => {
@@ -164,7 +170,11 @@ async function readOwnHistory(
   for (const item of items)
     if (options.registers || item.identity === identity)
       local.set(item.id, (JSON.parse(item.transport) as Transport).envelope);
+  const committed = scoped
+    ? ownAncestors({ events: new Map(branches.map((row) => [row.id, row])) }, remembered)
+    : null;
   for (const { id, header, signature, ownCheck } of branches) {
+    if (committed && !committed.has(id)) continue;
     const envelope = { id, header, signature };
     if (options.registers || envelope.header.issuer === identity)
       local.set(envelope.id, envelope);
@@ -177,41 +187,59 @@ async function readOwnHistory(
       unmarked.set(envelope.id, checked);
       add(checked);
     }
+  const base = [...verified.keys()];
+  const pageRows = new Map<string, CheckedOwn>();
+  for (const row of scope ? await store.ownPages(scope) : []) {
+    if (verified.has(row.id)) continue;
+    pageRows.set(row.id, row);
+    add(row.ownCheck?.version === ownCheckVersion ? row : checkOwnRecord(identity, row));
+  }
   const missingReported = (id: string) => !verified.has(id);
   const save = async (pending: OwnCapture | undefined, rows: CheckedOwn[] = [], frontier?: string[]) => {
     const signal = storageSignal(options.signal);
     if (pending) pending = { ...pending, observed: [...new Set([...pending.observed, ...[...reported].filter(missingReported)])] };
-    state = await timed(store.saveOwnLoad(identity, state, pending, rows, frontier, signal), signal);
+    if (scope && pending) {
+      staged = await timed(store.saveOwnPages(scope, staged, pending, rows), signal);
+      for (const row of rows) pageRows.set(row.id, row);
+      return;
+    }
+    if (scope && frontier) {
+      rows = [...rows, ...[...pageRows.values()].filter((row) => verified.has(row.id))];
+    }
+    state = await timed(store.saveOwnLoad(identity, state, scope ? state.pending : pending, rows, frontier, signal,
+      scope ? { scope, revision: staged.revision, partial: !!options.transfer } : undefined), signal);
+    if (!scope) staged = state;
   };
   const walk = (observed: string[]) => {
     const parents = new Set<string>();
-    for (const record of verified.values())
+    const selected = scoped
+      ? ownAncestors({ events: verified }, [...base, ...remembered, ...(options.transfer ? [options.transfer] : reported)])
+      : verified;
+    for (const record of selected.values())
       for (const id of record.header.previous) parents.add(id);
-    const missing = [...new Set([...remembered, ...observed, ...reported, ...parents])]
+    const tips = options.transfer ? [options.transfer] : [...reported];
+    const missing = [...new Set([...remembered, ...observed, ...tips, ...parents])]
       .filter((id) => !verified.has(id));
     for (const id of missing) track(id);
     return {
-      missing,
-      frontier: [...verified.keys()].filter((id) => !parents.has(id)).sort(),
+      missing, selected,
+      frontier: [...selected.keys()].filter((id) => !parents.has(id)).sort(),
     };
   };
   const transferReady = () => options.transfer !== undefined &&
     ownAncestors({ events: verified }, [options.transfer], true).size > 0;
   const request = { peer: options.peer, signal: options.signal, timeoutMs: REQUEST_MS, readSnapshot: null };
-  let { missing, frontier } = walk(state.pending?.observed ?? []);
+  let { missing, frontier } = walk(scoped ? [] : state.pending?.observed ?? []);
   let snapshot: string | null = null;
   const serverHeads: string[] = [];
-  let complete = !state.pending && missing.length === 0 &&
+  let complete = (!!scoped || !state.pending) && missing.length === 0 &&
     (!options.offline || !!state.complete || remembered.length > 0);
-  if (!options.offline && !transferReady()) {
-    const peer = historyPeer(options.peer);
-    if (state.pending && state.pending.peer !== peer)
-      throw new OwnHistoryInterrupted(new Error("Resume the history check with the server that supplied these records."));
-    if (state.pending?.snapshot) options.answered?.();
-    const fresh = !state.pending;
-    let capture: OwnCapture = state.pending ?? {
-      peer, snapshot: null, after: null, observed: [], capturedAt: Date.now(),
+  if (!options.offline) {
+    const fresh = !staged.pending;
+    let capture: OwnCapture = staged.pending ?? {
+      snapshot: null, after: null, observed: [], capturedAt: Date.now(),
     };
+    if (options.peer && scope) capture = { ...capture, snapshot: null, headAfter: undefined, observed: [] };
     let expiries = 0;
     let lastSaved = verified.size;
     let limit = 128;
@@ -219,7 +247,7 @@ async function readOwnHistory(
     let mayUseWarmHead = fresh && verified.size > 0 && missing.length === 0;
     let lastCaptureSize = verified.size;
     let resumed = !fresh && capture.snapshot !== null;
-    if (state.pending) options.progress?.(verified.size);
+    if (staged.pending) options.progress?.(verified.size);
     const saveRecords = async (records: CheckedOwn[], after = capture.after) => {
       capture = { ...capture, after };
       await save(capture, records);
@@ -233,7 +261,8 @@ async function readOwnHistory(
       const { envelope, actionValid } = await getCheckedEnvelope(id, capture.snapshot!, request).catch(async (error) => {
         if (error instanceof RequestError && error.status === 404) {
           const pin = capture.snapshot;
-          while (state.pending?.snapshot === pin) {
+          if (scope && staged.pending) await save({ ...staged.pending, snapshot: null, headAfter: undefined });
+          while (!scope && state.pending?.snapshot === pin) {
             try {
               await save({ ...state.pending, snapshot: null, headAfter: undefined });
               break;
@@ -257,11 +286,11 @@ async function readOwnHistory(
     };
     for (;;) {
       try {
-        if ([...reported].some((id) => missingReported(id) && !state.pending?.observed.includes(id))) {
+        if (!scope && [...reported].some((id) => missingReported(id) && !state.pending?.observed.includes(id))) {
           await save(capture);
           options.progress?.(verified.size);
         }
-        while (!capture.snapshot || capture.headAfter !== null) {
+        while (!transferReady() && (!capture.snapshot || capture.headAfter !== null)) {
           if (++pages > 64) throw workLimit();
           const after = capture.headAfter ?? null;
           const page = await identityHeads(identity, capture.snapshot, after, request);
@@ -279,20 +308,20 @@ async function readOwnHistory(
           for (const id of page.heads) reported.add(id);
           capture = { ...capture, snapshot: page.snapshot, headAfter: page.next };
           for (const id of page.heads) track(id);
-          if (state.pending || missing.length || page.heads.some(missingReported)) {
+          if (staged.pending || missing.length || page.heads.some(missingReported)) {
             await save(capture);
             options.progress?.(verified.size);
           }
         }
-        ({ missing, frontier } = walk(capture.observed));
+        ({ missing, frontier } = walk(scoped ? [] : capture.observed));
         if (mayUseWarmHead && missing.length === 1) {
           mayUseWarmHead = false;
           await single(missing[0]);
-          ({ missing, frontier } = walk(capture.observed));
+          ({ missing, frontier } = walk(scoped ? [] : capture.observed));
         }
         let after = capture.after;
         while (missing.length && !transferReady()) {
-          const page = await ownEnvelopePage(identity, capture.snapshot, after, limit, request).catch((error) => {
+          const page = await ownEnvelopePage(identity, capture.snapshot!, after, limit, request).catch((error) => {
             if (!(error instanceof TransportError) || error.kind !== "timeout" || limit === 1) throw error;
             limit = Math.max(1, Math.floor(limit / 2));
             return null;
@@ -309,18 +338,18 @@ async function readOwnHistory(
           if (page.next === null) break;
           after = page.next;
         }
-        while (({ missing, frontier } = walk(capture.observed)).missing.length && !transferReady()) {
+        while (({ missing, frontier } = walk(scoped ? [] : capture.observed)).missing.length && !transferReady()) {
           for (const id of missing) if (!verified.has(id)) await single(id);
         }
-        if (missing.length && transferReady()) break;
-        if (resumed ||
-          (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS)) {
+        if (!transferReady() && (resumed ||
+          (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS))) {
           lastCaptureSize = verified.size;
           captureAgain();
           continue;
         }
         snapshot = capture.snapshot;
-        if (state.pending || !state.complete || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
+        if (scope) verified = walk([]).selected;
+        if (staged.pending || !state.complete || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
           await save(undefined, [...unmarked.values()], frontier);
           storedHeads = frontier;
         }
@@ -329,7 +358,7 @@ async function readOwnHistory(
       } catch (error) {
         if (!snapshotExpired(error)) {
           if (error instanceof OwnHistoryChanged) throw error;
-          if (reported.size && (await readState())?.revision !== state.revision)
+          if (!scope && reported.size && (await readState())?.revision !== state.revision)
             throw new OwnHistoryChanged();
           throw [...reported].some(missingReported) ? new OwnHistoryInterrupted(error) : error;
         }
@@ -340,21 +369,20 @@ async function readOwnHistory(
         captureAgain();
       }
     }
-  } else if (unmarked.size) {
+  } else if (!scoped && unmarked.size) {
     await save(state.pending, [...unmarked.values()]);
   }
   if (!options.transfer && complete && frontier.length > 64)
     throw new Error("Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.");
-  const pending = !!state.pending;
+  const pending = !scoped && !!state.pending;
   const currentComplete = complete;
   const inherited = new Map<string, string>();
   let earlier: OwnHistory["earlier"];
-  const onlyCurrent = options.judgments?.every((target) =>
-    [...verified.values()].some(({ id, header }) =>
-      !invalidActions.has(id) && header.action.kind === "judgment.set" && header.action.target === target,
-    ),
-  );
-  if (options.registers && !pending && !onlyCurrent) {
+  const result = () => ({
+    identity, snapshot, frontier, storedHeads, events: verified, inherited, invalidActions,
+    complete, currentComplete, pending, serverHeads, earlier, revision: state.revision ?? null,
+  });
+  if (options.registers && !pending) {
     const key = `own-continuity:${identity}`;
     const links = new Map(await timed(store.get<[string, string][]>("meta", key)));
     const rootOf = (records: Iterable<Envelope>) => {
@@ -367,7 +395,9 @@ async function readOwnHistory(
     const waiting = "Finish loading history from your earlier key before changing a choice from it.";
     let saved = 0;
     try {
-      while (root && !invalidActions.has(root.id) && root.header.action.kind === "identity.accept") {
+      while (root && !invalidActions.has(root.id) && root.header.action.kind === "identity.accept" && !options.enough?.(result())) {
+        options.prefix?.({ ...result(), complete: false, events: new Map(verified),
+          inherited: new Map(inherited), invalidActions: new Set(invalidActions) });
         const transferId = root.header.action.transfer;
         if (!eventId(transferId)) break;
         const confirmed = links.get(root.id) === transferId;
@@ -431,11 +461,7 @@ async function readOwnHistory(
   const latest = earlier && options.signal?.aborted
     ? await timed(store.get<OwnLoad>("keys", ownLoadKey(identity))) : await readState();
   if (latest?.revision !== state.revision) throw new OwnHistoryChanged();
-  return {
-    identity, snapshot, frontier, storedHeads,
-    events: verified, inherited, invalidActions, complete, currentComplete, pending, serverHeads, earlier,
-    revision: state.revision ?? null,
-  };
+  return result();
 }
 /** Follows only the signed predecessors of the supplied tips. */
 export function ownAncestors(history: Pick<OwnHistory, "events">, tips: string[], closed = false) {

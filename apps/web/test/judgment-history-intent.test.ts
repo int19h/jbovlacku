@@ -994,7 +994,7 @@ test("Undo of a conflict between two keys of one person clears each key", async 
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup: backup as any,

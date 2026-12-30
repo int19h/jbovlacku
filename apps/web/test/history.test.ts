@@ -309,7 +309,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         let pages = 0;
         let eventReads = 0;
         const store = new LocalStore(scenario.name);
-        if (scenario.remembered) await store.recordBranch(identity, [parent, heads[64]]);
+        if (scenario.remembered) await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [parent, heads[64]]);
         window.fetch = async (url, options) => {
           const path = String(url);
           if (!path.includes("/api/v1/"))
@@ -679,7 +679,7 @@ test("a history read that meets another one reports the stored heads as they are
     const list = store.list.bind(store);
     let saved: Promise<string[]> | undefined;
     store.list = async (name: string) => {
-      await (saved ??= other.restoreServerOwn(identity, [record]));
+      await (saved ??= (await import(String("/test/seed-own.ts"))).seedOwn(other, identity, [record]));
       return list(name);
     };
     const history = await loadOwnHistory(store, identity, {

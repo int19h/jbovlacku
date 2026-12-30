@@ -157,6 +157,7 @@ function browser(reader: Author, saved: Envelope[] = []) {
   const outbox: Envelope[] = [...saved];
   const fetched = new Map<string, Envelope>();
   const meta = new Map<string, unknown>();
+  const pageRows = new Map<string, Map<string, any>>();
   let writes = 0;
   const own = () => [...outbox, ...fetched.values()];
   const store = {
@@ -174,19 +175,20 @@ function browser(reader: Author, saved: Envelope[] = []) {
             identity: envelope.header.issuer,
             transport: JSON.stringify({ envelope, body: null }),
           })),
-    restoreServerOwn: async (issuer: string, events: Envelope[]) => {
-      for (const event of events) fetched.set(event.id, event);
-      return frontier(own(), issuer);
+    ownPages: async (scope: string) => [...pageRows.get(scope)?.values() ?? []],
+    saveOwnPages: async (scope: string, state: object, pending: unknown, events: any[]) => {
+      const rows = pageRows.get(scope) ?? new Map();
+      for (const event of events) rows.set(event.id, event);
+      pageRows.set(scope, rows);
+      const next = { ...state, pending };
+      meta.set(scope, next);
+      return next;
     },
     saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[]) => {
       for (const event of events) fetched.set(event.id, event);
       const next = { ...state, pending, complete: heads ? true : state.complete, revision: crypto.randomUUID() };
       meta.set(`own-load:${issuer}`, next);
       return next;
-    },
-    rememberOwn: async (_issuer: string, events: Envelope[]) => {
-      writes++;
-      for (const event of events) fetched.set(event.id, event);
     },
   };
   const actorKey = `own-trust-actors:${reader.identity}`;
@@ -479,7 +481,14 @@ test("a partial online read lasts for one page", async () => {
   server.events = [...old.events, ...current.events];
   server.successors.set(old.identity, current.identity);
   own.navigated();
-  const second = await own.trust();
+  const second = await new Promise<Awaited<ReturnType<typeof own.trust>>>((resolve) => {
+    const check = async () => {
+      const value = await own.trust();
+      if (value?.complete) resolve(value);
+    };
+    own.subscribe(() => void check());
+    void check();
+  });
   assert.equal(server.count("identity-heads/"), 3);
   assert.equal(second?.complete, true);
   assert.equal(second?.rows[0].heads[0].subject, subject(31));

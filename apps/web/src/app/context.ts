@@ -122,26 +122,38 @@ export class OwnState {
     const identity = this.session.identity;
     if (!identity || !this.session.storageAvailable || historyBlocked(this.loadStatus)) return null;
     const read = this.cache ??= this.read(identity);
+    const history = read.history;
     const value = await result(read);
     if (identity !== this.session.identity) return null;
-    return read === this.cache ? value : this.current(result);
+    return read === this.cache && history === read.history ? value : this.current(result);
   }
   private read(identity: string, offline = this.offline()): OwnRead {
-    const load = (offline: boolean) =>
-      this.load(identity, { offline, registers: true }, read);
-    const read: OwnRead = {
-      history: Promise.resolve().then(() => load(offline)).then(
-        (history) => {
-          read.onePage = !offline && !history.complete;
-          return history;
-        },
-        (error) => {
-          read.onePage = true;
-          return offline || error instanceof OwnHistoryInterrupted ? null : load(true).catch(() => null);
-        },
-      ),
-      onePage: false,
+    let resolve!: (history: OwnHistory | null) => void;
+    const first = new Promise<OwnHistory | null>((done) => { resolve = done; });
+    const read: OwnRead = { history: first, onePage: false };
+    const publish = (history: OwnHistory | null) => {
+      const previous = read.history;
+      read.history = Promise.resolve(history);
+      read.registers = undefined;
+      resolve(history);
+      if (this.cache === read && previous !== first)
+        this.invalidate({}, read);
     };
+    const load = (offline: boolean) =>
+      this.load(identity, { offline, registers: true, prefix: (history) => {
+        read.onePage = !offline;
+        publish(history);
+      } }, read);
+    void Promise.resolve().then(() => load(offline)).then(
+      (history) => {
+        read.onePage = !offline && !history.complete;
+        publish(history);
+      },
+      async (error) => {
+        read.onePage = true;
+        publish(offline || error instanceof OwnHistoryInterrupted ? null : await load(true).catch(() => null));
+      },
+    );
     return read;
   }
   private reads = new Set<Promise<OwnHistory>>();
@@ -158,7 +170,7 @@ export class OwnState {
     const current = identity === this.session.identity;
     const reads = this.reads;
     const visible = () => current && reads === this.reads;
-    const share = current && !options.offline && !options.signal && !options.judgments;
+    const share = current && !options.offline && !options.signal && !options.enough;
     const loading = this.loading;
     if (share && loading && !!loading.registers === !!options.registers) return loading.result;
     const controller = options.registers && !options.signal && !options.offline ? new AbortController() : undefined;
@@ -178,7 +190,7 @@ export class OwnState {
         this.showProgress({ ...history.earlier, earlier: true }, owner);
       } else if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
         this.loaded++;
-        if (!this.loadStatus?.earlier || (options.registers && !options.judgments))
+        if (!this.loadStatus?.earlier || (options.registers && !options.enough))
           this.showProgress(null, owner);
       } else if (visible() && history.pending && this.offline() && !reads.size)
         this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });

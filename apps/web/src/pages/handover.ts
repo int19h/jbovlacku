@@ -81,7 +81,8 @@ interface Gathered {
   existingTransfer: { id: string; successor: string; peer: string } | null;
   compromised: string | null;
   transfer: Envelope | null;
-  acceptances: { id: string; peer: string }[];
+  acceptances: { id: string; peer: string; href?: string }[];
+  retryRecovery?: boolean;
   recoveryBlocked: string | null;
   /** Why the ordinary handover is blocked, or null. */
   blocked: string | null;
@@ -437,10 +438,18 @@ export async function handoverPage(
     card.append(test);
     keyBox.append(card);
   };
+  const checkFailure = (error: unknown) => {
+    const message = couldNotCheck(error);
+    if (error instanceof HistoryCheckStopped) {
+      gatherFailure = message;
+      renderHistory();
+      renderApprove();
+    } else app.announce(message);
+  };
   const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
     const { peers } = configuredPeers(app);
-    const { history, knowledge, fetched, stopped } = await readLifecycleHistory(
-      app.store, old.identity, peers, app.offlineSigning.value ? null : app.own.load.bind(app.own), signal, progress,
+    const { history, knowledge, fetched, stopped, sources } = await readLifecycleHistory(
+      app.store, old.identity, peers, !app.offlineSigning.value, signal, progress,
     );
     if (stopped?.outcome === "unreachable") throw new Error(stopped.status + ".");
     let existingTransfer: Gathered["existingTransfer"] = null;
@@ -458,31 +467,18 @@ export async function handoverPage(
         existingTransfer = {
           id: envelope.id,
           successor: String(envelope.header.action.successor),
-          peer: "this browser",
+          peer: sources.get(envelope.id)?.label ?? "this browser",
         };
       if (envelope.header.action.kind === "identity.compromise")
-        compromised = "this browser";
+        compromised = sources.get(envelope.id)?.label ?? "this browser";
     }
-    for (const k of knowledge) {
-      for (const t of k.transfers)
-        existingTransfer ??= {
-          id: t.id,
-          successor: t.successor,
-          peer: k.peer.label,
-        };
-      if (k.compromises.length) compromised ??= k.peer.label;
-    }
-    const transferIds = new Set([
-      ...[...history.events.values()]
-        .filter((event) => !history.invalidActions?.has(event.id) &&
-          event.header.action.kind === "identity.transfer")
-        .map((event) => event.id),
-      ...knowledge.flatMap((k) => k.transfers.map((t) => t.id)),
-    ]);
+    const transferIds = [...history.events.values()]
+      .filter((event) => !history.invalidActions?.has(event.id) && event.header.action.kind === "identity.transfer");
     let transfer: Envelope | null = null;
     let recoveryBlocked: string | null = null;
     const acceptances: Gathered["acceptances"] = [];
     let successorRevision: string | null | undefined;
+    let retryRecovery = false;
     if (existingTransfer) {
       // A discovered transfer retires ordinary signing even if its acceptance is lost.
       const db = await app.store.database;
@@ -492,7 +488,7 @@ export async function handoverPage(
         const request = keys.get(`transfer-known:${old.identity}`);
         request.onsuccess = () =>
           keys.put(
-            transferIds.size !== 1 ||
+            transferIds.length !== 1 ||
               (request.result && request.result !== existingTransfer!.id)
               ? "conflicting-transfers"
               : existingTransfer!.id,
@@ -507,17 +503,20 @@ export async function handoverPage(
         tx.onerror = () => {};
       });
       const successor = await readLifecycleHistory(
-        app.store, existingTransfer.successor, peers, app.own.load.bind(app.own), signal, progress,
+        app.store, existingTransfer.successor, peers, true, signal, progress,
       );
       const successorHistory = successor.history;
       const failed = stopped ?? successor.stopped ??
         [...knowledge, ...successor.knowledge].find((peer) => unanswered(peer));
+      retryRecovery = !!failed;
       const cause = failed && `${failed.peer.label}: ${failed.status}`;
       if (!peers.length || cause)
         recoveryBlocked = `${cause ? cause + ". " : ""}Recovery needs a complete answer from every configured peer. An unanswered or incomplete peer blocks it.`;
-      if (transferIds.size !== 1)
+      if (transferIds.length !== 1) {
+        retryRecovery = false;
         recoveryBlocked =
           "Conflicting transfers block recovery. No acceptance can be signed here.";
+      }
       if (blocked || compromised)
         recoveryBlocked ??=
           "The old key's history or compromise state blocks recovery.";
@@ -538,11 +537,13 @@ export async function handoverPage(
           !successorHistory.invalidActions?.has(event.id) &&
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
-        )
+        ) {
+          const source = successor.sources.get(event.id);
           acceptances.push({
-            id: event.id,
-            peer: "this browser and its server",
+            id: event.id, peer: source?.label ?? "this browser",
+            href: source && `${source.base}/events/${encodeURIComponent(event.id)}`,
           });
+        }
       if (
         !successorHistory.complete ||
         successorHistory.events.size
@@ -577,6 +578,7 @@ export async function handoverPage(
       recoveryBlocked,
       digest,
       successorRevision,
+      retryRecovery,
     };
   });
   const renderHistory = () => {
@@ -655,11 +657,9 @@ export async function handoverPage(
       list.append(item);
     }
     historyBox.append(list);
-    if (g.blocked || g.recoveryBlocked)
-      historyBox.append(
-        ...(g.blocked ? [p(g.blocked, "notice")] : []),
-        button("Retry", () => void loadHistory(), { class: "btn" }),
-      );
+    if (g.blocked) historyBox.append(p(g.blocked, "notice"));
+    if (!g.compromised && !g.acceptances.length && (g.existingTransfer ? g.retryRecovery : g.blocked))
+      historyBox.append(button("Retry", () => void loadHistory(), { class: "btn" }));
     if (g.compromised)
       historyBox.append(
         p(
@@ -694,9 +694,7 @@ export async function handoverPage(
           "p",
           { class: "small" },
           text(`${found.peer}: authenticated acceptance `),
-          link(found.id, `/definition/${encodeURIComponent(found.id)}`, {
-            class: "touch-link",
-          }),
+          found.href ? link(found.id, found.href, { class: "touch-link" }) : text(found.id),
         ),
       );
     if (g.recoveryBlocked) {
@@ -822,7 +820,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!recoveryApproval.owns(attempt)) return;
-          app.announce(couldNotCheck(error));
+          checkFailure(error);
           return;
         }
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
@@ -1083,7 +1081,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!handoverApproval.owns(attempt)) return;
-          app.announce(couldNotCheck(error));
+          checkFailure(error);
           return;
         }
         if (!context.live() || !handoverApproval.owns(attempt)) return;
@@ -1230,11 +1228,13 @@ export async function handoverPage(
   renderKey();
   await loadHistory();
 }
+export class HistoryCheckStopped extends Error {}
+
 /** Keeps the progress and Stop control with the check that owns them. */
 export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
   let active: AbortController | undefined;
   const status = el("p", { role: "status" });
-  const stop = button("Stop", () => active?.abort(new Error("You stopped the history check.")), { class: "btn" });
+  const stop = button("Stop", () => active?.abort(new HistoryCheckStopped("You stopped the history check.")), { class: "btn" });
   const box = el("div", { class: "stack" }, status, stop);
   box.hidden = true;
   parent.append(box);
@@ -1245,7 +1245,7 @@ export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
     status.textContent = "Checking the key's history…";
     try {
       return await run(AbortSignal.any([page, check.signal]), (peer, saved) => {
-        if (active === check) status.textContent = `Checking ${peer.label}. Saved ${saved} records.`;
+        if (active === check) status.textContent = `Checking ${peer.label}. Saved ${saved} ${saved === 1 ? "record" : "records"}.`;
       });
     } finally {
       if (active === check) {

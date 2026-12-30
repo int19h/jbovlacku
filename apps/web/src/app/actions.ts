@@ -34,6 +34,8 @@ import type { Transport } from "../model/types.ts";
 export interface GroupItem {
   action: Record<string, unknown> & { kind: string };
   body: unknown | null;
+  /** The author of a definition whose status this action changes. */
+  currentAuthor?: string;
   /** Checks the approved action against the history that supplies the parents. */
   checkHistory?: (history: OwnHistory) => void | Promise<void>;
   /**
@@ -111,10 +113,14 @@ export class Signer {
     // record would be a new first event for a key that may already have
     // history on a server. Both offline paths use this rule.
     const checked = items.filter((item) => item.checkHistory);
-    const judgments = checked.length && checked.every(({ action }) => action.kind === "judgment.set")
-      ? checked.map(({ action }) => String(action.target)) : undefined;
+    const enough = checked.length ? (history: OwnHistory) => checked.every(({ action, currentAuthor }) =>
+      currentAuthor === identity ||
+      (action.kind === "judgment.set" && [...history.events.values()].some(({ id, header }) =>
+        !history.invalidActions?.has(id) && header.action.kind === action.kind && header.action.target === action.target,
+      )),
+    ) : undefined;
     const load = (offline: boolean) => {
-      const options = { offline, registers: checked.length > 0, judgments };
+      const options = { offline, registers: checked.length > 0, enough };
       return this.own?.load?.(identity, options) ?? loadOwnHistory(session.store, identity, options);
     };
     const localParents = async () => {
