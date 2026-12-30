@@ -30,7 +30,7 @@ pub use ranking_inputs::{RankingBase, RankingGroup, RankingPublication, WordInpu
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
 pub use policy::{
     Context, ContextGraph, PositiveEdge, RankingIndexCounts, SetupMeter, evaluate_context,
-    evaluate_context_with_targets, prepare_approximate_context,
+    evaluate_context_with_all_word_publications, prepare_approximate_context,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,4 +1,9 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -46,8 +51,58 @@ export function fixture(): Fixture {
   return JSON.parse(readFileSync(process.env.JVC_FIXTURE_FILE!, "utf8"));
 }
 export const PASSPHRASE = "test passphrase with spaces";
+const guardedWebKitContexts = new WeakSet<BrowserContext>();
+/**
+ * Linux WebKit with libgcrypt before WebKit 323215@main rejects an Ed25519
+ * generateKey result with OperationError when the public or private key starts
+ * with a zero byte (WebKit bug 307095, 511/65536). Retry only that exact
+ * prototype call on Linux WebKit so own-property mocks and other errors pass
+ * through unchanged.
+ */
+export async function guardLinuxWebKitEd25519(page: Page) {
+  if (
+    process.platform !== "linux" ||
+    page.context().browser()?.browserType().name() !== "webkit"
+  )
+    return;
+  const context = page.context();
+  if (guardedWebKitContexts.has(context)) return;
+  guardedWebKitContexts.add(context);
+  await context.addInitScript(() => {
+    const proto = SubtleCrypto.prototype as SubtleCrypto & {
+      __linuxWebKitEd25519Guard?: boolean;
+    };
+    if (proto.__linuxWebKitEd25519Guard) return;
+    proto.__linuxWebKitEd25519Guard = true;
+    const original = proto.generateKey;
+    proto.generateKey = async function (
+      this: SubtleCrypto,
+      algorithm: AlgorithmIdentifier,
+      extractable: boolean,
+      keyUsages: readonly KeyUsage[],
+    ) {
+      const name = typeof algorithm === "string" ? algorithm : algorithm?.name;
+      if (String(name).toLowerCase() !== "ed25519")
+        return original.call(this, algorithm, extractable, keyUsages);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await original.call(this, algorithm, extractable, keyUsages);
+        } catch (error) {
+          if (
+            attempt < 7 &&
+            error instanceof DOMException &&
+            error.name === "OperationError"
+          )
+            continue;
+          throw error;
+        }
+      }
+    } as typeof proto.generateKey;
+  });
+}
 /** Creates a disposable key through the page and leaves it unlocked. */
 export async function createIdentity(page: Page, passphrase = PASSPHRASE) {
+  await guardLinuxWebKitEd25519(page);
   await page.goto("/identity");
   await page.getByLabel("New passphrase", { exact: true }).fill(passphrase);
   await page.getByLabel("Repeat passphrase").fill(passphrase);
@@ -270,6 +325,7 @@ export async function transferFixture(
  * Returns the identity of the new key.
  */
 export async function createSuccessor(page: Page) {
+  await guardLinuxWebKitEd25519(page);
   await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
   await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
   const downloadPromise = page.waitForEvent("download");

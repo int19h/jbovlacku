@@ -890,14 +890,11 @@ async function lateActivity(page: Page) {
   });
   return release;
 }
-const LOSES =
-  "The refresh draws this page again. It drops text and choices here that you did not save or sign.";
-/** Presses the refresh of the page of a key and expects the focus on its name. */
-async function refreshKey(page: Page) {
-  await expect(main(page)).toContainText(LOSES);
-  await page
-    .getByRole("button", { name: "Refresh the profile" })
-    .press("Enter");
+/** Updates the page of a key and expects the focus on its name. */
+async function updateKey(page: Page, changed = false) {
+  await page.getByRole("button", { name: "Update this page" }).press("Enter");
+  if (changed)
+    await page.getByRole("button", { name: "Leave without saving" }).click();
   await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
   await expect(main(page)).not.toContainText("Activity is unavailable");
 }
@@ -926,7 +923,7 @@ test("a late activity answer keeps what a person typed in the profile editor", a
   await expect(bio).toContainText("mi tavla bau la lojban");
   await expect(links).toHaveValue("https://example.org/alice");
   await expect(preview).toContainText("la .alis.");
-  await refreshKey(page);
+  await updateKey(page, true);
   await expect(name).toHaveValue("");
 });
 
@@ -945,7 +942,7 @@ test("a late activity answer keeps an open trust panel, and the refresh then sho
   release();
   await expect(main(page)).toContainText("Activity is unavailable");
   await expect(panel).toBeVisible();
-  await refreshKey(page);
+  await updateKey(page);
   await expect(activityRow(page, idOf(definition))).toBeVisible();
 });
 

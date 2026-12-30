@@ -6,6 +6,10 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import type { KeyBackup } from "./store.ts";
 const alg = "PBES2-HS256+A128KW";
+const createMessage =
+  "This browser did not create the key. Try again. If this repeats, reload the page or use another browser.";
+const unsupportedKeyMessage =
+  "This browser does not support Ed25519 keys. Use a newer browser to create a key.";
 const unlockMessage = "This file did not unlock with that passphrase.";
 const storedUnlockMessage = "That passphrase did not unlock the key.";
 let decrypting = false;
@@ -108,15 +112,16 @@ export async function createKey(
 ): Promise<{ backup: KeyBackup; key: CryptoKey }> {
   if (!isSecureContext || !crypto.subtle)
     throw new Error("Key creation needs a secure browser connection.");
-  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
-    "sign",
-    "verify",
-  ])) as CryptoKeyPair;
-  const pkcs8 = new Uint8Array(
-    await crypto.subtle.exportKey("pkcs8", pair.privateKey),
-  );
+  let pkcs8: Uint8Array | undefined;
   try {
-    const { key, identity } = await keyFromPkcs8(pkcs8);
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    pkcs8 = new Uint8Array(
+      await crypto.subtle.exportKey("pkcs8", pair.privateKey),
+    );
+    const { key, identity } = await keyFromPkcs8(pkcs8, createMessage);
     const jwe = await new CompactEncrypt(pkcs8)
       .setProtectedHeader({ alg, enc: "A256GCM" })
       .setKeyManagementParameters({
@@ -128,8 +133,15 @@ export async function createKey(
       backup: { format: "jbovlacku-key-backup", version: 1, identity, jwe },
       key,
     };
+  } catch (error) {
+    if (
+      (error instanceof DOMException || error instanceof Error) &&
+      error.name === "NotSupportedError"
+    )
+      throw new Error(unsupportedKeyMessage);
+    throw new Error(createMessage);
   } finally {
-    pkcs8.fill(0);
+    pkcs8?.fill(0);
   }
 }
 export async function unlockKey(
