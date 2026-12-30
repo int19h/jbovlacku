@@ -1,4 +1,5 @@
 import type {
+  VirtualDescriptor,
   PublicationStatus,
   STATE_EXPORT_VERSION,
 } from "../../../../packages/core/src/browser.ts";
@@ -347,9 +348,19 @@ export interface UncountedRecords {
   definitions: string[];
   rafsi: string[];
 }
+export interface ConversionReference {
+  id: string;
+  descriptor: VirtualDescriptor;
+  base_body: string;
+}
+export interface ConversionStatus {
+  eligibility: "eligible" | "inactive" | "unavailable";
+  reasons: string[];
+}
 export interface WordResponse {
   withSpelling?: boolean;
-  virtuals?: { id: string }[];
+  virtuals?: (ConversionReference & { base_word: WordObject | null })[];
+  virtual_statuses?: (ConversionStatus & { id: string })[];
   status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
   view: string;

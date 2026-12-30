@@ -35,6 +35,8 @@ import {
   type PublicationStatus,
   type ActivityResponse,
   type Capabilities,
+  type ConversionReference,
+  type ConversionStatus,
   type DefinitionBody,
   type IdentityResponse,
   type Envelope,
@@ -963,14 +965,11 @@ function checkScore(score: unknown, invalid: () => Error) {
   }
 }
 
-interface ExactConversion {
+interface ExactConversion extends ConversionReference {
   status_version: number;
   snapshot: string;
   view: string;
-  id: string;
-  descriptor: VirtualDescriptor;
-  base_body: string;
-  status: { eligibility: "eligible" | "inactive" | "unavailable"; reasons: string[] };
+  status: ConversionStatus;
   calculation: WordResponse["calculation"];
   score: WordResponse["scores"][number] | null;
 }
