@@ -506,7 +506,7 @@ test("word pages show tied layers, deprecated and unavailable definitions, and n
   ).toHaveCount(0);
   await expect(
     page.getByRole("img", { name: "Score unavailable" }),
-  ).toHaveCount(3);
+  ).toHaveCount(4);
   await expect(page.getByRole("img", { name: /^Score \d/ })).toHaveCount(0);
 });
 
