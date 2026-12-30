@@ -267,7 +267,7 @@ export async function definitionPage(
         calculation: settled.calculation,
       });
       if (settled.reason !== null) {
-        scoresNote.showUnavailable(settled.reason);
+        scoresNote.showUnavailable(settled.reason, settled.retry);
         for (const reasonNode of block.querySelectorAll<HTMLElement>(
           "details.judgment-details [data-personal-reason]",
         ))

@@ -6,6 +6,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import {
   PASSPHRASE,
+  acceptFirstSignature,
   corePath,
   createIdentity,
   fixture,
@@ -1826,3 +1827,129 @@ test("B20: switching the view mode in another tab during a slow word reply keeps
     await ctx.close();
   }
 });
+
+async function holdFirstRanking(page: Page) {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const counts = { sent: 0, stopped: 0 };
+    Object.assign(window, { rankCounts: counts });
+    window.Worker = class extends Worker {
+      held = false;
+      override postMessage(data: any, options?: any) {
+        if (data?.type === "rank" && ++counts.sent === 1) {
+          this.held = true;
+          Object.assign(window, { releaseRank: () => super.postMessage(data, options) });
+          return;
+        }
+        super.postMessage(data, options);
+      }
+      override terminate() {
+        if (this.held) counts.stopped++;
+        super.terminate();
+      }
+    };
+  });
+  await setViewMode(page, "personal");
+  return () => page.evaluate(() => (window as any).rankCounts);
+}
+
+for (const surface of ["word", "definition", "rafsi", "search"]) {
+  test(`personal limit on ${surface} offers Retry and leaves other scores available`, async ({ page }) => {
+    const counts = await holdFirstRanking(page);
+    const fx = fixture();
+    if (surface === "search") {
+      const word = await (await page.request.get(
+        `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?inputs=1`,
+      )).json();
+      await page.route("**/api/v1/search?**", (route) => {
+        const lojban = new URL(route.request().url()).searchParams.get("group") === "lojban";
+        const event = fx.definitions.cukta1;
+        const hits = Array.from({ length: 20 }, (_, i) => ({
+          word: { language: "jbo", spelling: "cukta" + i },
+          word_id: "jvw1:" + i.toString(16).padStart(64, "0"),
+          definitions: [event],
+          match: "token",
+          preview: { event, word_kind: "gismu", plain_text: "book", status: "active" },
+        }));
+        return route.fulfill({
+          json: { snapshot: word.snapshot, view: word.view, hits: lojban ? [] : hits, next: null },
+        });
+      });
+      await page.route("**/api/v1/words/**", (route) => route.fulfill({ json: word }));
+    }
+    const path = surface === "definition" ? `/definition/${encodeURIComponent(fx.definitions.cukta1)}`
+      : surface === "search" ? "/search?q=book&lang=en"
+      : surface === "rafsi" ? "/rafsi/cku" : "/word/cukta?lang=en";
+    await navigateInApp(page, path);
+    await expect.poll(counts).toEqual({ sent: 1, stopped: 0 });
+    await page.clock.fastForward(60_001);
+    const reason = page.getByText(/Ranking was not calculated\. .*too long/).first();
+    await expect(reason).toBeVisible();
+    const scores = page.locator('.score[aria-label*="in your personal view"]');
+    if (surface === "search") await expect(scores).toHaveCount(19);
+    if (surface === "word") {
+      await navigateInApp(page, "/trust");
+      await navigateInApp(page, path);
+      await expect(reason).toBeVisible();
+      expect(await counts()).toEqual({ sent: 1, stopped: 1 });
+    }
+    await page.getByRole("button", { name: "Retry", exact: true }).first().click();
+    await expect(reason).toHaveCount(0);
+    if (surface === "search") await expect(scores).toHaveCount(20);
+    else await expect(scores.first()).toBeVisible();
+    if (surface === "word") {
+      await navigateInApp(page, "/word/vlacku?lang=en");
+      await expect(page.locator(`[data-key="${fx.definitions.vlacku}"]`).locator(scores)).toBeVisible();
+    }
+  });
+}
+
+test("personal limit leaves signing and search usable and stops abandoned work", async ({ page }) => {
+  const counts = await holdFirstRanking(page);
+  await createIdentity(page);
+  await navigateInApp(page, "/word/cukta?lang=en");
+  await expect.poll(counts).toEqual({ sent: 1, stopped: 0 });
+  await page.route("**/api/v1/events", (route) => route.abort());
+  const post = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/api/v1/events"),
+  );
+  await page.locator("article.definition").first().getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  expect((await post).postData()).toContain("signature");
+  await navigateInApp(page, "/search?q=book&lang=en");
+  await expect(page.locator('article .score[aria-label*="in your personal view"]').first()).toBeVisible();
+  await expect.poll(async () => (await counts()).stopped).toBe(1);
+});
+
+for (const change of ["identity", "choices"]) {
+  test(`personal limit drops the worker reply after a change of ${change}`, async ({ page }) => {
+    const counts = await holdFirstRanking(page);
+    const fx = fixture();
+    await page.evaluate(async (id) => {
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const word = await getWord(id, { inputs: true });
+      const session = { identity: null };
+      const ranker = new Ranker(new LocalStore(), session);
+      const read = () => ranker.rank(id, word);
+      Object.assign(window, { session, read, first: read() });
+    }, fx.words.cukta);
+    await expect.poll(counts).toEqual({ sent: 1, stopped: 0 });
+    if (change === "choices")
+      await setOverlay(page, {
+        blocked: [{ identity: fx.identities.delegate, scope: allScope }],
+      });
+    else
+      await page.evaluate((id) => {
+        (window as any).session.identity = id;
+      }, fx.identities.delegate);
+    const [first, current] = await page.evaluate(async () => {
+      const w = window as any;
+      w.releaseRank();
+      return [await w.first, await w.read()];
+    });
+    expect(first).toEqual(current);
+    expect(await counts()).toEqual({ sent: 2, stopped: 0 });
+  });
+}
