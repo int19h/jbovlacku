@@ -171,7 +171,7 @@ test("signed version 3 binds legacy rows before the new default can release thei
 test("source-word ambiguity stays unresolved until the author chooses", () => {
   const cached = {
     snapshot: "sha256:" + "a".repeat(64),
-    version: 2,
+    version: 3, search_view:"jve1:"+"9".repeat(64),
     entries: ["cukta", "cukte"].map((spelling, index) => ({
       event: "jve1:" + String(index).repeat(64),
       word: { language: "jbo", spelling },
@@ -184,6 +184,7 @@ test("source-word ambiguity stays unresolved until the author chooses", () => {
       notes: false,
       rafsi: ["cku"],
       rafsi_complete: true,
+          search_status:"active",
       attribution: null,
     })),
   } as CachedPackage;

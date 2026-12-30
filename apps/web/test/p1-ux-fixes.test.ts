@@ -1226,8 +1226,7 @@ interface PublishCase {
   /** The form that the recorded run generated. */
   generated?: string;
   candidates?: boolean;
-  /** A version 1 package carries no rafsi claims. */
-  version?: 1 | 2;
+  empty?: boolean;
   incomplete?: boolean;
   competitor?: boolean;
   /** A rafsi claim of the draft itself. */
@@ -1318,6 +1317,7 @@ async function openPublish(page: Page, options: PublishCase) {
         }),
       );
       const entry = (word: string, rafsi: string, i: number) => ({
+        search_status: "active",
         event: "jve1:" + String(i).repeat(64),
         word: { language: "jbo", spelling: word },
         language: "en",
@@ -1325,20 +1325,17 @@ async function openPublish(page: Page, options: PublishCase) {
         plain_text: "Synthetic entry.",
         classification: { kind: "gismu", selmaho: [] },
         body: null,
-        ...(options.version === 1
-          ? {}
-          : {
-              issuer: "ed25519:" + "1".repeat(64),
-              attribution: null,
-              notes: false,
-              rafsi: [rafsi],
-              rafsi_complete: !options.incomplete,
-            }),
+        issuer: "ed25519:" + "1".repeat(64),
+        attribution: null,
+        notes: false,
+        rafsi: [rafsi],
+        rafsi_complete: !options.incomplete,
       });
       await store.put("packages", "en", {
-        version: options.version ?? 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot,
-        entries: [
+        entries: options.empty ? [] : [
           entry("cukta", "cku", 1),
           entry("valsi", "vla", 2),
           ...(options.competitor ? [entry("cakfu", "cku", 3)] : []),
@@ -1362,7 +1359,7 @@ test("Publish claims rafsi coverage only from a package with claims", async ({
   page,
 }) => {
   await createIdentity(page);
-  await openPublish(page, { compound: "rafsi", version: 1 });
+  await openPublish(page, { compound: "rafsi", empty: true });
   await expect(conflicts(page)).toContainText(
     "Component rafsi: The local package carries no rafsi claims, so rafsi conflict coverage is unknown.",
   );

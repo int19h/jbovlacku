@@ -11,9 +11,17 @@ test("local rows keep signed preview text literal and hide the unavailable statu
   await page.evaluate(async (plain_text) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "broda" },
           language: "en",
@@ -355,6 +363,7 @@ test("language options use readable names, not raw tags", async ({ page }) => {
 
 test("the rafsi page labels its pagination Show all", async ({ page }) => {
   const entries = Array.from({ length: 25 }, (_, index) => ({
+    search_status: "active",
     event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
     word: { language: "jbo", spelling: "broda" },
     language: "en",
@@ -372,8 +381,9 @@ test("the rafsi page labels its pagination Show all", async ({ page }) => {
   await page.evaluate(async (entries) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "b".repeat(64),
-      version: 2,
+      version: 3,
       entries,
     });
   }, entries);

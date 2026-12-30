@@ -122,20 +122,18 @@ test("admission, compact records, packages, and search preserve definition-speci
         .hits,
       [],
     );
-    for (const version of [1, 2]) {
-      const manifest = await read(`/packages/en?version=${version}`);
-      const entries = (
-        await Promise.all(
-          manifest.parts.map((part: { hash: string }) =>
-            read(`/package-parts/${part.hash}`),
-          ),
-        )
-      ).flat();
-      assert.deepEqual(
-        entries.map((entry) => entry.word.spelling).sort(),
-        ["djan", "dján"].sort(),
-      );
-    }
+    const manifest = await read(`/packages/en?version=3`);
+    const entries = (
+      await Promise.all(
+        manifest.parts.map((part: { hash: string }) =>
+          read(`/package-parts/${part.hash}`),
+        ),
+      )
+    ).flat();
+    assert.deepEqual(
+      entries.map((entry) => entry.spelling).sort(),
+      ["djan", "dján"].sort(),
+    );
     const marked = definitions[1];
     const envelope = utf8(canonicalize(utf8(JSON.stringify(marked.envelope))));
     const body = utf8(canonicalize(utf8(JSON.stringify(marked.body))));

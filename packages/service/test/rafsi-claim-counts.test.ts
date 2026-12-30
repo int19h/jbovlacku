@@ -126,7 +126,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
   const search = async (q: string) =>
     read(`/search?q=${encodeURIComponent(q)}&language=en&snapshot=${await snapshot()}&view=${view.envelope.id}`);
   const entries2 = async () => {
-    const manifest = await read(`/packages/en?snapshot=${await snapshot()}&version=2`);
+    const manifest = await read(`/packages/en?snapshot=${await snapshot()}&version=3`);
     const parts = await Promise.all(manifest.parts.map((p: any) => read("/package-parts/" + p.hash)));
     return parts.flat() as any[];
   };
