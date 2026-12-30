@@ -552,7 +552,7 @@ test("each rafsi form refuses exactly what the core refuses", () => {
       assert.equal(recordProblem(action, body, "text"), null);
     }
   }
-  const blocking = (rafsi: string, rationale: unknown = "") =>
+  const blocking = (rafsi: string, rationale: unknown = []) =>
     build({ rafsiClaims: [{ rafsi, rationale }] as never })
       .blocking.filter(({ field }) => field === "rafsi")
       .map(({ message }) => message)
@@ -609,7 +609,7 @@ test("the form signs the same bytes when the host cannot normalize", () => {
   const input = {
     spelling: " a\u0301lis ",
     kind: "cmevla" as const,
-    rafsiClaims: [{ rafsi: "lis", rationale: "" }] as never,
+    rafsiClaims: [{ rafsi: "lis", rationale: [] }] as never,
   };
   const expected = build(input);
   assert.deepEqual(expected.blocking, []);

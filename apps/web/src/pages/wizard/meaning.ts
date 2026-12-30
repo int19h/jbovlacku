@@ -55,14 +55,9 @@ import {
   stepBar,
   DraftConflictError,
   DraftOpenError,
-  convertLegacyDraft,
-  exportDraft,
-  pendingLegacyDraft,
-  DRAFT_KEY,
 } from "./common.ts";
 import { emptyRequest, openRequest, wordRequest } from "./request.ts";
 import { assistanceVisibility } from "../../components/assistance.ts";
-import { onePress } from "../../lib/double-press.ts";
 import { confirmSheet } from "../../components/confirm-sheet.ts";
 import { actsOn, redraw } from "../../lib/redraw.ts";
 import type {
@@ -112,11 +107,6 @@ export async function meaningPage(
   const request = wordRequest(app, route.params);
   let draft = await loadDraft(app, { signal: context.signal });
   if (!context.live()) return;
-  const legacy = draft ? null : pendingLegacyDraft();
-  if (legacy) {
-    renderLegacyDraft(app, main, route, legacy);
-    return;
-  }
   const saved =
     draft || request
       ? []
@@ -1084,125 +1074,4 @@ export async function meaningPage(
     }),
   );
   void highlightPlaceholders;
-}
-
-/** The choice for a draft saved by an older build: export, convert, or discard. */
-export function renderLegacyDraft(
-  app: App,
-  main: HTMLElement,
-  route: Route,
-  legacy: { stored: Record<string, unknown> },
-) {
-  const stored = legacy.stored;
-  const word = typeof stored.word === "string" ? stored.word : "";
-  const preview = convertLegacyDraft(stored);
-  main.append(
-    el("h1", { class: "page", text: "An older draft is saved" }),
-    p(
-      `This browser holds a draft${word ? ` for "${word}"` : ""} from an earlier version of this site. That version saved a license and an attribution of its own. New definitions now publish under CC0 1.0 without attribution text, so those two fields are not converted. Export the old draft to keep every field, convert it into a draft for this wizard, or discard it.`,
-      "small",
-    ),
-  );
-  const details = el("dl", { class: "small" });
-  for (const [label, key] of [
-    ["Word", "word"],
-    ["Language", "language"],
-    ["Definition", "text"],
-    ["Places", "places"],
-    ["Gloss", "gloss"],
-    ["Notes", "notes"],
-    ["License", "license"],
-    ["Attribution", "attribution"],
-    ["Type", "kind"],
-  ] as const) {
-    const value = stored[key];
-    if (typeof value !== "string" || !value.trim()) continue;
-    details.append(
-      el("dt", { text: label }),
-      el("dd", {
-        text:
-          key === "kind"
-            ? kindLabel(value)
-            : value.length > 400
-              ? `${value.slice(0, 400)}…`
-              : value,
-      }),
-    );
-  }
-  main.append(details);
-  const reload = () =>
-    navigate(`${route.path}${route.params.size ? `?${route.params}` : ""}`, {
-      replace: true,
-    });
-  const notice = el("div", {
-    role: "status",
-    "aria-live": "polite",
-    ...onePress,
-  });
-  /**
-   * Another tab changed the row after this page loaded it. Nothing was
-   * changed here. The old copy this page shows stays available for export,
-   * and the page then shows what storage holds now.
-   */
-  const conflict = () => {
-    notice.replaceChildren(
-      el(
-        "p",
-        { class: "notice" },
-        text(
-          "The saved draft changed in another tab after this page loaded the old draft. Nothing was converted or discarded. Export the old copy shown here if you want to keep it, then continue with the current draft. ",
-        ),
-        button("Export the old copy", () => exportDraft(preview, stored), {
-          class: "btn btn-quiet",
-        }),
-        text(" "),
-        button("Show the current draft", reload, {
-          class: "btn btn-quiet",
-        }),
-      ),
-    );
-  };
-  /**
-   * The exact old value is compared inside the transaction, so a newer draft
-   * from another tab is never replaced.
-   */
-  const replace = async (next: Draft | null) => {
-    try {
-      await app.store.replaceDraft(DRAFT_KEY, next, stored);
-    } catch (error) {
-      if (error instanceof DraftConflictError) conflict();
-      else
-        notice.replaceChildren(
-          p(
-            `The old draft could not be changed. ${describe(error)} It is still saved. Try again.`,
-            "notice",
-          ),
-        );
-      return;
-    }
-    reload();
-  };
-  main.append(
-    notice,
-    el(
-      "div",
-      { class: "actions", style: "margin-top:14px", ...onePress },
-      button("Export the old draft", () => exportDraft(preview, stored), {
-        class: "btn btn-quiet",
-      }),
-      button(
-        "Convert it into a new draft",
-        () => replace(convertLegacyDraft(stored)),
-        { class: "btn btn-primary" },
-      ),
-      button(
-        "Discard the old draft",
-        () => {
-          if (confirm("Discard the old draft? This cannot be undone."))
-            return replace(null);
-        },
-        { class: "btn btn-quiet" },
-      ),
-    ),
-  );
 }

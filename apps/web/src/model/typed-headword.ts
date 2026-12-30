@@ -39,7 +39,6 @@ import {
   newLujvoState,
   manualFormation,
   syncFormationSources,
-  normalizeLujvoEvidence,
   rememberLujvoEvidence,
   isZeiLujvoState,
   isZeiCompound,
@@ -53,7 +52,6 @@ export { detectWord } from "./word-form.ts";
 export const typedWord = (spelling: string) => authorSpelling(spelling);
 /** Keep authored fields and flag evidence and annotations after a spelling edit. */
 export function changeTypedWord(draft: Draft, spelling: string) {
-  const previousSpelling = typedWord(draft.spelling);
   const changed = typedWord(draft.spelling) !== typedWord(spelling);
   const state = draft.lujvo;
   if (changed && state?.typedOrigin) state.ordinarySpelling = "";
@@ -67,13 +65,8 @@ export function changeTypedWord(draft: Draft, spelling: string) {
   draft.typedSpelling = typedWord(spelling) || null;
   if (!changed) return;
   draft.publishAcknowledged = [];
-  if (state?.typed || state?.typedOrigin) {
-    leaveTypedMode(
-      state,
-      !!state.typedOrigin ||
-        (typedWord(state.typed ?? "") === previousSpelling &&
-          !!matchingJoinedReading(state, previousSpelling)),
-    );
+  if (state?.typedOrigin) {
+    leaveTypedMode(state, true);
     state.acknowledged = [];
   }
   if (
@@ -129,7 +122,6 @@ function rowParts(state: LujvoState) {
 
 /** Release restored boundaries only after their actual rows or rafsi change. */
 export function reconcileLujvoRows(state: LujvoState) {
-  normalizeLujvoEvidence(state);
   if (state.restoredSpelling && state.restoredProfile)
     rememberLujvoEvidence(state, state.restoredSpelling, state.restoredProfile);
   if (
@@ -249,8 +241,6 @@ function leaveTypedMode(state: LujvoState, keepJoins: boolean) {
   const spelling = state.typed;
   delete state.typedOrigin;
   delete state.typed;
-  delete state.typedReading;
-  delete state.readingIndex;
   state.selected = null;
   if (keepJoins && state.joins) {
     state.restoredJoinParts = rowParts(state);
@@ -447,28 +437,18 @@ export function prepareLujvoBuilder(
     draft.typedSpelling = spelling;
   const typedIdentity =
     !!draft.typedSpelling && typedWord(draft.typedSpelling) === spelling;
-  const legacyTypedRows = !!state.typed && !state.typedOrigin;
-  const legacyTypedIdentity =
-    legacyTypedRows && typedWord(state.typed ?? "") === spelling;
   const retainedCompound =
     draft.compound && draft.evidenceForm === spelling ? draft.compound : null;
-  if (legacyTypedIdentity && retainedCompound && !state.profileChosen)
-    state.profile = morphologyProfile(retainedCompound.morphology);
   if (
     !state.typedOrigin &&
     state.components.length &&
     state.ordinarySpelling === undefined
   )
-    state.ordinarySpelling = typedWord(state.typed ?? draft.spelling);
-  if (
-    (state.typed || state.typedOrigin) &&
-    (!state.typedOrigin || !typedIdentity || state.typed !== spelling)
-  )
+    state.ordinarySpelling = spelling;
+  if (state.typedOrigin && (!typedIdentity || state.typed !== spelling))
     leaveTypedMode(
       state,
-      state.typedOrigin
-        ? !!matchingJoinedReading(state, state.typed ?? "")
-        : legacyTypedIdentity && !!matchingJoinedReading(state, spelling),
+      !!matchingJoinedReading(state, state.typed ?? ""),
     );
 
   if (retainedCompound) {
@@ -489,7 +469,7 @@ export function prepareLujvoBuilder(
       !state.components.length ||
       (profile === "extended-v2" &&
         typedIdentity &&
-        (state.typedOrigin || legacyTypedRows) &&
+        state.typedOrigin &&
         (state.components.length !== retainedCompound.components.length ||
           state.components.some((component, index) => {
             const signed = retainedCompound.components[index];
@@ -523,7 +503,7 @@ export function prepareLujvoBuilder(
       supportsJoins(profile) &&
       retainedLocks &&
       !state.restoredReleased &&
-      (hydrate || state.typedOrigin || legacyTypedIdentity)
+      (hydrate || state.typedOrigin)
     ) {
       const parts = detectWord(spelling, profile).readings.find(
         (parts) =>

@@ -170,7 +170,7 @@ function linkRows(state: LujvoState) {
 
 function fixture(
   spelling: string,
-  mode: "typed" | "legacy" | "revision",
+  mode: "typed" | "ordinary" | "revision",
   version: boolean | MorphologyProfile = false,
 ) {
   const profile =
@@ -196,8 +196,9 @@ function fixture(
     lujvo: state,
     frameMode: "none",
   });
-  if (mode === "legacy") {
+  if (mode === "ordinary") {
     delete state.typedOrigin;
+    delete state.typed;
     draft.typedSpelling = null;
     return draft;
   }
@@ -747,7 +748,7 @@ test("unsupported historical fresh analysis keeps an ordinary profile choice thr
   invariants(draft);
 });
 
-for (const mode of ["legacy", "revision"] as const)
+for (const mode of ["ordinary", "revision"] as const)
   for (const retry of ["reopen", "reload", "typo"] as const)
     test(`missing historical sources retry with current rows after ${retry}, ${mode}`, () => {
       let draft = fixture("BAU,CLA", mode, "cll");
@@ -793,7 +794,7 @@ for (const mode of ["legacy", "revision"] as const)
     });
 
 test("an explicit profile survives repeated unresolved historical analysis and reload", () => {
-  let draft = fixture("BAU,CLA", "legacy", "cll");
+  let draft = fixture("BAU,CLA", "ordinary", "cll");
   prepareLujvoBuilder(draft, cached);
   changeTypedWord(draft, "ckusnu");
   prepareLujvoBuilder(draft, cached);
@@ -853,7 +854,7 @@ test("a genuine historical gap uses the current sai and zba rows and keeps an au
 });
 
 test("older restored snapshots retain their profile evidence before a release", () => {
-  const draft = fixture("CKUSNI'yBRODA", "legacy", "extended-v2");
+  const draft = fixture("CKUSNI'yBRODA", "ordinary", "extended-v2");
   const state = prepareLujvoBuilder(draft, cached);
   delete state.restoredEvidenceHistory;
   selectLujvoProfile(state, "cll");
@@ -870,41 +871,34 @@ test("older restored snapshots retain their profile evidence before a release", 
   assert.equal(draft.lujvo!.profile, "extended-v2");
 });
 
-test("keyed profile history survives other typed words and migrates the former single entry", () => {
-  for (const mode of ["legacy", "revision"] as const)
-    for (const migrate of [false, true]) {
-      let draft = fixture("BAU,CLA", mode, "cll");
-      let state = prepareLujvoBuilder(draft, cached);
-      clearWordEvidence(draft);
-      if (migrate) {
-        state.restoredEvidence = { spelling: "BAU,CLA", profile: "cll" };
-        delete state.restoredEvidenceHistory;
-        draft = normalizeDraft(structuredClone(draft));
-        assert.equal(draft.lujvo!.restoredEvidence, undefined);
-      }
-      for (const spelling of ["ckusnu", "ckusni", "BAU,CLA"]) {
-        changeTypedWord(draft, spelling);
-        state = prepareLujvoBuilder(draft, cached);
-        draft = normalizeDraft(structuredClone(draft));
-        state = prepareLujvoBuilder(draft, cached);
-        assert.equal(state.typedOrigin, true);
-        assert.equal(
-          state.profile,
-          spelling === "BAU,CLA" ? "cll" : "extended-v4",
-        );
-        assert.equal(buildLujvoState(state).candidates[0].spelling, spelling);
-        assert.ok(
-          state.restoredEvidenceHistory?.some(
-            (entry) => entry.spelling === "BAU,CLA" && entry.profile === "cll",
-          ),
-        );
-        invariants(draft);
-      }
+test("keyed profile history survives other typed words", () => {
+  for (const mode of ["ordinary", "revision"] as const) {
+    let draft = fixture("BAU,CLA", mode, "cll");
+    let state = prepareLujvoBuilder(draft, cached);
+    clearWordEvidence(draft);
+    for (const spelling of ["ckusnu", "ckusni", "BAU,CLA"]) {
+      changeTypedWord(draft, spelling);
+      state = prepareLujvoBuilder(draft, cached);
+      draft = normalizeDraft(structuredClone(draft));
+      state = prepareLujvoBuilder(draft, cached);
+      assert.equal(state.typedOrigin, true);
+      assert.equal(
+        state.profile,
+        spelling === "BAU,CLA" ? "cll" : "extended-v4",
+      );
+      assert.equal(buildLujvoState(state).candidates[0].spelling, spelling);
+      assert.ok(
+        state.restoredEvidenceHistory?.some(
+          (entry) => entry.spelling === "BAU,CLA" && entry.profile === "cll",
+        ),
+      );
+      invariants(draft);
     }
+  }
 });
 
-test("migration preserves newer keyed profile evidence in drafts and Undo snapshots", () => {
-  const before = fixture("BAU,CLA", "legacy", "cll");
+test("older Undo snapshots keep newer keyed profile evidence", () => {
+  const before = fixture("BAU,CLA", "ordinary", "cll");
   const old = { spelling: "BAU,CLA", profile: "cll" as const };
   before.lujvo!.restoredEvidence = old;
   before.lujvo!.restoredEvidenceHistory = [{ ...old, profile: "extended" }];
@@ -913,11 +907,10 @@ test("migration preserves newer keyed profile evidence in drafts and Undo snapsh
     before,
     after: structuredClone(before),
   } as AssistanceRecord;
-  const draft = structuredClone(before);
+  const draft = fixture("BAU,CLA", "revision", "cll");
   draft.ai = { records: [record] } as Draft["ai"];
   const migrated = normalizeDraft(draft);
   for (const state of [
-    migrated.lujvo,
     migrated.ai!.records[0].before!.lujvo,
     migrated.ai!.records[0].after!.lujvo,
   ]) {
@@ -1036,7 +1029,7 @@ test("row and rafsi releases persist through relock, replacement, reopen and rel
     ["CKUSNI'yBRODA", "extended-v2", "ckusni'ybroda"],
     ["SAI,rZBA", "extended", "saizba"],
   ] as const)
-    for (const mode of ["legacy", "revision"] as const)
+    for (const mode of ["ordinary", "revision"] as const)
       for (const edit of ["relock", "replace", "profile"] as const) {
         let draft = fixture(spelling, mode, profile);
         let state = prepareLujvoBuilder(draft, cached);
@@ -1076,7 +1069,7 @@ test("row and rafsi releases persist through relock, replacement, reopen and rel
 test("suggestion apply and conditional Undo restore ordinary rows and exact joins after reload", () => {
   for (const spelling of [true, false])
     for (const reverse of [true, false]) {
-      let draft = fixture("sairzba", "legacy");
+      let draft = fixture("sairzba", "ordinary");
       prepareLujvoBuilder(draft, cached);
       const original = structuredClone(draft);
       const result = suggestion(spelling);
@@ -1101,7 +1094,7 @@ test("suggestion apply and conditional Undo restore ordinary rows and exact join
 });
 
 test("Undo preserves later component edits and releases incompatible restored joins", () => {
-  const draft = fixture("sairzba", "legacy");
+  const draft = fixture("sairzba", "ordinary");
   prepareLujvoBuilder(draft, cached);
   const record = acceptSuggestion(draft, suggestion());
   draft.lujvo!.components[0].locked = "sanm";
@@ -1111,9 +1104,32 @@ test("Undo preserves later component edits and releases incompatible restored jo
   assert.equal(draft.lujvo!.joins, undefined);
 });
 
+test("Undo keeps typed spelling and origin together after later headword edits", () => {
+  for (const later of ["sairzba", "brodu"]) {
+    const draft = fixture("ckusnu", "typed");
+    const before = structuredClone(draft);
+    applyProposals(draft, {
+      ...suggestion(),
+      proposals: [{ path: "/spelling", value: "ckusni" }],
+    });
+    const after = structuredClone(draft);
+    assert.equal(after.lujvo!.typed, undefined);
+    assert.equal(after.lujvo!.typedOrigin, undefined);
+    changeTypedWord(draft, later);
+    prepareLujvoBuilder(draft, cached);
+    restorePatches(draft, {
+      key: "lujvo",
+      before,
+      after,
+      patches: undoPatches(before, after),
+    } as AssistanceRecord);
+    assert.equal(Boolean(draft.lujvo?.typed), Boolean(draft.lujvo?.typedOrigin));
+  }
+});
+
 test("partial Undo keeps later ordinary profile, rafsi, and source choices", () => {
   for (const edit of ["profile", "rafsi", "source"] as const) {
-    const draft = fixture("ckusnu", "legacy");
+    const draft = fixture("ckusnu", "ordinary");
     prepareLujvoBuilder(draft, cached);
     const record = acceptSuggestion(draft, suggestion());
     if (edit === "profile") selectLujvoProfile(draft.lujvo!, "cll");
@@ -1145,8 +1161,8 @@ test("partial Undo keeps later ordinary profile, rafsi, and source choices", () 
   }
 });
 
-test("legacy and published rows retain exact spelling, boundaries, and editability through spelling round trips", () => {
-  for (const mode of ["legacy", "revision"] as const)
+test("ordinary and published rows retain exact spelling, boundaries, and editability through spelling round trips", () => {
+  for (const mode of ["ordinary", "revision"] as const)
     for (const spelling of [
       "sairzba",
       "bangu'y'ismu",
@@ -1241,7 +1257,7 @@ test("older profiles keep validated case and commas for typed and restored forms
     ["extended-v2", "ckusni’ybroda"],
     ["cll", "BAU,CLA"],
   ] as const)
-    for (const mode of ["typed", "legacy", "revision"] as const) {
+    for (const mode of ["typed", "ordinary", "revision"] as const) {
       const draft = fixture(spelling, mode, profile);
       let state = prepareLujvoBuilder(draft, cached);
       const original = buildLujvoState(state);
@@ -1325,7 +1341,7 @@ test("fresh readings retain compatible unlocked author sources and refuse ambigu
     ["cuktysinxa", "cukta", "cukt"],
     ["bangu'y'ismu", "bangu", "bangu"],
   ]) {
-    const draft = fixture("ckusnu", "legacy");
+    const draft = fixture("ckusnu", "ordinary");
     const ordinary = prepareLujvoBuilder(draft, cached);
     const old = ordinary.components[0];
     old.spelling = source;
@@ -1339,7 +1355,7 @@ test("fresh readings retain compatible unlocked author sources and refuse ambigu
     assert.deepEqual(state.components[0], { ...authored, locked: lock });
     invariants(draft);
   }
-  const draft = fixture("ckusnu", "legacy");
+  const draft = fixture("ckusnu", "ordinary");
   const state = prepareLujvoBuilder(draft, cached);
   const authored = structuredClone(state.components[0]);
   state.components = [
@@ -1385,7 +1401,7 @@ test("explicit ordinary profile choices survive reopen and do not restore releas
 });
 
 test("older restored row snapshots gain exact presentation without losing their joins", () => {
-  const draft = fixture(".SAI,rZBA.", "legacy");
+  const draft = fixture(".SAI,rZBA.", "ordinary");
   const state = prepareLujvoBuilder(draft, null);
   delete state.restoredSpelling;
   delete state.restoredProfile;
@@ -1461,7 +1477,7 @@ test("random production event sequences preserve draft invariants after every ev
     };
     const pick = <T>(values: readonly T[]) => values[random(values.length)];
     let draft = withDefaultAnnotations(
-      fixture(pick(words), pick(["typed", "legacy", "revision"] as const)),
+      fixture(pick(words), pick(["typed", "ordinary", "revision"] as const)),
       seed % 2 === 0,
     );
     let earlier = draft.spelling;
@@ -1486,7 +1502,7 @@ test("random production event sequences preserve draft invariants after every ev
       "separate draft",
       "requested word",
       "revise publication",
-      "legacy draft",
+      "ordinary draft",
       "remove evidence",
       "link sources",
       "add row",
@@ -1703,9 +1719,9 @@ test("random production event sequences preserve draft invariants after every ev
             );
             break;
           }
-          case "legacy draft":
+          case "ordinary draft":
             accepted = acceptedSource = null;
-            draft = fixture(pick(words), "legacy");
+            draft = fixture(pick(words), "ordinary");
             break;
           case "remove evidence":
             clearWordEvidence(draft);
@@ -1936,7 +1952,7 @@ test("random production event sequences preserve draft invariants after every ev
         if (
           ![
             "revise publication",
-            "legacy draft",
+            "ordinary draft",
             "separate draft",
             "requested word",
             "gismu source draft",
