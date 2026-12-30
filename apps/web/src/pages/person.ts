@@ -65,8 +65,13 @@ export async function personPage(
   fresh = false,
   focusResult = false,
 ) {
+  page.hasUnsavedChanges = undefined;
   const context = newDraw(page);
   const { main } = context;
+  const refresh = (focus = true) => {
+    page.closeReadNotice?.();
+    void personPage(route, page, app, true, focus);
+  };
   main.className = "";
   const identity = route.segments[1] ?? "";
   if (!identityId(identity)) {
@@ -120,11 +125,7 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button(
-        "Refresh the profile",
-        () => void personPage(route, page, app, true, true),
-        { class: "btn" },
-      ),
+      button("Refresh the profile", () => refresh(), { class: "btn" }),
     );
     if (focusResult) context.focus(failure);
     return;
@@ -329,16 +330,15 @@ export async function personPage(
         ? (response.profile.claims[0]?.body ?? null)
         : null;
     try {
-      const editor = await profileEditor(app, identity, current, () => {
-        if (!context.live()) return;
-        void personPage(route, page, app, true);
+      const editor = await profileEditor(app, identity, current, page, () => {
+        if (context.live()) refresh(false);
       });
       if (!context.live()) return;
       main.append(editor);
       // The key page links here with #edit. Focus the connected first field.
       const firstField = editor.querySelector<HTMLInputElement>("input");
       if (
-        !focusResult &&
+        !fresh && !page.samePage &&
         location.hash === "#edit" &&
         firstField &&
         context.focus(firstField)
@@ -392,18 +392,18 @@ export async function personPage(
     const actions = el("div", { class: "actions", style: "margin-top:20px" });
     const slot = el("div");
     const open = (mode: "trust" | "ignore") => () => {
-      slot.replaceChildren(
-        trustPanel(app, {
-          subject: identity,
-          name,
-          mode,
-          onDone: () => {
-            slot.replaceChildren();
-            trustButton.focus();
-            void drawChoices();
-          },
-        }),
-      );
+      const panel = trustPanel(app, {
+        subject: identity,
+        name,
+        mode,
+        watchChanges: (hasChanges) => { page.hasUnsavedChanges = hasChanges; },
+        onDone: () => {
+          slot.replaceChildren();
+          trustButton.focus();
+          void drawChoices();
+        },
+      });
+      slot.replaceChildren(panel);
       trustButton.setAttribute("aria-expanded", String(mode === "trust"));
       ignoreButton.setAttribute("aria-expanded", String(mode === "ignore"));
     };
@@ -510,11 +510,7 @@ export async function personPage(
             "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
             "small",
           ),
-          button(
-            "Refresh the profile",
-            () => void personPage(route, page, app, true, true),
-            { class: "btn" },
-          ),
+          button("Refresh the profile", () => refresh(), { class: "btn" }),
         );
     }
   };
@@ -721,6 +717,7 @@ async function profileEditor(
   app: App,
   identity: string,
   current: ProfileBody | null,
+  context: RenderContext,
   onSigned: () => void,
 ): Promise<HTMLElement> {
   const { richField } = await import("../components/rich-field.ts");
@@ -770,6 +767,9 @@ async function profileEditor(
     value: (current?.links ?? []).join("\n"),
     hint: `One HTTPS address per line, at most ${PROFILE_LIMITS.links}.`,
   });
+  const profileText = () => JSON.stringify([name.input.value, links.input.value, bio.input.value]);
+  const initialText = profileText();
+  context.hasUnsavedChanges = () => section.isConnected && profileText() !== initialText;
   showSignedAddress(links.input, (typed) =>
     typed
       .split("\n")

@@ -159,6 +159,7 @@ export interface TrustPanelOptions {
   name: string | null;
   mode: "trust" | "ignore";
   onDone: () => void;
+  watchChanges?: (hasChanges: () => boolean) => void;
 }
 /** Just for me or Publicly, with a default all-judgments scope and a narrower scope choice. */
 export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
@@ -395,5 +396,9 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     button("Cancel", () => options.onDone(), { class: "btn btn-quiet" }),
   );
   panel.append(actions);
+  options.watchChanges?.(() => panel.isConnected && (
+    chosen !== "private" || kind.input.value !== "*" ||
+    language.input.value !== "" || word.input.value !== ""
+  ));
   return panel;
 }

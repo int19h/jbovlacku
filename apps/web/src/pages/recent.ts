@@ -316,19 +316,18 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         }
       }
       // Retired entries alone also give an empty list without the box.
-      const none =
-        !retired &&
-        (!append || !shown.size) &&
-        !parsed.items.length &&
-        parsed.next === null &&
-        (await api<unknown>("/recent?retired=1", { signal }, LIMIT)
-          .then(parseAnswer)
-          .then((all) => !!all && !all.items.length && all.next === null)
-          .catch(() => false));
+      const all =
+        !retired && (!append || !shown.size) && !parsed.items.length && parsed.next === null
+          ? await api<unknown>("/recent?retired=1", { signal }, LIMIT)
+              .then(parseAnswer)
+              .catch(() => null)
+          : undefined;
+      const none = !!all && !all.items.length && all.next === null;
       if (!context.live() || token !== generation) return;
       const nodes = parsed.items.map(renderItem);
       if (append) list.append(...nodes);
       else {
+        if (all !== null) context.closeReadNotice?.();
         shown.clear();
         list.replaceChildren(...nodes);
       }

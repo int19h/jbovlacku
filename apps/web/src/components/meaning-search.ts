@@ -163,7 +163,7 @@ export async function meaningSearchGroup(
   context.signal.addEventListener("abort", unsubscribeOff, { once: true });
   try {
     let saved =
-      context.restoringHistory || context.readRetryAttempt
+      context.restoringHistory || context.readRetryAttempt || context.again
         ? savedMeaning(query, language)
         : null;
     const consented = (provider: string, scope: string) =>

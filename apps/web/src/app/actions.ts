@@ -73,8 +73,13 @@ export class Signer {
       await store.list<{ header?: { issuer?: string } }>("ownhistory")
     ).some((envelope) => envelope?.header?.issuer === identity);
   }
+  signing = 0;
   /** Signs and persists a group. Does not send. */
-  async sign(
+  sign(...args: Parameters<Signer["signGroup"]>): Promise<SignedGroup> {
+    this.signing++;
+    return this.signGroup(...args).finally(() => this.signing--);
+  }
+  private async signGroup(
     items: GroupItem[],
     peerIds: string[] = this.session.preferences.peers.map((peer) => peer.id),
     publication?: Publication,

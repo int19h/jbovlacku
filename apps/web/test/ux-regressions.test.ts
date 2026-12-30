@@ -1,6 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { fixture, openWord } from "./helpers.ts";
 
+// Other tests can publish more valid claims for the seed word.
+const seededRafsi = /(?:^|, )cku(?:, |$)/;
+
 type Hit = {
   word?: { spelling?: string };
   definitions: string[];
@@ -66,7 +69,7 @@ test("server search rows show rafsi, attribution, date, and notes from the searc
   const cukta = results.locator("article").filter({
     has: page.getByRole("link", { name: "cukta", exact: true }),
   });
-  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
+  await expect(cukta.locator(".rafsi")).toHaveText(seededRafsi);
   await expect(
     cukta.locator(".attribution-line a[href^='/identity/']"),
   ).toBeVisible();
@@ -104,7 +107,8 @@ test("a server search page with an over-long preview field still shows the hit",
   const cukta = results.locator("article").filter({
     has: page.getByRole("link", { name: "cukta", exact: true }),
   });
-  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
+  await expect(cukta.locator(".rafsi")).toHaveText(seededRafsi);
+  await expect(cukta.locator(".rafsi")).not.toContainText("r".repeat(200));
   await expect(cukta.getByText("BAI", { exact: true })).toBeVisible();
   await expect(
     cukta.locator(".attribution-line a[href^='/identity/']"),
@@ -279,5 +283,5 @@ test("a malformed preview list takes the documented fallback", async ({
     .locator("article")
     .filter({ has: page.getByRole("link", { name: "cukta", exact: true }) });
   // The row reads the rafsi from the word's claims, as an older response does.
-  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
+  await expect(cukta.locator(".rafsi")).toHaveText(seededRafsi);
 });
