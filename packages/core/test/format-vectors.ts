@@ -30,7 +30,7 @@ export interface RecordCase {
 export interface ImportCase {
   name: string;
   kind: "import";
-  adapter: "rest" | "sql";
+  adapter: "sql";
   seed: number;
   roots: string[];
   manifest: Record<string, unknown>;

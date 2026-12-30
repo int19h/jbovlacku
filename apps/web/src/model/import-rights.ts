@@ -12,7 +12,7 @@ export const hasExactNotice = (sources: SourceReference[]) =>
 
 export function importsWithNotice(body: DefinitionBody | null, origin: unknown): boolean {
   return origin === "import" && body?.legacy?.source === LENSISKU_ORIGIN &&
-    (body.legacy.extraction === "lensisku-list-fidelity-v3" ||
+    (body.legacy.extraction === "lensisku-detail-fidelity-v1" ||
       body.legacy.extraction === "lensisku-sql-fidelity-v3") &&
     (body.legacy.record as { kind?: string } | undefined)?.kind === "definition" &&
     body.license.expression === LENSISKU_LICENSE && body.license.url === LENSISKU_NOTICE.url &&

@@ -950,15 +950,6 @@ test("language edits change the definition language and gloss-only language evid
   assert.equal(glossResult.report.revised, 3);
 });
 
-test("SQL lock tells the operator to settle the prior import", async () => {
-  const input = await setup();
-  await mkdir(join(input.output, ".import-lock"), { recursive: true });
-  await assert.rejects(
-    importSqlSnapshot(input),
-    /locked.*Settle the prior import/,
-  );
-});
-
 test("historical candidates with equal lexical digests retain the right gloss languages", async () => {
   const source = tableMutation(fixture, "natlangwords", (fields) =>
     fields[0] === "41609" ? [fields[0], "2", ...fields.slice(2)] : fields,

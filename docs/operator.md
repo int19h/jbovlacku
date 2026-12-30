@@ -6,10 +6,10 @@ No setting in this guide requires a specific hosting provider.
 
 ## Import Lensisku text
 
-Follow the [local import instructions](../packages/importer/README.md) with your pinned SQL dump and manifest.
+Follow the [local import instructions](../packages/importer/README.md) with your pinned SQL dump or public detail files and manifest. Scan the list to schedule candidate details, then sign offline against the captured journal run.
 To cite Lensisku’s public-domain notice, add `--lensisku-public-domain` for the exact Lensisku source.
 The choice applies to new definitions and their notes, glosses, and etymology. Reused definitions keep their signed rights.
-Keep the archive and journal with the dump. The notice records the importer’s report and does not prove historical consent.
+Keep the archive and journal with the source files. List scans can miss edits that leave the timestamp unchanged. The notice records the importer’s report and does not prove historical consent.
 Both commands propose `simple-routes-shun-v1` with `work` set to `200000`. The operator chooses whether to adopt that view.
 
 Each live evaluation can keep credit for up to 16 trust graphs in 8 MiB.

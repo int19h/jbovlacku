@@ -448,7 +448,10 @@ for (const size of [
     await page.keyboard.press("Tab");
     await expect(dialog.getByRole("button", { name: "Not now" })).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    // The closed dialog is hidden before its close handler removes it.
+    await expect(
+      page.getByText("Before using AI assistance", { exact: true }),
+    ).toHaveCount(0);
     await expect(ask).toBeFocused();
     expect(sent).toEqual([]);
     await page.keyboard.press("Enter");
