@@ -192,7 +192,9 @@ The app provides these addressable routes:
 | Route                       | Surface                                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/search?q=...&lang=en`     | Search results and filters.                                                                                                                |
-| `/word/<word-id>?lang=en`   | All definitions and rafsi claims for a word.                                                                                               |
+| `/word/<word-id>?lang=en` | Stored definitions and rafsi claims, without spelling expansion. |
+| `/word/<encoded-spelling>` | Stored definitions and any conversions recognized for this spelling. |
+| `/conversion/<base>/<conversion>` | The word page for a spelling such as `se klama`. |
 | `/virtual-definition/<virtual-id>?base=E&conversion=te&rule=place-conversion-v1` | One exact virtual target and its verifiable base descriptor. |
 | `/definition/<event-id>`    | One immutable definition revision.                                                                                                         |
 | `/rafsi/<encoded-spelling>` | Assignments and conflicts for a rafsi.                                                                                                     |
@@ -674,7 +676,7 @@ The base link opens that revision. A newer definition has a separate conversion 
 The site score comes from the exact endpoint. For personal ranking and site reviewer details the browser requests
 the canonical word with its spelling at the same snapshot and view. It takes only the exact virtual target.
 A spelling outside automatic recognition can still have an exact page without a personal score or reviewer list.
-Ordinary word pages and signed definition pages still use plain word reads.
+Word pages send the spelling when the address gives one. Word ID links and signed definition pages use plain reads.
 The HTTP cache distinguishes spellings. The personal ranker separates plain reads from reads with spelling,
 including unfinished work, completed scores and timeouts.
 
@@ -684,7 +686,16 @@ For active candidates, the format's [comparison across contexts](format.md#bound
 The virtual keeps its canonical converted context. A stored alias definition keeps its own word context, with no third calculation or transferred score.
 
 The server recognizes conversion spellings on word requests with `spelling`.
-The browser shows conversions individually on the exact page only.
+Both `/conversion/klama/se` and `/word/se%20klama` ask for `se klama`. The alias `/word/selkla` asks for `selkla`.
+Each page uses the layers for its own spelling in the chosen view. Language counts and “My judgments first” include both kinds of definition.
+Unranked targets follow in ID order. A failed base read has its own retry in the list.
+A mixed page marks stored definitions with “Written for”. A converted card links to the canonical word, the signed base and the permanent exact page.
+Converted cards are read-only. Editing, revision history, examples and claims stay with the stored records.
+
+The word page builds “Place conversions” on request from the verified definitions in the selected language.
+The links include glosses of the new first place and lead to the combined word page.
+For spellings outside automatic recognition the links open the exact revision instead.
+The fragment `#place-conversions` opens the list. Neither opening it nor changing its contents requires a separate read.
 
 Conversion-shaped lujvo start with `sel`, `ter`, `vel`, or `xel` under the chosen morphology profile.
 Analysis must recover the first rafsi and the complete base with its joins. Removing three letters is insufficient.

@@ -44,8 +44,9 @@ The evaluator admits and counts judgments on virtual definitions, and word ranki
 `GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
 The signed definition page links to exact, read-only conversions under “Place conversions”.
 The browser verifies the signed base, computes the text and place mapping locally and shows the exact site or personal score when available.
-Ordinary word reads omit virtuals. Personal rankings with spelling use separate jobs and results from plain reads.
-The browser has no combined converted word page or judgment controls for conversions.
+Word pages with a spelling show stored and converted definitions in one site or personal ranking.
+“Place conversions” on the word page uses the visible definitions. Each converted card links to its signed base and its permanent page.
+Personal rankings with spelling use separate jobs and results from plain reads. Conversion cards have no judgment controls.
 
 ## Server and storage
 
@@ -285,7 +286,7 @@ A word answer lists the definitions and rafsi claims that a transfer or a compro
 Search results, recent changes and saved packages leave both kinds of records out and do not say so. A rafsi page and a pair link find only words and pairs with a claim that counts. A package marks the rafsi list of a word as complete with `rafsi_complete` also when a claim of the word is cut off or waits.
 The page of a claim, a vote or a notice explains a cutoff from its receipt. A receipt is for the selected view of the server. If the reader chose another view, that page shows only the reason codes.
 A definition can also wait because an earlier record of its own key is missing. The word answer does not list it if it does not wait for a cutoff decision, and only its record page gives the reason code. The word page and the editor then say only that the server lists no definition in this view.
-A word answer for a converted spelling lists the records of that word itself. It does not list the source definitions of its conversions.
+A word answer with a spelling lists stored records and references to converted definitions separately. The browser uses the references to read the signed bases.
 
 Before lifecycle signatures, peer history scans include accepted records that still wait for evaluation.
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
