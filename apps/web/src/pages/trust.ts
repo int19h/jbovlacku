@@ -243,7 +243,7 @@ async function ruleLists(
     const values = row.heads.map((head) => head.value);
     const people = subjects.flatMap((subject, index) => [
       ...(index ? [text(", ")] : []),
-      identityLink(subject, null, { resolve: !onScreen }),
+      identityLink(subject, null, { resolve: !onScreen, keepName: onScreen }),
     ]);
     const state = row.conflicted
       ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`

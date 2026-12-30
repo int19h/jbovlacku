@@ -140,7 +140,9 @@ export function redraw(
   parent: Element,
   nodes: Node[],
   drawn: () => void = () => {},
+  current: () => boolean = () => true,
 ) {
+  if (!current()) return;
   watchPresses();
   // A link can get the name of its person later. Its key is the first markup.
   for (const node of nodes) name(node, stated.has(parent));
@@ -150,7 +152,7 @@ export function redraw(
     control?.isConnected &&
     (!parent.contains(control) || stays(control, parent, nodes))
   ) {
-    waiting.set(parent, () => redraw(parent, nodes, drawn));
+    waiting.set(parent, () => redraw(parent, nodes, drawn, current));
     return;
   }
   if (press) press.drawn = true;

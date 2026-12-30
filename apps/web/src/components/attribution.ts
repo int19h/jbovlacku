@@ -124,7 +124,7 @@ export interface Attribution {
 export function identityLink(
   identity: string,
   name?: string | null,
-  options: { resolve?: boolean; reader?: boolean } = {},
+  options: { resolve?: boolean; reader?: boolean; keepName?: boolean } = {},
 ): HTMLAnchorElement {
   const cached = name || keyChangePending()
     ? null
@@ -144,7 +144,7 @@ export function identityLink(
         () => short,
       ),
     );
-  return actsOn(anchor, anchor.href, !name && !cached && options.resolve === false);
+  return actsOn(anchor, anchor.href, !name && !cached && options.keepName);
 }
 interface LegacyShape {
   source?: string;

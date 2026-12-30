@@ -5,6 +5,7 @@ import { navigate, routes, type RenderContext, type Route } from "../app/router.
 import { identityLink } from "../components/attribution.ts";
 import { api } from "../data/api.ts";
 import { button, checkbox, disclosure, el, link } from "../lib/dom.ts";
+import { actsOn, redraw } from "../lib/redraw.ts";
 import { eventId, identityId, languageTag } from "../model/types.ts";
 
 const LIMIT = 65536;
@@ -162,7 +163,7 @@ function renderItem(item: Item) {
           " ",
           el("span", { class: "meta", text: item.language ?? "" }),
         );
-  return el(
+  return actsOn(el(
     "article",
     { class: "hit", tabindex: "-1", style: "overflow-wrap:anywhere" },
     heading,
@@ -183,7 +184,7 @@ function renderItem(item: Item) {
         ` at ${when.day} ${when.clock}:${when.seconds} UTC.`,
       ),
     ),
-  );
+  ), item.event);
 }
 
 export async function recentPage(route: Route, context: RenderContext, _app: App) {
@@ -331,14 +332,17 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       const none = !!all && !all.items.length && all.next === null;
       if (!context.live() || token !== generation) return;
       const nodes = parsed.items.map(renderItem);
-      if (append) list.append(...nodes);
-      else {
-        if (all !== null) context.closeReadNotice?.();
-        shown.clear();
-        list.replaceChildren(...nodes);
-      }
-      for (const row of parsed.items) shown.add(row.event);
-      finish(parsed.next, parsed.items.length, nodes[0] ?? null, none, append);
+      if (!append && all !== null) context.closeReadNotice?.();
+      redraw(
+        list,
+        append ? [...list.childNodes, ...nodes] : nodes,
+        () => {
+          if (!append) shown.clear();
+          for (const row of parsed.items) shown.add(row.event);
+          finish(parsed.next, parsed.items.length, nodes[0] ?? null, none, append);
+        },
+        () => token === generation && context.live(),
+      );
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
