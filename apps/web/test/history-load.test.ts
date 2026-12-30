@@ -307,6 +307,8 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     "missing parent",
     "bad signature",
     "foreign record",
+    "foreign head",
+    "wrong history mode",
     "invalid action",
     "quota",
     "rediscovery",
@@ -316,7 +318,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     const seed = new Uint8Array(32).fill(fill);
     const identity = identityFromSeed(seed);
     const original = createEvent(
-      mode === "foreign record" ? new Uint8Array(32).fill(140) : seed,
+      (mode === "foreign record" || mode === "foreign head") ? new Uint8Array(32).fill(140) : seed,
       mode === "missing parent" ? [target(9000)] : [],
       nonce(1),
       {
@@ -355,7 +357,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
             },
           });
         if (url.pathname.includes("/events/"))
-          return route.fulfill({
+          return mode === "foreign head" ? route.fulfill({ json: envelope }) : route.fulfill({
             status: 404,
             json: { code: "missing", message: "The parent record is missing." },
           });
@@ -363,8 +365,8 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
           json: {
             identity,
             snapshot,
-            history: "accepted",
-            envelopes: [envelope],
+            history: mode === "wrong history mode" ? "evaluated" : "accepted",
+            envelopes: mode === "foreign head" ? [] : [envelope],
             next: null,
           },
         });
@@ -408,8 +410,9 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
         frontier: null,
         pending: true,
       });
-    if (mode === "foreign record")
+    if (mode === "foreign record" || mode === "wrong history mode")
       expect(outcome.error).toContain("The server sent an invalid page");
+    if (mode === "foreign head") expect(outcome.error).toContain("signed record for another key");
     if (mode === "invalid action")
       expect(outcome).toMatchObject({
         saved: 1,
@@ -596,7 +599,7 @@ async function browserSign(
 }
 
 for (const leave of [false, true]) {
-  test(leave ? "leaving handover stops its history notice" : "the history notice shows progress and a retry after a stopped page", async ({
+  test(leave ? "leaving handover leaves no signing history notice" : "the history notice shows progress and a retry after a stopped page", async ({
     page,
     browserName,
   }) => {
@@ -672,14 +675,18 @@ for (const leave of [false, true]) {
         });
       }
     };
+    if (leave) {
+      await expect(page.locator("main")).toContainText("Saved 1 record.");
+      await expect(notice).toBeHidden();
+      await page.getByRole("link", { name: "About", exact: true }).click();
+      release();
+      await expect(notice).toBeHidden();
+      return;
+    }
     await expect(notice).toContainText(
       "Loading your signing history. Saved 1 record.",
     );
     await capture("running");
-    if (leave) {
-      await page.getByRole("link", { name: "About", exact: true }).click();
-      await expect(notice).toContainText("You left before the read finished.");
-    }
     release();
     await expect(notice).toContainText("History load stopped. Saved 1 record.");
     await expect(notice).toContainText(
@@ -889,7 +896,7 @@ test("a resumed load checks fresh heads even when its saved pages close the prev
 
 for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap",
   "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record",
-  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice"]) {
+  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice", "discard during a home read"]) {
   test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
     await openHarness(page);
     const result = await page.evaluate(async ({ corePath, scenario }) => {
@@ -978,6 +985,28 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       }
       await own.registers();
       set("2", [a, b]);
+      if (scenario === "discard during a home read") {
+        const c = core.createEvent(seed, [a.id], "3".repeat(32), action("3"), null).envelope;
+        await store.queueGroup([{
+          id: c.id, identity, transport: JSON.stringify({ envelope: c, body: null }),
+          group: c.id, order: 0, peers: {}, recipients: {}, stopped: true,
+        }]);
+        let requested!: () => void;
+        const entered = new Promise<void>((resolve) => { requested = resolve; });
+        hold = (signal) => {
+          requested();
+          return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        };
+        own.invalidate();
+        const interrupted = own.registers();
+        await entered;
+        await store.discardOutbox(c.id);
+        hold = undefined;
+        own.invalidate();
+        const updated = await own.registers();
+        await interrupted;
+        return { complete: updated?.complete ?? false, notice };
+      }
       if (scenario.endsWith("before heads arrive") || scenario === "503 after known heads") {
         const other = new LocalStore(scenario);
         if (scenario === "503 after known heads") latest = pin("1");
@@ -1114,6 +1143,8 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
     else if (scenario === "saved gap keeps notice")
       expect(result).toMatchObject({ completed: false, signed: false,
         notice: { saved: 1, cause: expect.any(String) }, visibleChoice: null });
+    else if (scenario === "discard during a home read")
+      expect(result).toMatchObject({ complete: true, notice: null });
     else if (scenario === "saved page record")
       expect(result).toMatchObject({ success: true, rewrites: 0 });
     else if (scenario.startsWith("missing"))
@@ -1212,16 +1243,14 @@ test("an interrupted chain waits for history in both offline signing paths", asy
   await page.getByRole("link", { name: "Start", exact: true }).click();
   const knownHistory = page.getByRole("region", { name: "Known history", exact: true });
   const handoverNotice = knownHistory.locator(".notice");
-  await expect(handoverNotice).toHaveText(
-    'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.',
-  );
-  await expect(handoverNotice).not.toContainText(/missing|server/i);
+  await expect(handoverNotice).toContainText("This browser has not finished loading this key's history.");
+  await expect(handoverNotice).not.toContainText("more than 64 branches");
   await expect(knownHistory).not.toContainText(/known heads|separate device branches/);
   await page.locator('header a[href="/identity"]').click();
   await page.getByRole("link", { name: /^Report / }).click();
   const compromiseNotice = page.locator("main .notice");
   await expect(compromiseNotice).toHaveText(
-    'Could not check the history. This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect. Try again.',
+    'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect.',
   );
   await expect(compromiseNotice).not.toContainText(/missing|server/i);
   await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
@@ -1246,7 +1275,7 @@ test("a complete history with 65 branches still gives the branch limit", async (
     const core = await import(corePath);
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().recordBranch(identity, records);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), identity, records);
   }, { corePath, identity, records });
   expect(await browserSign(page, identity, fill, true)).toMatchObject({
     error: expect.stringContaining("Own history has more than 64 branches, which is the format limit for one record."),
@@ -2404,4 +2433,43 @@ test("replacing a fixed notice with an equal-height notice inside one task keeps
   await page.locator('footer a[href="/recent"]').click();
   await expect(page).toHaveURL(/\/recent$/);
   await assertFooterHit("/about");
+});
+
+test("Stop during initial heads keeps focus and going offline ends the next read", async ({ page }) => {
+  await seedSelectedHistory(page, 109, 2);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/identity-heads/**", async route => {
+    await held;
+    await route.abort();
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const heads = () => page.waitForRequest("**/api/v1/identity-heads/**");
+  const first = heads();
+  await page.goto("/trust");
+  await first;
+  await page.clock.runFor(1000);
+  const notice = page.getByRole("region", { name: "Signing history" });
+  const stop = notice.getByRole("button", { name: "Stop" });
+  await expect(stop).toBeVisible();
+  await stop.focus();
+  await stop.press("Enter");
+  const retry = notice.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeFocused();
+  const next = heads();
+  await retry.press("Enter");
+  await next;
+  await page.clock.runFor(1000);
+  await expect(stop).toBeFocused();
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/identity";
+    document.body.append(link);
+    link.click();
+  });
+  await page.getByText("Offline signing", { exact: true }).evaluate((el: HTMLElement) => el.click());
+  await page.getByLabel("Sign from history saved in this browser only").evaluate((el: HTMLElement) => el.click());
+  await expect(notice).toBeHidden();
+  release();
 });

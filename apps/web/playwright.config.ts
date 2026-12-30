@@ -67,13 +67,13 @@ export default defineConfig({
     {
       name: "firefox-ux-word",
       testMatch:
-        /(?:ux-polish-word|judgment-history-intent|word-reading)\.test\.ts/,
+        /(?:ux-polish-word|judgment-history-intent|conversion-judgments|word-reading)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
       name: "firefox-offline",
       testMatch:
-        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load)\.test\.ts/,
+        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load|history-others)\.test\.ts/,
       grepInvert:
         /(?:lifecycle\.test\.ts (?!one planned handover gives each failed record one turn)|reading-trust\.test\.ts (?!a complete negative acceptance scan))/,
       use: { browserName: "firefox" },

@@ -171,7 +171,7 @@ for (const learned of [false, true]) {
         const store = new LocalStore(`holder-cutoff-${crypto.randomUUID()}`);
         await store.installIdentity(created.backup, "restore");
         const heads = learned
-          ? await store.restoreServerOwn(identity, [first.envelope])
+          ? await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [first.envelope])
           : [];
         const localBefore = await store.get("keys", `compromised:${identity}`);
         const knownBefore = await store.get(
@@ -295,12 +295,7 @@ test("authenticated history disables signing in its storage transaction and igno
     const seed = new Uint8Array(32).fill(71);
     const identity = core.identityFromSeed(seed);
     const outcomes = [];
-    for (const method of [
-      "restoreServerOwn",
-      "rememberOwn",
-      "recordBranch",
-      "cached",
-    ] as const) {
+    for (const cached of [false, true]) {
       for (const action of [
         {
           kind: "identity.transfer",
@@ -320,10 +315,10 @@ test("authenticated history disables signing in its storage transaction and igno
           action,
           content: null,
         });
-        if (method === "cached") {
+        if (cached) {
           await store.put("ownhistory", envelope.id, envelope);
           await loadOwnHistory(store, identity, { offline: true });
-        } else await store[method](identity, [envelope]);
+        } else await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [envelope]);
         const session = new Session(store);
         const disabled = await session.signingDisabled(identity);
         const transport = core.createEvent(
@@ -353,7 +348,7 @@ test("authenticated history disables signing in its storage transaction and igno
           saved = false;
         }
         outcomes.push({
-          method,
+          cached,
           valid: core.validateAction(core.utf8(JSON.stringify(envelope))),
           disabled: Boolean(disabled),
           saved,
@@ -394,35 +389,29 @@ test("distinct authenticated transfers keep the recovery conflict marker within 
         ).envelope,
     );
     const results = [];
-    for (const method of [
-      "restoreServerOwn",
-      "rememberOwn",
-      "recordBranch",
-    ] as const) {
-      for (const batch of [false, true]) {
-        const store = new LocalStore(
-          `transfer-conflict-${crypto.randomUUID()}`,
-        );
-        if (batch) await store[method](identity, transfers);
-        else {
-          await store[method](identity, [transfers[0]]);
-          await store[method](identity, [transfers[0]]);
-          results.push(
-            (await store.get("keys", `transfer-known:${identity}`)) ===
-              transfers[0].id,
-          );
-          await store[method](identity, [transfers[1]]);
-        }
+    for (const batch of [false, true]) {
+      const store = new LocalStore(
+        `transfer-conflict-${crypto.randomUUID()}`,
+      );
+      if (batch) await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, transfers);
+      else {
+        await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [transfers[0]]);
+        await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [transfers[0]]);
         results.push(
           (await store.get("keys", `transfer-known:${identity}`)) ===
-            "conflicting-transfers",
+            transfers[0].id,
         );
-        await store[method](identity, [transfers[0]]);
-        results.push(
-          (await store.get("keys", `transfer-known:${identity}`)) ===
-            "conflicting-transfers",
-        );
+        await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [transfers[1]]);
       }
+      results.push(
+        (await store.get("keys", `transfer-known:${identity}`)) ===
+          "conflicting-transfers",
+      );
+      await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [transfers[0]]);
+      results.push(
+        (await store.get("keys", `transfer-known:${identity}`)) ===
+          "conflicting-transfers",
+      );
     }
     return results;
   }, corePath);

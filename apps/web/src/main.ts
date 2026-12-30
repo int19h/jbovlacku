@@ -134,41 +134,44 @@ async function start() {
   const shell = buildShell(root, session, delivery);
   const historyText = el("p");
   const historyLive = el("p", { class: "sr", "aria-live": "polite" });
-  let historyPending: OwnProgress | undefined;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
-  let historyRetried = false;
-  const stopHistoryTimer = () => { clearTimeout(historyTimer); historyTimer = historyPending = undefined; };
-  const clearHistory = (keepFocus = false) => {
-    stopHistoryTimer();
-    historyRetried = keepFocus;
-    historyNotice.hidden = true;
-    historyLive.textContent = "";
-  };
+  let restoreFocus = false;
+  const historyAction = button("Stop", () => own.loadStatus?.cause ? own.retry() : own.loadStatus?.stop?.());
+  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, historyAction);
+  shell.notices.prepend(historyNotice);
+  shell.notices.after(historyLive);
   const showHistory = (status: OwnProgress) => {
-    const messages = [status.cause ? "History load stopped." : "Loading your signing history."];
+    const messages = [status.earlier
+      ? status.cause ? "Earlier key history load stopped." : "Loading history from your earlier key."
+      : status.cause ? "History load stopped." : "Loading your signing history."];
     if (status.saved !== undefined)
       messages.push(`Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`);
     if (status.cause) messages.push(status.cause);
-    if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
-    const wasLoading = !historyNotice.hidden && retryHistory.hidden;
+    if (status.earlier) messages.push("Choices from this key wait until its history is ready.");
+    else if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
     historyText.textContent = messages.join(" ");
-    retryHistory.hidden = !status.cause;
+    if (status.cause || historyNotice.hidden) historyLive.textContent = historyText.textContent;
+    historyAction.textContent = status.cause ? "Retry" : "Stop";
     historyNotice.hidden = false;
-    if (status.cause || !wasLoading) historyLive.textContent = historyText.textContent;
-    if (status.cause && historyRetried && document.activeElement === document.body) retryHistory.focus();
-    if (status.cause) historyRetried = false;
+    if (restoreFocus && document.activeElement === document.body) historyAction.focus();
+    restoreFocus = false;
   };
-  const retryHistory = button("Retry", () => { clearHistory(document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
-  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
-  shell.notices.prepend(historyNotice);
-  shell.notices.after(historyLive);
-  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
-    if (!status) return clearHistory();
-    if (status.cause) { stopHistoryTimer(); return showHistory(status); }
-    if (!historyNotice.hidden && retryHistory.hidden) return showHistory(status);
-    if (!historyNotice.hidden) clearHistory();
-    historyPending = status;
-    historyTimer ??= setTimeout(() => { historyTimer = undefined; if (historyPending) showHistory(historyPending); }, 1000);
+  const own: OwnState = new OwnState(store, session, () => offlineSigning.value, (status, previous) => {
+    if (!status || status.cause) {
+      clearTimeout(historyTimer);
+      historyTimer = undefined;
+      if (status) return showHistory(status);
+      restoreFocus = false;
+    } else {
+      if (!historyNotice.hidden && !previous?.cause) return showHistory(status);
+      restoreFocus ||= document.activeElement === historyAction;
+      historyTimer ??= setTimeout(() => {
+        historyTimer = undefined;
+        if (own.loadStatus) showHistory(own.loadStatus);
+      }, 1000);
+    }
+    historyNotice.hidden = true;
+    historyLive.textContent = "";
   });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   const ranker = new Ranker(store, session);

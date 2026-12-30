@@ -1974,7 +1974,7 @@ for (const surface of ["definition", "rafsi", "word"]) {
       : surface === "rafsi" ? "/rafsi/cku" : "/word/cukta");
     const details = page.locator(".judgment-details").first();
     await details.locator("summary").click({ timeout: 5000 });
-    const why = surface === "definition" ? "This view did not select" : "This pair is inactive";
+    const why = surface === "definition" ? "This definition has no rank in this view and snapshot." : "This pair is inactive";
     await expect(details).toContainText(why);
     await expect(page.locator(".judgment .score").first()).toHaveAttribute("title", new RegExp(why));
     await page.clock.fastForward(60_001);

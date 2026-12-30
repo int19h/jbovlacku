@@ -281,7 +281,6 @@ async function pairCard(
           score: null,
           unavailable: true,
           personal: true,
-          noRank,
           get reason() {
             return live.reason;
           },
@@ -376,7 +375,7 @@ async function pairCard(
   } catch (error) {
     card.append(
       p(
-        `This server did not answer for ${w.spelling}: ${describe(error)}`,
+        `Could not load ${w.spelling}: ${describe(error)}`,
         "meta",
       ),
     );
