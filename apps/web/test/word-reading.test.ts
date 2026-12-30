@@ -415,7 +415,7 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
     ).sort((a, b) => (a.envelope.id < b.envelope.id ? -1 : 1));
   });
   const ids = records.map((record: any) => record.envelope.id);
-  const release = await serveWord(page, records, {
+  const patch = {
     word: { language: "jbo", spelling: "brodatest" },
     definitions: ids,
     rafsi: [],
@@ -429,7 +429,8 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
     ),
     unavailable_scores: [],
     scores: ids.slice(0, 3).map(zeroScore),
-  });
+  };
+  const release = await serveWord(page, records, patch);
   try {
     await createIdentity(page);
     await page.evaluate(() => {
@@ -475,6 +476,21 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
         .locator(".byline a[href^='/definition/']")
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
     ).toEqual([ids[1], ids[2], ids[0], ids[3], ids[4]].map(href));
+    Object.assign(patch, {
+      ranking_failure: "resource_unavailable",
+      calculation: null,
+      scores: [],
+      layers: [],
+      unavailable_scores: ids,
+    });
+    await page.reload();
+    await expect(page.getByText(omission, { exact: true })).toBeVisible();
+    await expect(articles).toHaveCount(5);
+    expect(await articles.evaluateAll((rows) => rows.map((r) => r.dataset.key)))
+      .toEqual([ids[1], ids[0], ids[2], ids[3], ids[4]]);
+    await expect(page.getByText(
+      "Definitions with your judgments appear first, followed by event order.",
+    )).toBeVisible();
   } finally {
     release();
   }
@@ -2558,6 +2574,7 @@ test("an omitted site ranking stays visible and the next visit asks again", asyn
   await expect(links).toHaveCount(4);
   const order = await links.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href")));
   expect(order).toEqual([...order].sort());
+  await expect(page.locator(".no-rank")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("word.png") });
   const details = first.locator(".judgment-details");
   await details.locator("summary").click();
@@ -2626,3 +2643,31 @@ for (const path of ["/search?q=book&lang=en", "/rafsi/cku"])
     await expect(page.getByText("See first")).toHaveCount(0);
     await expect(page.locator(".judgment .score:not(.unavailable)")).toHaveCount(0);
   });
+
+test("an omitted site ranking needs no notice without candidates", async ({ page }) => {
+  await serveWord(page, [], {
+    word: null,
+    definitions: [], statuses: [], rafsi: [], assignments: [],
+    outside_retained_history: { definitions: [fixture().definitions.cukta1], rafsi: [] },
+    ranking_failure: "resource_unavailable",
+    calculation: null, scores: [], layers: [], unavailable_scores: [],
+  });
+  await page.goto("/word/cukta?lang=en");
+  await expect(page.getByText("Records that do not count")).toBeVisible();
+  await expect(page.getByText(omission)).toHaveCount(0);
+});
+
+test("an omitted site ranking with personal inputs is a complete read", async ({ page }) => {
+  await page.goto("/");
+  const counts = countReads(page);
+  await omitSiteRanking(page, () => true);
+  const missed = await page.evaluate(async (id) => {
+    const { getWord, serverReadEvents } = await import(String("/src/data/api.ts"));
+    let misses = 0;
+    serverReadEvents.addEventListener("missed", () => misses++);
+    await getWord(id, { inputs: true });
+    await getWord(id, { inputs: true });
+    return misses;
+  }, fixture().words.cukta);
+  expect([missed, counts.word]).toEqual([0, 1]);
+});

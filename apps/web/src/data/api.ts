@@ -1108,7 +1108,10 @@ export function getWord(
         throw new Error(
           "The server answered the word request for another snapshot or view.",
         );
-      if (word.ranking_failure || (!word.calculation && word.unavailable_scores.length)) {
+      const incomplete = withInputs
+        ? word.ranking_inputs == null
+        : word.ranking_failure || (!word.calculation && word.unavailable_scores.length);
+      if (incomplete) {
         forget();
         if ((!request.fresh || request.signal) && !request.signal?.aborted && localPeer(peer))
           reportMissed(word.snapshot, started);
