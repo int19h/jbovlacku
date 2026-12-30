@@ -136,10 +136,9 @@ async function start() {
   let historyPending: OwnProgress | undefined;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   let historyRetried = false;
-  const clearHistory = (hide = true, keepFocus = false) => {
-    clearTimeout(historyTimer);
-    historyTimer = historyPending = undefined;
-    if (!hide) return;
+  const stopHistoryTimer = () => { clearTimeout(historyTimer); historyTimer = historyPending = undefined; };
+  const clearHistory = (keepFocus = false) => {
+    stopHistoryTimer();
     historyRetried = keepFocus;
     historyNotice.hidden = true;
     historyLive.textContent = "";
@@ -158,13 +157,13 @@ async function start() {
     if (status.cause && historyRetried && document.activeElement === document.body) retryHistory.focus();
     if (status.cause) historyRetried = false;
   };
-  const retryHistory = button("Retry", () => { clearHistory(true, document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
+  const retryHistory = button("Retry", () => { clearHistory(document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
   const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
   shell.notices.prepend(historyNotice);
   shell.notices.after(historyLive);
   const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
     if (!status) return clearHistory();
-    if (status.cause) { clearHistory(false); return showHistory(status); }
+    if (status.cause) { stopHistoryTimer(); return showHistory(status); }
     if (!historyNotice.hidden && retryHistory.hidden) return showHistory(status);
     if (!historyNotice.hidden) clearHistory();
     historyPending = status;
@@ -270,6 +269,7 @@ async function start() {
     const signal = controller.signal;
     const { again } = options;
     const update = takePageUpdate(options.restoringHistory);
+    if (!again && !update?.depth) shell.resetNoticeSpace();
     const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its

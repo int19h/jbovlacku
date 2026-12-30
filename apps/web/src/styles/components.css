@@ -299,6 +299,7 @@ main.surface-publish {
 }
 :root {
   --notice-inset: var(--shell-notices, 0px);
+  --notice-space: var(--shell-space, 0px);
 }
 .status {
   position: fixed;
@@ -344,12 +345,13 @@ main.surface-publish {
   font-size: 14px;
 }
 #app {
-  padding-bottom: var(--notice-inset, 0px);
+  padding-bottom: var(--notice-space, 0px);
 }
 /* A window this low has no room for a part that stays. */
 @media (max-height: 16em) {
   :root {
     --notice-inset: 0px;
+    --notice-space: 0px;
   }
   .shell-notices {
     position: static;

@@ -2058,3 +2058,260 @@ for (const doubled of [false, true]) {
     },
   );
 }
+
+for (const place of ["bottom", "top"] as const) {
+  test(`hiding a bottom notice keeps the footer link still at the ${place} of the page so a press works`, async ({
+    page,
+  }) => {
+    const { identity, head, pages } = await seedSelectedHistory(
+      page,
+      place === "bottom" ? 105 : 106,
+      2,
+    );
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/v1/identity-heads/**", (route) =>
+      route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+    );
+    await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      if (after) await hold;
+      const index = after ? 1 : 0;
+      const item = pages[index];
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot,
+          history: "accepted",
+          envelopes: [item],
+          next: index === 0 ? item.id : null,
+        },
+      });
+    });
+    await page.setViewportSize(
+      place === "bottom" ? { width: 390, height: 844 } : { width: 1280, height: 1050 },
+    );
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    const secondPage = page.waitForRequest(
+      (request) =>
+        request.url().includes("/activity?") &&
+        new URL(request.url()).searchParams.get("after") === pages[0].id,
+    );
+    await page.goto("/trust");
+    await secondPage;
+    const notice = page.getByRole("region", { name: "Signing history" });
+    await page.clock.runFor(1000);
+    await expect(notice).toBeVisible();
+    await page.clock.resume();
+    await page.getByRole("link", { name: "About", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Source and notices" }),
+    ).toBeVisible();
+    if (place === "bottom") {
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    } else {
+      await page.evaluate(() => scrollTo(0, 0));
+    }
+    const recentLink = page.locator("footer").getByRole("link", { name: "Recent", exact: true });
+    const before = (await recentLink.boundingBox())!;
+    const scrollBefore = await page.evaluate(() => scrollY);
+    if (place === "bottom") expect(scrollBefore).toBeGreaterThan(0);
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.mouse.down();
+    release();
+    await expect(notice).toBeHidden();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    const after = (await recentLink.boundingBox())!;
+    const scrollAfter = await page.evaluate(() => scrollY);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+    expect(scrollAfter).toBe(scrollBefore);
+    await page.mouse.up();
+    await expect(page).toHaveURL(/\/recent$/);
+    // Next page starts with zero reserved bottom padding when no notice is visible.
+    const nextPad = await page.evaluate(
+      () => parseFloat(getComputedStyle(document.querySelector("#app")!).paddingBottom) || 0,
+    );
+    expect(nextPad).toBe(0);
+  });
+}
+
+test("focused buttons inside the bottom notice container stay visible when notices arrive above them or the window shrinks", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 107, 2);
+  // Seed a discarded marker so Signing history + Rediscovered already cap .shell-notices at 50vh before Page status arrives.
+  await page.evaluate(
+    async ({ identity, id }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("keys", `discarded:${id}`, {
+        id,
+        identity,
+        discardedAt: "2026-12-29T00:00:00.000Z",
+      });
+    },
+    { identity, id: pages[0].id },
+  );
+  let releaseStarting!: () => void;
+  const holdStarting = new Promise<void>((resolve) => (releaseStarting = resolve));
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    if (after)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "History server busy." },
+      });
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [pages[0]],
+        next: pages[0].id,
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/(?:manifest|words\/)/, async (route) => {
+    await holdStarting;
+    return route.fulfill({
+      status: 503,
+      headers: { "retry-after": "30" },
+      json: {
+        code: "starting",
+        message: "The server is starting. Try again soon.",
+        event: null,
+        field: null,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 310 });
+  await page.goto("/trust");
+  const historyNotice = page.getByRole("region", { name: "Signing history" });
+  await expect(historyNotice).toBeVisible();
+  const retry = historyNotice.getByRole("button", { name: "Retry" });
+  await retry.focus();
+  await expect(retry).toBeFocused();
+  const inNoticeView = async () => {
+    const state = await retry.evaluate((el) => {
+      const btn = el.getBoundingClientRect();
+      const bar = document
+        .querySelector<HTMLElement>(".shell-notices")!
+        .getBoundingClientRect();
+      return {
+        top: btn.top,
+        bottom: btn.bottom,
+        barTop: bar.top,
+        barBottom: bar.bottom,
+        innerHeight,
+      };
+    });
+    expect(state.top).toBeGreaterThanOrEqual(state.barTop - 1);
+    expect(state.bottom).toBeLessThanOrEqual(state.barBottom + 1);
+    expect(state.bottom).toBeLessThanOrEqual(state.innerHeight + 1);
+  };
+  await expect(inNoticeView).toPass({ timeout: 2000 });
+  // Release 503 starting so Page status prepends above Signing history while outer height is already capped.
+  releaseStarting();
+  const pageNotice = page.getByRole("region", { name: "Page status" });
+  await expect(pageNotice).toContainText("The server is starting.");
+  await expect(retry).toBeFocused();
+  await expect(inNoticeView).toPass({ timeout: 2000 });
+  // With both notices present, grow to 390 x 844 and shrink back to 390 x 310 without refocusing Retry.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(retry).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 310 });
+  await expect(retry).toBeFocused();
+  await expect(inNoticeView).toPass({ timeout: 2000 });
+});
+
+test("a slow first history heads request shows Loading without a count after one second, also on Retry", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 108, 2);
+  await watchHistoryLayoutAndSpeech(page);
+  let headsAttempt = 0;
+  let releaseHeads!: () => void;
+  let holdHeads = new Promise<void>((resolve) => (releaseHeads = resolve));
+  let failHeads = false;
+  await page.route("**/api/v1/identity-heads/**", async (route) => {
+    headsAttempt++;
+    if (failHeads)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "Heads unavailable." },
+      });
+    await holdHeads;
+    return route.fulfill({ json: { snapshot, identity, heads: [head], next: null } });
+  });
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    const index = after ? 1 : 0;
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [item],
+        next: index === 0 ? item.id : null,
+      },
+    });
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const firstHeads = page.waitForRequest((req) =>
+    req.url().includes("/api/v1/identity-heads/"),
+  );
+  await page.goto("/trust");
+  await firstHeads;
+  const notice = page.getByRole("region", { name: "Signing history" });
+  await page.clock.runFor(999);
+  await expect(notice).toBeHidden();
+  await page.clock.runFor(1);
+  await expect(notice).toBeVisible();
+  await expect(notice.locator("p")).toHaveText("Loading your signing history.");
+  await expect(notice.getByRole("button", { name: "Retry" })).toBeHidden();
+  releaseHeads();
+  await expect(notice).toBeHidden();
+  await expect(
+    page.getByText("Nobody yet.", { exact: false }).first(),
+  ).toBeVisible();
+  // Now test a failed first heads request followed by a slow Retry.
+  await page.evaluate(async (id) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    await store.delete("heads", id);
+    await store.delete("keys", `own-load:${id}`);
+    for (const row of (await store.list("ownhistory")) as { id: string }[])
+      await store.delete("ownhistory", row.id);
+  }, identity);
+  failHeads = true;
+  await page.goto("/trust");
+  await expect(notice).toContainText("History load stopped.");
+  await expect(notice).toContainText("Heads unavailable.");
+  failHeads = false;
+  holdHeads = new Promise<void>((resolve) => (releaseHeads = resolve));
+  const retryHeads = page.waitForRequest((req) =>
+    req.url().includes("/api/v1/identity-heads/"),
+  );
+  await notice.getByRole("button", { name: "Retry" }).click();
+  await retryHeads;
+  await page.clock.runFor(999);
+  await expect(notice).toBeHidden();
+  await page.clock.runFor(1);
+  await expect(notice).toBeVisible();
+  await expect(notice.locator("p")).toHaveText("Loading your signing history.");
+  await expect(notice.getByRole("button", { name: "Retry" })).toBeHidden();
+  releaseHeads();
+  await expect(notice).toBeHidden();
+  expect(headsAttempt).toBeGreaterThanOrEqual(3);
+});

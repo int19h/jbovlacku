@@ -13,6 +13,7 @@ import type { OutboxItem } from "../data/store.ts";
 export interface Shell {
   main: HTMLElement;
   notices: HTMLElement;
+  resetNoticeSpace: () => void;
   status: HTMLElement;
   announce: (message: string) => void;
   searchInput: HTMLInputElement;
@@ -117,26 +118,32 @@ export function buildShell(
   root.replaceChildren(header, main, notices, status, footer);
   const keepVisible = (limit = innerHeight) => {
     const active = document.activeElement;
-    if (!notices.offsetHeight || !active || !root.contains(active) || notices.contains(active) ||
+    if (!notices.offsetHeight || !active || !root.contains(active) ||
         active.closest("dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
+    const box = notices.getBoundingClientRect();
     const { top, bottom } = active.getBoundingClientRect();
-    const overlap = bottom - notices.getBoundingClientRect().top;
-    if (overlap > 0 && top > 0 && top < limit) scrollBy(0, Math.min(top, overlap));
+    if (notices.contains(active)) {
+      notices.scrollTop += bottom > box.bottom ? Math.min(top - box.top, bottom - box.bottom) : top < box.top ? top - box.top : 0;
+      return;
+    }
+    if (bottom > box.top && top > 0 && top < limit) scrollBy(0, Math.min(top, bottom - box.top));
   };
-  let noticeHeight = 0, noticeTop = Infinity, viewHeight = innerHeight;
+  let noticeHeight = 0, noticeSpace = 0, noticeTop = Infinity, viewHeight = innerHeight;
+  const setVar = (name: string, px: number) => px ? document.documentElement.style.setProperty(name, `${px}px`) : document.documentElement.style.removeProperty(name);
+  const fixedHeight = () => (getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0);
   const syncNotices = () => {
-    const next = getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0;
+    const next = fixedHeight();
     const nextTop = next ? innerHeight - next : Infinity;
     if (next !== noticeHeight) {
-      if (next) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
-      else document.documentElement.style.removeProperty("--shell-notices");
-      noticeHeight = next;
+      setVar("--shell-notices", noticeHeight = next);
+      if (next > noticeSpace) setVar("--shell-space", noticeSpace = next);
     }
-    if (nextTop < noticeTop) keepVisible(Math.min(noticeTop, viewHeight));
+    if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
     noticeTop = nextTop;
     viewHeight = innerHeight;
   };
   new ResizeObserver(syncNotices).observe(notices);
+  new MutationObserver(() => { if (notices.contains(document.activeElement)) keepVisible(); }).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   addEventListener("resize", syncNotices);
   matchMedia("(max-height: 16em)").addEventListener("change", syncNotices);
   root.addEventListener("focusin", () => requestAnimationFrame(() => keepVisible()));
@@ -202,6 +209,7 @@ export function buildShell(
   return {
     main,
     notices,
+    resetNoticeSpace: () => setVar("--shell-space", noticeSpace = fixedHeight()),
     status,
     searchInput,
     announce(message: string) {
