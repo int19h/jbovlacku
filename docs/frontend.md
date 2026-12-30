@@ -819,7 +819,10 @@ Recent submissions
 This list shows new definitions, revisions and rafsi claims in all languages. The newest arrivals appear first.
 Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.
 New submissions can take time to appear.
+A word is new if this server had no definition of it before.
 Include retired results
+New words
+Not yet reviewed by others
 Refresh
 New definition
 Revision
@@ -853,14 +856,24 @@ Focus moves to the first new row.
 On the last page, focus moves to the first new row of that page.
 A failed older page keeps the rows and the place.
 A new request replaces the request in flight. The loading message of the replaced request goes away, and its button works again.
-If the list is empty without `retired=1`, the page also asks for the list with it. It says `There are no submissions yet.` only when that list is empty too.
+If the list is empty with all filters off, the page also asks for the list with `retired=1`.
+It says `There are no submissions yet.` only when that list is empty too.
 
 `GET /api/v1/recent` returns the newest qualifying rows for the completed snapshot and the site view.
-The filter in the page address is `retired=1`.
-The request sends `retired` only when that filter is on.
+The page address stores the filters as `retired=1`, `new=1`, and `unreviewed=1`.
+Each filter starts off. Readers can combine them.
+The request sends only the filters that are on.
 It sends `after` only for an older page.
 Any other address parameter stays on the page and is not sent.
-`retired` with a value other than `1` leaves the filter off.
+A filter with a value other than `1` stays off.
+
+`New words` shows an original definition when its record arrived first for the word ID.
+Earlier definition records count in every language, even if they came from an import or are now retired.
+`Not yet reviewed by others` shows definitions and revisions.
+It leaves out a record when the site view has a valid endorsement or opposition from someone other than its author.
+The site view joins keys that belong to the same person. A judgment counts even when it adds no weight to the score.
+A cleared judgment leaves no review. A revision uses judgments on that revision. Unknown evidence leaves the record in the list.
+
 `after` is the list number. A bad value returns HTTP 400 with code `bad_cursor`.
 The response fields are `items` and `next`.
 Each item has `event`, `kind`, `spelling`, `language`, `rafsi`, `issuer`, `status`, `admitted_at`, and `server`.

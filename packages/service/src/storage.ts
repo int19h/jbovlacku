@@ -130,6 +130,8 @@ export interface Coordinator {
     below: number | null,
     limit: number,
   ): Promise<(SubmissionFact & { number: number })[]>;
+  /** The earliest accepted definition record for the word, across all languages. */
+  firstDefinition?(word: string): Promise<string | undefined>;
   /** Ordered member for a later backup. This is not a public route. */
   exportSubmissions?(): Promise<SubmissionMember>;
   /** Install a member into an empty log. Replay must not create these rows. */

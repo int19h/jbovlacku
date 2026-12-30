@@ -906,6 +906,25 @@ test("Recent keeps its notice when the retired check fails", async ({ page }) =>
   await expect(again(page)).toHaveCount(0);
 });
 
+test("an automatic read of Recent keeps the filters and skips the retired check", async ({ page }) => {
+  const queries: string[] = [];
+  await page.route(/\/api\/v1\/recent(?:\?|$)/, (route) => {
+    queries.push(new URL(route.request().url()).search);
+    return queries.length === 1
+      ? refuse(route, 503, "starting", "The server is starting.")
+      : route.fulfill({ json: { items: [], next: null } });
+  });
+  await page.goto("/recent?new=1&unreviewed=1");
+  await expect(page.locator("#app > [role=status]")).toHaveText(AGAIN);
+  await expect(page).toHaveURL(/\/recent\?new=1&unreviewed=1$/);
+  await expect(page.getByRole("checkbox", { name: "Include retired results", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "New words", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Not yet reviewed by others", exact: true })).toBeChecked();
+  await expect(page.getByText("No submissions match this filter.")).toBeVisible();
+  await expect(again(page)).toHaveCount(0);
+  expect(queries).toEqual(["?new=1&unreviewed=1", "?new=1&unreviewed=1"]);
+});
+
 test("Show older submissions focuses the first new row after an automatic read", async ({ page }) => {
   let first = true;
   await page.route("**/api/v1/recent*", (route) => {

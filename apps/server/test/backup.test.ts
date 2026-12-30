@@ -21,7 +21,10 @@ import {
   createEvent,
   identityFromSeed,
   initializeCore,
+  signHeader,
+  utf8,
   wordId,
+  type Header,
 } from "../../../packages/core/src/index.ts";
 import {
   importCapture,
@@ -332,6 +335,97 @@ test("a backup straight after an offline load has no accepted snapshot and resto
   const again = await createBackup(destination, join(work, "again.backup"));
   assert.equal(again.snapshot, saved.snapshot);
   assert.equal(again.logical_inventory, saved.logical_inventory);
+});
+
+test("recent filters keep the first definition across imports and restore", async (context) => {
+  const { work, directory, open, writer } = await sourceDirectory(context);
+  const { service } = open();
+  const known = writer.define(author, "bajra", "A local definition of an imported word.", [], "gismu");
+  const first = writer.define(author, "jbovlackuarchive", "A new word.");
+  const second = writer.define(author, "jbovlackuarchive", "Another definition.");
+  for (const event of [known, first, second]) await writer.post(service, event);
+  await writer.post(service, writer.sign(curator, {
+    kind: "judgment.set", target: second.envelope.id, value: "bless",
+  }));
+  const filters = "/api/v1/recent?retired=1&new=1&unreviewed=1";
+  const reviewFilter = "/api/v1/recent?unreviewed=1";
+  const expected = await answers(service, [filters, reviewFilter]);
+  const ids = (page: unknown) =>
+    (page as { items: { event: string }[] }).items.map((row) => row.event);
+  assert.deepEqual(ids(expected[0]), [first.envelope.id]);
+  assert.deepEqual(ids(expected[1]), [first.envelope.id, known.envelope.id]);
+
+  const archive = join(work, "recent.backup");
+  const destination = join(work, "recent-restored");
+  await createBackup(directory, archive);
+  await restoreArchive(archive, destination);
+  const restored = open(destination);
+  assert.deepEqual(await answers(restored.service, [filters, reviewFilter]), expected);
+  const later = writer.define(author, "bajra", "A definition after restore.", [], "gismu");
+  await writer.post(restored.service, later);
+  assert.deepEqual(await answers(restored.service, [filters]), [expected[0]]);
+});
+
+test("backup and restore keep an inert offline record out of the first definition index", async (context) => {
+  const work = await scratch(context);
+  const source = join(work, "source");
+  await mkdir(source);
+  const clock = { value: 60_000 };
+  const writer = new Writer(clock);
+  const view = writer.sign(curator, { kind: "view.publish", parents: [] }, viewBody(curator));
+  const open = (directory: string) => {
+    const opened = openRecent(directory, () => clock.value, {
+      extra: { selectedView: view.envelope.id },
+    });
+    context.after(() => opened.coordinator.close());
+    return opened;
+  };
+  const live = open(source);
+  await writer.post(live.service, view);
+  const inert = {
+    envelope: signHeader(author, {
+      version: 1,
+      issuer: identityFromSeed(author),
+      previous: [],
+      nonce: "2".padStart(32, "0"),
+      action: null,
+      content: null,
+    } as unknown as Header),
+    body: null,
+  };
+  const admitted = await live.service.admitMany([utf8(JSON.stringify(inert))]);
+  assert.equal(admitted.receipts[0].admission, "accepted");
+  assert.equal(admitted.receipts[0].interpretation, "inert");
+  const defined = writer.define(author, "jbovlackuinertrestore", "Restored after inert.");
+  await writer.post(live.service, defined);
+  live.coordinator.close();
+
+  const archive = join(work, "inert.backup");
+  const destination = join(work, "restored");
+  await createBackup(source, archive);
+  await restoreArchive(archive, destination);
+  const restored = open(destination);
+  assert.notEqual(await restored.coordinator.getEvent(inert.envelope.id), null);
+  assert.notEqual(await restored.coordinator.getEvent(defined.envelope.id), null);
+  const db = new DatabaseSync(join(destination, "coordinator.sqlite"));
+  try {
+    const indexed = db
+      .prepare("SELECT word, event FROM first_definitions ORDER BY position")
+      .all()
+      .map((row) => ({ word: String(row.word), event: String(row.event) }));
+    assert.deepEqual(indexed, [
+      { word: defined.envelope.header.action.word as string, event: defined.envelope.id },
+    ]);
+  } finally {
+    db.close();
+  }
+  const [recent] = (await answers(restored.service, ["/api/v1/recent?new=1"])) as [
+    { items: { event: string }[] },
+  ];
+  assert.deepEqual(
+    recent.items.map(({ event }) => event),
+    [defined.envelope.id],
+  );
 });
 
 test("an empty dictionary without a view, a policy or a ledger survives the round trip", async (context) => {
