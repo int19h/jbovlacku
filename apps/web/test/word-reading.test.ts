@@ -2689,7 +2689,7 @@ test("missing ranking offers a view switch without promising scores", async ({ p
   const details = page.locator(".definition-list .judgment-details").first();
   await details.locator("summary").click();
   await expect(details.getByRole("link", { name: "Open the Trust page" })).toHaveAttribute("href", "/trust");
-  expect.soft(await details.locator("[data-personal-reason]").innerText())
+  expect.soft(await details.innerText())
     .toContain("You can switch to the site view on the Trust page.");
   await site.click();
   await expect(page.getByText(omission, { exact: true })).toBeVisible();
@@ -2869,6 +2869,10 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await page.goto(url!);
     await expect(page.locator("main")).toContainText(retired ? "is retired" : "in conflict");
     await expect(page.locator("article.definition")).toHaveCount(retired ? 1 : 0);
+    if (retired) {
+      await page.locator(".judgment-details summary").click();
+      await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
+    }
     await expect(page.locator("article button")).toHaveCount(0);
     await page.unroute("**/api/v1/virtual-definitions/**");
   }
@@ -2896,6 +2900,8 @@ test("exact conversion stays readable without automatic spelling recognition", a
   });
   await page.goto(exact);
   await expect(page.locator("main")).toContainText("Personal scores are unavailable for this spelling.");
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this spelling.");
   await expect(page.locator("article .prose")).toContainText("and");
   await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -3091,4 +3097,20 @@ test("a language that contradicts a signed header gives a reason instead of a ca
   await page.goto("/word/brodatest?lang=en");
   await expect(page.getByText(/disagree about its language/)).toBeVisible();
   await expect(page.getByText("French only")).toHaveCount(0);
+});
+
+test("an inactive conversion group needs no personal calculation", async ({ page }) => {
+  await page.goto("/trust");
+  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  await page.route("**/api/v1/words/**", async route => {
+    const word = await (await route.fetch()).json();
+    for (const status of word.virtual_statuses) status.eligibility = "inactive";
+    await route.fulfill({ json: { ...word, scores: [], layers: [], ranking_inputs: null } });
+  });
+  await page.goto("/word/se%20cukta");
+  const details = page.locator(".judgment-details").first();
+  await details.locator("summary").click();
+  await expect(details).toContainText("The base definition is retired.");
+  await expect(page.locator("main")).not.toContainText("Personal scores are unavailable");
 });

@@ -64,7 +64,6 @@ import {
   updateDefinitionScore,
 } from "../components/definition.ts";
 import {
-  personalReasonText,
   scoreSlot,
   type ScoreSlot,
 } from "../components/judgment.ts";
@@ -80,13 +79,14 @@ import {
   PERSONAL_NOT_READY_REASON,
   personalScoresNote,
   provenanceLine,
+  inactivePair,
   viewScores,
   wantsRankingInputs,
   type ViewScores,
 } from "../components/localview.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
-import { conversionFailure, conversionRows, derive, exactLink, groupPath } from "./virtual-definition.ts";
+import { conversionFailure, conversionRows, derive, exactLink, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
@@ -320,7 +320,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   main.append(composition);
   if (!/\s/.test(spelling) || word.assignments.length || hasUncounted(word, "rafsi"))
     main.append(rafsiLine);
-  if (!targets.length && !hasUncounted(word, "definitions")) {
+  if (!targets.length && !word.assignments.length && !hasUncounted(word, "definitions")) {
     main.append(
       p(
         "The server lists no definition of this word in this view.",
@@ -338,8 +338,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(...uncountedSections(word, conversion));
     return;
   }
+  const ranks = word.definitions.length > 0 ||
+    word.virtual_statuses?.some((s) => s.eligibility === "eligible") ||
+    word.assignments.some((a) => a.status !== "inactive");
   const viewPromise = viewScores(app, id, word, {
-    personal,
+    personal: personal && ranks,
     signal: context.signal,
   });
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
@@ -750,7 +753,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ? `Your judgments appear first, then the rest in ${startOrder}.`
     : `Shown in ${startOrder}.`;
   // A cutoff can leave a word with nothing to rank or to order.
-  const ranks = targets.length + word.assignments.length > 0;
   const scoresNote = personal && ranks
     ? personalScoresNote(app, context, {
         insert: (note) => part.prepend(note),
@@ -1019,9 +1021,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const block = blocks.get(definition);
       if (!block) continue;
       block.classList.toggle("secondary", layer !== null && layer > 0);
-      const needsRank = layer === null && rankedLayers.length > 0;
+      const needsRank = !statuses.has(definition) || statuses.get(definition)?.eligibility === "eligible";
+      const showPosition = needsRank && layer === null && rankedLayers.length > 0;
       const rankNote = block.querySelector(":scope > .no-rank");
-      if (needsRank) {
+      if (showPosition) {
         if (!rankNote)
           block.append(
             p(
@@ -1110,6 +1113,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       return live.reason;
     },
     status: statusOf(definition),
+    noRank: statuses.get(definition)?.eligibility === "inactive" ? retiredConversion : undefined,
     revisions,
     word,
     context,
@@ -1480,6 +1484,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       {
         ...pairScore,
+        noRank: entry.status === "inactive" ? inactivePair : undefined,
         signal: context.signal,
         unavailable: entry.status !== "eligible" || pairScore.unavailable,
         personal: view.personal,
@@ -1632,7 +1637,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       Boolean(selection && selection.rangeCount && !selection.isCollapsed)
     );
   };
-  if (personal)
+  if (personal && ranks)
     void viewPromise.then((settled) => {
       still(() => {
       personalSettled = true;
@@ -1667,10 +1672,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       }
       if (settled.reason !== null) {
         scoresNote?.showUnavailable(settled.reason, settled.retry);
-        for (const reasonNode of part.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          reasonNode.textContent = personalReasonText(settled.reason);
       } else {
         scoresNote?.settle(
           part.querySelector(".judgment .score:not(.unavailable)") !== null,

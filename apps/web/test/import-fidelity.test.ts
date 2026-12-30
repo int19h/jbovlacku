@@ -4,13 +4,9 @@ import { join } from "node:path";
 import { importSqlSnapshot } from "../../../packages/importer/src/sql.ts";
 import {
   initializeCore,
-  contentHash,
   utf8,
 } from "../../../packages/core/src/index.ts";
-import {
-  importCapture,
-  EXTRACTION,
-} from "../../../packages/importer/src/index.ts";
+import { importFixture } from "../../../packages/importer/test/fixtures/detail-capture.ts";
 import { admit } from "./seed.ts";
 import { fixture } from "./helpers.ts";
 
@@ -33,7 +29,7 @@ test("imported places, official rafsi, source name and source date reach word an
           notes: "Quoted g_1 and x_2 remain source notes.",
           etymology: null,
           jargon: null,
-          user_id: 89992,
+          valsiid: 89991,
           username: "fidelity source author",
           time: 1046655416,
           created_at: "2026-01-01T00:00:00Z",
@@ -43,17 +39,8 @@ test("imported places, official rafsi, source name and source date reach word an
       ],
     }),
   );
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest: {
-      source: "https://lensisku.lojban.org",
-      url: "https://lensisku.lojban.org/api/jbovlaste/definitions/list",
-      retrieved_at: "2026-10-01T00:00:00Z",
-      sha256: contentHash(sourceBytes),
-      extraction: EXTRACTION,
-      recipe: "lensisku-definitions-list-v1",
-      unavailable_fields: [],
-    },
     seed: new Uint8Array(32).fill(149),
     roots: [],
   });

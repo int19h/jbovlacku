@@ -7,14 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { contentHash, createEvent, identityFromSeed, initializeCore, rankWord, utf8 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-  type Carrier,
-} from "../src/index.ts";
-import { importSqlSnapshot } from "../src/sql.ts";
-import { publishProposal, readJournal } from "../src/storage.ts";
+import { canonical, type Carrier } from "../src/index.ts";
+import { importDetailCapture, importSqlSnapshot } from "../src/sql.ts";
+import { lockDataDirectory } from "../src/load-lock.ts";
+import { readJournal } from "../src/storage.ts";
+import { sampleDetails, writeDetailCapture } from "./fixtures/detail-capture.ts";
 
 const execFileAsync = promisify(execFile);
 const directories: string[] = [];
@@ -47,151 +44,45 @@ async function fixture() {
   );
   await writeFile(sourcePath, bytes);
   await writeFile(manifestPath, canonical(manifest));
-  const captureBytes = await readFile(
-    new URL("../fixtures/lensisku-sample.json", import.meta.url),
-  );
-  const rows = JSON.parse(captureBytes.toString()).definitions.slice(0, 1);
-  const captureManifest: CaptureManifest = JSON.parse(
-    await readFile(
-      new URL("../fixtures/lensisku-sample.manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const restBytes = utf8(JSON.stringify({ definitions: rows }));
-  const restManifest = {
-    ...captureManifest,
-    expected_rows: 1,
-    sha256: contentHash(restBytes),
-  };
-  return {
-    root,
-    sourcePath,
-    manifestPath,
-    output,
-    restBytes,
-    restManifest,
-    rows,
-  };
-}
-async function rest(
-  f: Awaited<ReturnType<typeof fixture>>,
-  bytes = f.restBytes,
-  manifest = f.restManifest,
-) {
-  const result = importCapture({
-    sourceBytes: bytes,
-    manifest,
-    seed,
-    roots: [],
-    journal: await readJournal(f.output),
-  });
-  await publishProposal(f.output, bytes, manifest, result);
-  return result;
+  const rows = sampleDetails(await readFile(new URL("../fixtures/lensisku-sample.json", import.meta.url))).slice(0, 1);
+  rows[0].gloss_keywords = [{ word: "run", meaning: null }];
+  rows[0].official_rafsi = "baj bajr";
+  return { root, sourcePath, manifestPath, output, rows };
 }
 
-test("SQL then compatible REST share one source record and retained signed history", async () => {
-  const f = await fixture();
-  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
-  const journal = await readJournal(f.output);
-  assert.ok(journal, "REST must read the SQL ledger");
-  const original = journal.entries["4"].selected;
-  const result = await rest(f);
-  assert.equal(result.report.added, 0);
-  assert.equal(result.report.revised, 0);
-  assert.equal(result.journal.entries["4"].selected, original);
-  assert.equal(result.journal.entries["4"].versions.length, 1);
-  assert.equal(result.journal.source, "https://lensisku.lojban.org");
-  assert.ok(
-    result.carriers.some((carrier) => carrier.envelope.id === sql.view),
-  );
-});
-
-test("REST then SQL enrich one record without another publication", async () => {
-  const f = await fixture();
-  const first = await rest(f);
-  const original = first.journal.entries["4"].selected;
-  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
-  const journal = (await readJournal(f.output))!;
-  assert.equal(sql.report.added, 3);
-  assert.equal(sql.report.revised, 0);
-  assert.equal(journal.entries["4"].selected, original);
-  assert.equal(journal.entries["4"].versions.length, 1);
-  assert.ok("known" in journal.entries["4"].baseline.place_keyword_indices);
-});
-
-test("known REST edits parent the SQL publication and share the signed frontier", async () => {
-  const f = await fixture();
-  await importSqlSnapshot({ ...f, seed, roots: [] });
-  const prior = (await readJournal(f.output))!;
-  f.rows[0].definition = "A changed source definition.";
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const result = await rest(f, bytes, {
-    ...f.restManifest,
-    sha256: contentHash(bytes),
-  });
-  assert.equal(result.report.revised, 1);
-  const carrier = result.journal.entries["4"].versions.at(-1)!.carrier;
-  assert.deepEqual(carrier.envelope.header.action.parents, [
-    prior.entries["4"].selected,
-  ]);
-  assert.deepEqual(carrier.envelope.header.previous, [prior.head]);
-});
-
-test("a stale REST proposal cannot replace a later shared ledger selection", async () => {
-  const f = await fixture();
-  await rest(f);
-  const stale = importCapture({
-    sourceBytes: f.restBytes,
-    manifest: f.restManifest,
-    seed,
-    roots: [],
-    journal: await readJournal(f.output),
-  });
-  await importSqlSnapshot({ ...f, seed, roots: [] });
-  await assert.rejects(
-    publishProposal(f.output, f.restBytes, f.restManifest, stale),
-    /changed|stale/i,
-  );
-  assert.equal(Object.keys((await readJournal(f.output))!.entries).length, 4);
-});
-
-test("REST rejects a broken shared signed frontier", async () => {
-  const f = await fixture();
-  await rest(f);
-  const db = new DatabaseSync(join(f.output, "journal.sqlite"));
-  db.prepare("UPDATE state SET value=? WHERE key='head'").run(
-    "jve1:" + "0".repeat(64),
-  );
-  db.close();
-  await assert.rejects(readJournal(f.output), /head|frontier/i);
-});
-
-async function command(f: Awaited<ReturnType<typeof fixture>>, adapter: "rest" | "sql") {
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function runDetail(f: Fixture, options: Parameters<typeof writeDetailCapture>[2] = {}) {
+  const run = (await readJournal(f.output))?.ledger_run;
+  const manifestPath = await writeDetailCapture(f.root, f.rows, { run, ...options });
+  return importDetailCapture({ ...f, manifestPath, seed, roots: [] });
+}
+async function command(f: Fixture, adapter: "detail" | "sql", pin?: number) {
   const seedPath = join(f.root, "seed");
   const rootsPath = join(f.root, "roots.json");
-  const capturePath = join(f.root, "capture.json");
-  const captureManifestPath = join(f.root, "capture-manifest.json");
   await writeFile(seedPath, Buffer.from(seed).toString("hex"));
   await writeFile(rootsPath, "[]");
-  if (adapter === "rest") {
-    await writeFile(capturePath, f.restBytes);
-    await writeFile(captureManifestPath, canonical(f.restManifest));
-  }
-  const cli = adapter === "rest" ? "cli.ts" : "sql-cli.ts";
+  const manifestPath = adapter === "detail"
+    ? await writeDetailCapture(f.root, f.rows, { run: pin ?? (await readJournal(f.output))?.ledger_run })
+    : f.manifestPath;
+  const cli = adapter === "detail" ? "cli.ts" : "sql-cli.ts";
   return (nodeArgs: string[] = [], flags: string[] = []) => execFileAsync(process.execPath, [
     ...nodeArgs, "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
-    "--source", adapter === "rest" ? capturePath : f.sourcePath,
-    "--manifest", adapter === "rest" ? captureManifestPath : f.manifestPath,
-    "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign", ...flags,
-  ]).catch((error) => { throw new Error(error.stderr.trim()); });
+    ...(adapter === "sql" ? ["--source", f.sourcePath] : []),
+    "--manifest", manifestPath, "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign", ...flags,
+  ]).catch((error) => {
+    if (error.signal) throw error;
+    throw new Error(error.stderr.trim());
+  });
 }
 
-async function stagedImports() {
+async function stagedImports(withPlace = false) {
   const f = await fixture();
+  if (withPlace) f.rows[0].place_keywords = [{ word: "run", meaning: null }];
+  const original = f.rows[0];
   const sqlBytes = await readFile(f.sourcePath, "utf8");
   const sqlManifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
   let snapshots = 0;
-  const run = async (adapter: "rest" | "sql") => {
+  const run = async (adapter: "detail" | "sql") => {
     const output = JSON.parse((await (await command(f, adapter))()).stdout);
     return {
       report: output.report ?? output,
@@ -213,14 +104,9 @@ async function stagedImports() {
     return run("sql");
   };
   return {
-    rest: async (patch: Record<string, unknown> = {}) => {
-      f.restBytes = utf8(JSON.stringify({ definitions: [{ ...f.rows[0], ...patch }] }));
-      f.restManifest = {
-        ...f.restManifest,
-        unavailable_fields: f.restManifest.unavailable_fields.filter((field) => !Object.hasOwn(patch, field)),
-        sha256: contentHash(f.restBytes),
-      };
-      return run("rest");
+    detail: async (patch: Record<string, unknown> = {}) => {
+      f.rows[0] = { ...original, ...patch };
+      return run("detail");
     },
     sqlCapture,
     sql: (place: number, lang = 2) => sqlCapture(
@@ -233,21 +119,18 @@ async function stagedImports() {
 }
 
 test("both commands return to the first publication with learned SQL evidence after restart", async (t) => {
-  for (const adapter of ["sql", "rest"] as const) {
+  for (const adapter of ["sql", "detail"] as const) {
     await t.test(adapter, async () => {
-      const batches = await stagedImports();
-      const first = (await batches.rest()).entry;
+      const batches = await stagedImports(true);
+      const first = (await batches.detail()).entry;
       const enriched = (await batches.sql(1)).entry;
       assert.equal(enriched.selected, first.selected);
-      assert.deepEqual(enriched.observations.at(-1)!.source_values, {
-        valsiid: { $source_number: "4" },
-        time: { $source_number: "1046655416" },
-      });
+      assert.deepEqual(enriched.observations.at(-1)!.source_values.time, { $source_number: "1046655416" });
       assert.equal(canonical(enriched.versions[0].carrier), canonical(first.versions[0].carrier));
       const changed = { definition: "A different text for the same word." };
-      const revised = (await batches.rest(changed)).entry;
+      const revised = (await batches.detail(changed)).entry;
       assert.notEqual(revised.selected, first.selected);
-      const returned = adapter === "sql" ? await batches.sql(1) : await batches.rest();
+      const returned = adapter === "sql" ? await batches.sql(1) : await batches.detail();
       assert.equal(returned.report.reverted, 1);
       if (adapter === "sql") assert.equal(returned.estimate.new_publication_count, 0);
       assert.equal(returned.entry.selected, first.selected);
@@ -261,9 +144,9 @@ test("both commands return to the first publication with learned SQL evidence af
       assert.notEqual(moved.entry.selected, first.selected);
       assert.notEqual(moved.entry.selected, revised.selected);
 
-      const backToRevision = await batches.rest(changed);
+      const backToRevision = await batches.detail(changed);
       assert.equal(backToRevision.entry.selected, revised.selected);
-      const ambiguous = await batches.rest();
+      const ambiguous = await batches.detail();
       assert.equal(ambiguous.entry.selected, revised.selected);
       assert.equal(ambiguous.entry.versions.length, 3);
       assert.deepEqual(ambiguous.entry.observations, backToRevision.entry.observations);
@@ -273,8 +156,8 @@ test("both commands return to the first publication with learned SQL evidence af
 });
 
 test("a gloss language learned by reuse still distinguishes a new SQL publication", async () => {
-  const batches = await stagedImports();
-  const first = (await batches.rest()).entry;
+  const batches = await stagedImports(true);
+  const first = (await batches.detail()).entry;
   assert.equal((await batches.sql(1)).entry.selected, first.selected);
   const changed = await batches.sql(1, 5);
   assert.equal(changed.report.revised, 1);
@@ -303,7 +186,7 @@ test("SQL validates gloss language syntax without restricting numbered place evi
     const batches = await stagedImports();
     const other = source("en-US", true);
     const first = (await batches.sqlCapture(other, { languages: 5 })).entry;
-    const second = (await batches.rest()).entry;
+    const second = (await batches.detail()).entry;
     const returned = (await batches.sqlCapture(other, { languages: 5 })).entry;
     assert.notEqual(second.selected, first.selected);
     assert.equal(returned.selected, first.selected);
@@ -338,98 +221,6 @@ test("SQL validates gloss language syntax without restricting numbered place evi
   });
 });
 
-test("a REST row cannot teach notes that exceed the draft body limit", async () => {
-  const batches = await stagedImports();
-  const first = (await batches.rest({ notes: undefined })).entry;
-  const invalid = await batches.rest({ notes: "x".repeat(256 * 1024) });
-  assert.equal(invalid.report.unresolved[0]?.record, 4);
-  assert.match(invalid.report.unresolved[0].reason, /256 KiB/);
-  assert.deepEqual(invalid.entry, first);
-  const fixed = await batches.rest({ notes: "A valid note." });
-  assert.equal(fixed.entry.selected, first.selected);
-  assert.deepEqual(fixed.entry.baseline.notes, { known: "A valid note." });
-});
-
-test("a failed row cannot supply comparison values or a revision parent", async () => {
-  const batches = await stagedImports();
-  const first = (await batches.sql(1)).entry;
-  const failed = await batches.rest({
-    definition: "This row fails.",
-    gloss_keywords: [{ word: 42 }],
-  });
-  assert.equal(failed.report.unresolved[0].record, 4);
-  assert.deepEqual(failed.entry, first);
-  const badAuthor = await batches.rest({ user_id: 2 });
-  assert.match(badAuthor.report.unresolved[0].reason, /author differs from the numeric capture filter/);
-  assert.deepEqual(badAuthor.entry, first);
-  const next = (await batches.rest({ definition: "A later valid text." })).entry;
-  assert.equal(next.observations.length, first.observations.length + 1);
-  assert.deepEqual(next.versions.at(-1)!.carrier.envelope.header.action.parents, [first.selected]);
-});
-
-test("a stress-only spelling change keeps the parent in the normalized word context", async () => {
-  const batches = await stagedImports();
-  const first = (await batches.rest({ type_name: "cmevla", valsiword: "alis" })).entry;
-  const revised = (await batches.rest({ type_name: "cmevla", valsiword: "ális" })).entry;
-  assert.notEqual(revised.selected, first.selected);
-  assert.deepEqual(revised.versions.at(-1)!.carrier.envelope.header.action.parents, [first.selected]);
-});
-
-test("SQL archives the rights choice and keeps signed rights across restarts and adapters", async () => {
-  const f = await fixture();
-  const sql = await command(f, "sql");
-  const list = await command(f, "rest");
-  const run = async (on: boolean) =>
-    JSON.parse((await sql([], on ? ["--lensisku-public-domain"] : [])).stdout);
-  const journal = async () => (await readJournal(f.output))!;
-  await run(true);
-  const first = await journal();
-  const entry = first.entries["4"];
-  const signed = entry.versions[0].carrier;
-  assert.equal(signed.body.license.expression, "LicenseRef-Lensisku-Public-Domain");
-  assert.equal(signed.body.sources.filter((ref: { locator: string }) => ref.locator === "footer.publicDomainNotice").length, 1);
-  for (const on of [false, true]) {
-    const repeated = await run(on);
-    assert.equal(repeated.report.reused, 4);
-    assert.equal(repeated.report.rights_preserved, 4);
-    assert.match(repeated.report.notices.join("\n"), /Reused definitions keep their original rights/);
-    assert.equal((await journal()).entries["4"].selected, entry.selected);
-  }
-  await list();
-  assert.equal((await journal()).entries["4"].selected, entry.selected);
-  await run(false);
-  assert.deepEqual((await journal()).entries["4"].versions[0].carrier, signed);
-  const db = new DatabaseSync(join(f.output, "journal.sqlite"), { readOnly: true });
-  const choices = db.prepare("SELECT manifest FROM batches ORDER BY run").all()
-    .map(({ manifest }) => JSON.parse(manifest as string));
-  db.close();
-  assert.deepEqual(choices.map((manifest) => manifest.lensisku_public_domain), [true, false, true, undefined, false]);
-  const archive = join(f.output, "source-archive");
-  const files = (await readdir(archive)).filter((name) => name.endsWith(".manifest.json"));
-  const archived = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(archive, name), "utf8"))));
-  for (const flag of [true, false])
-    assert.ok(archived.some((manifest) => manifest.lensisku_public_domain === flag &&
-      manifest.notice_sha256 === "sha256:37a0c5e35f4b7b3f588a2c0ed6a9f850d45f38f76be08d6f7b74b12d78a89cde"));
-  const text = f.rows[0].definition;
-  f.restBytes = utf8(JSON.stringify({ definitions: [{ ...f.rows[0], definition: "A changed list text." }] }));
-  f.restManifest.sha256 = contentHash(f.restBytes);
-  await (await command(f, "rest"))();
-  const changed = (await journal()).entries["4"].versions.at(-1)!;
-  assert.equal(changed.carrier.body.license.expression, "unknown");
-  assert.ok(!changed.carrier.body.sources.some((ref: { locator: string }) => ref.locator === "footer.publicDomainNotice"));
-  assert.equal((await run(false)).report.reverted, 1);
-  assert.equal((await journal()).entries["4"].selected, entry.selected);
-
-  const newSql = Buffer.from((await readFile(f.sourcePath, "utf8")).replace(text, "A changed SQL text."));
-  const sqlManifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
-  f.sourcePath = join(f.root, "edited.sql");
-  await writeFile(f.sourcePath, newSql);
-  await writeFile(f.manifestPath, canonical({ ...sqlManifest, bytes: newSql.length, sha256: contentHash(newSql) }));
-  assert.equal((await run(false)).report.revised, 1);
-  assert.equal((await journal()).entries["4"].versions.at(-1)!.carrier.body.license.expression, "unknown");
-
-});
-
 test("enabling the notice on an unchanged dump keeps publications with unknown rights", async () => {
   const f = await fixture();
   const sql = await command(f, "sql");
@@ -455,17 +246,15 @@ test("SQL refuses the notice option for a lookalike source before creating the o
 });
 
 test("both proposed import views stop indirect influence from an actor shunned by the root", async (t) => {
-  for (const adapter of ["rest", "sql"] as const) {
+  for (const adapter of ["detail", "sql"] as const) {
     await t.test(adapter, async () => {
       const f = await fixture();
       const root = new Uint8Array(32).fill(71), relay = new Uint8Array(32).fill(72), reviewer = new Uint8Array(32).fill(73);
       const roots = [{ identity: identityFromSeed(root), q: { numerator: 1, denominator: 1 } }];
-      const result = adapter === "rest"
-        ? await (async () => {
-            const proposal = importCapture({ sourceBytes: f.restBytes, manifest: f.restManifest, seed, roots });
-            await publishProposal(f.output, f.restBytes, f.restManifest, proposal);
-            return { selection: proposal.selection.hash };
-          })()
+      const result = adapter === "detail"
+        ? await importDetailCapture({
+            ...f, manifestPath: await writeDetailCapture(f.root, f.rows), seed, roots,
+          })
         : await importSqlSnapshot({ ...f, seed, roots });
       const carriers: Carrier[] = (await readFile(join(f.output, "carriers.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
       const view = JSON.parse(await readFile(join(f.output, "selected-view.json"), "utf8"));
@@ -499,22 +288,23 @@ test("both proposed import views stop indirect influence from an actor shunned b
 });
 
 test("both commands stop at a held import lock before planning or signing", async (t) => {
-  for (const adapter of ["rest", "sql"] as const) {
+  for (const adapter of ["detail", "sql"] as const) {
     await t.test(adapter, async () => {
       const f = await fixture();
       const run = await command(f, adapter);
       await run();
-      const lock = join(f.output, ".import-lock");
-      await mkdir(lock);
+      const release = await lockDataDirectory(f.output, "test holder");
+      t.after(release);
       const guard = join(f.root, "locked-import.cjs");
       await writeFile(guard, `
         const { DatabaseSync } = require("node:sqlite");
         const crypto = require("node:crypto");
-        const prepare = DatabaseSync.prototype.prepare;
-        DatabaseSync.prototype.prepare = function (sql) {
-          if (sql.includes("FROM sqlite_schema") || sql === "SELECT value FROM state WHERE key='format'")
-            return prepare.call(this, sql);
-          throw new Error("The command read journal contents while another import held the lock.");
+        require("node:sqlite").DatabaseSync = class extends DatabaseSync {
+          constructor(path, ...args) {
+            if (String(path).endsWith("/journal.sqlite"))
+              throw new Error("The command opened the journal while another import held the lock.");
+            super(path, ...args);
+          }
         };
         const randomBytes = crypto.randomBytes;
         crypto.randomBytes = function (size, ...args) {
@@ -523,15 +313,13 @@ test("both commands stop at a held import lock before planning or signing", asyn
         };
         require("node:module").syncBuiltinESMExports();
       `);
-      await assert.rejects(run(["--require", guard]), {
-        message: "The output directory is locked. Settle the prior import before another run.",
-      });
+      await assert.rejects(run(["--require", guard]), /in use by test holder/);
     });
   }
 });
 
 test("both commands roll back an interrupted SQLite write before reusing records", async (t) => {
-  for (const adapter of ["rest", "sql"] as const) {
+  for (const adapter of ["detail", "sql"] as const) {
     await t.test(adapter, async () => {
       const f = await fixture();
       const run = await command(f, adapter);
@@ -549,7 +337,8 @@ test("both commands roll back an interrupted SQLite write before reusing records
       const repeated = JSON.parse((await run()).stdout);
       assert.equal(repeated.view, first.view);
       assert.equal(repeated.selection, first.selection);
-      assert.equal(adapter === "rest" ? repeated.reused : repeated.report.reused, adapter === "rest" ? 1 : 4);
+      if (adapter === "detail") assert.deepEqual(repeated.report, first.report);
+      else assert.equal(repeated.report.reused, 4);
       assert.deepEqual(await readFile(carrierPath), carriers);
       await assert.rejects(stat(rollback), { code: "ENOENT" });
     });
@@ -569,7 +358,7 @@ test("both importers refuse old journals before writing", async (t) => {
       sql: "UPDATE state SET value='unsupported' WHERE key='format'",
     }],
     ["previous shared format", {
-      sql: "UPDATE state SET value='jbovlacku-import-ledger-v2' WHERE key='format'",
+      sql: "UPDATE state SET value='jbovlacku-import-ledger-v3' WHERE key='format'",
     }],
     ["tables without format metadata", {
       sql: "DROP TABLE state",
@@ -581,13 +370,14 @@ test("both importers refuse old journals before writing", async (t) => {
   for (const [name, form] of cases) {
     await t.test(name, async (formTest) => {
       const f = await fixture();
-      const result = await rest(f);
+      await runDetail(f);
+      const journal = await readJournal(f.output);
       if (form.json) {
         if (!form.mixed) {
           await rm(f.output, { recursive: true });
           await mkdir(f.output);
         }
-        await writeFile(join(f.output, form.json), canonical(result.journal));
+        await writeFile(join(f.output, form.json), canonical(journal));
       }
       if (form.sql) {
         const db = new DatabaseSync(join(f.output, "journal.sqlite"));
@@ -599,20 +389,20 @@ test("both importers refuse old journals before writing", async (t) => {
       }
       const snapshot = async () => {
         const paths = (await readdir(f.output, { recursive: true, withFileTypes: true }))
+          .filter((entry) => !entry.name.startsWith(".node-data-lock."))
           .map((entry) => join(entry.parentPath, entry.name))
           .sort();
-        return Promise.all([f.output, ...paths].map(async (path) => {
+        return Promise.all(paths.map(async (path) => {
           const info = await stat(path);
           return [path, info.mtimeMs, info.isFile() ? await readFile(path) : null];
         }));
       };
       const before = await snapshot();
-      const restCli = await command(f, "rest");
+      const detailCli = await command(f, "detail", 0);
       const sql = { ...f, seed, roots: [] };
       for (const [entry, run] of [
-        ["REST reader", () => readJournal(f.output)],
-        ["REST publisher", () => publishProposal(f.output, f.restBytes, f.restManifest, result)],
-        ["REST command", restCli],
+        ["Journal reader", () => readJournal(f.output)],
+        ["Detail command", detailCli],
         ["SQL importer", () => importSqlSnapshot(sql)],
         ["SQL proposal check", () => importSqlSnapshot({ ...sql, checkExisting: true })],
       ] as const) {
@@ -625,380 +415,303 @@ test("both importers refuse old journals before writing", async (t) => {
   }
 });
 
-test("repeat persisted REST runs retain separate observations and original batches", async () => {
-  const f = await fixture();
-  await rest(f);
-  await rest(f);
-  const stored = (await readJournal(f.output))!;
-  assert.equal(stored.entries["4"].observations.length, 2);
-  assert.equal(stored.entries["4"].observations[1].disposition, "reused");
-  const db = new DatabaseSync(join(f.output, "journal.sqlite"), {
-    readOnly: true,
-  });
-  assert.equal(
-    db.prepare("SELECT COUNT(*) AS count FROM batches").get()!.count,
-    2,
-  );
-  assert.deepEqual(
-    db
-      .prepare("SELECT disposition FROM observations ORDER BY run")
-      .all()
-      .map((row) => row.disposition),
-    ["added", "reused"],
-  );
-  db.close();
-});
-
-test("the shared ledger rejects retained events with a missing predecessor", async () => {
-  const f = await fixture();
-  await rest(f);
-  const db = new DatabaseSync(join(f.output, "journal.sqlite"));
-  db.prepare("DELETE FROM versions WHERE record=4").run();
-  db.close();
-  await assert.rejects(readJournal(f.output), /predecessor/);
-});
-
-test("a later observation invalidates stale proposals even when the signed head stays unchanged", async () => {
-  const f = await fixture();
-  await rest(f);
-  const prior = (await readJournal(f.output))!;
-  const stale = importCapture({
-    sourceBytes: f.restBytes,
-    manifest: f.restManifest,
-    seed,
-    roots: [],
-    journal: prior,
-  });
-  await rest(f);
-  assert.equal((await readJournal(f.output))!.head, prior.head);
-  await assert.rejects(
-    publishProposal(f.output, f.restBytes, f.restManifest, stale),
-    /changed.*stale|stale.*changed/i,
-  );
-  assert.equal(
-    (await readJournal(f.output))!.entries["4"].observations.length,
-    2,
-  );
-});
-
-test("a new REST revision leaves SQL-only index evidence unknown in its own body and observation", async () => {
+test("the list schedules reads using the last successful observation, including after failure", async () => {
   const f = await fixture();
   await importSqlSnapshot({ ...f, seed, roots: [] });
-  f.rows[0].definition = "New REST source text with no index evidence.";
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const result = await rest(f, bytes, {
-    ...f.restManifest,
-    sha256: contentHash(bytes),
-  });
-  const entry = result.journal.entries["4"],
-    latest = entry.versions.at(-1)!;
-  assert.deepEqual(latest.lexical.place_keyword_indices, { unknown: true });
-  assert.equal(
-    entry.observations.at(-1)!.coverage.includes("place_keyword_indices"),
-    false,
-  );
-  assert.equal(
-    Object.hasOwn(latest.carrier.body.legacy.original, "keywordmapping"),
-    false,
-  );
-});
-
-test("REST revisions return to the latest retained parent in the same context", async () => {
-  const f = await fixture();
-  const first = await rest(f);
-  f.rows[0].valsiword = "cadzu";
-  let bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  await rest(f, bytes, { ...f.restManifest, sha256: contentHash(bytes) });
-  f.rows[0].valsiword = "bajra";
-  f.rows[0].definition = "A changed definition in the original word context.";
-  bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const final = await rest(f, bytes, {
-    ...f.restManifest,
-    sha256: contentHash(bytes),
-  });
-  assert.deepEqual(
-    final.journal.entries["4"].versions.at(-1)!.carrier.envelope.header.action
-      .parents,
-    [first.journal.entries["4"].selected],
-  );
-});
-
-test("a context return parents the latest observed reversion instead of the last created version", async () => {
-  const f = await fixture();
-  const first = await rest(f);
-  const originalText = f.rows[0].definition;
-  const change = async (text: string, word = "bajra") => {
-    f.rows[0].definition = text;
-    f.rows[0].valsiword = word;
-    const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-    return rest(f, bytes, { ...f.restManifest, sha256: contentHash(bytes) });
-  };
-  await change("An intermediate version.");
-  await change(originalText);
-  await change("A version in another word context.", "cadzu");
-  const result = await change(
-    "A new version after returning to the first context.",
-  );
-  assert.deepEqual(
-    result.journal.entries["4"].versions.at(-1)!.carrier.envelope.header.action
-      .parents,
-    [first.journal.entries["4"].selected],
-  );
-});
-
-test("known REST gloss words without per-keyword languages do not invent a SQL language revision", async () => {
-  const f = await fixture();
-  f.rows[0].gloss_keywords = [{ word: "run", meaning: null }];
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const manifest = {
-    ...f.restManifest,
-    sha256: contentHash(bytes),
-    unavailable_fields: f.restManifest.unavailable_fields.filter(
-      (field) => field !== "gloss_keywords",
-    ),
-  };
-  const first = await rest(f, bytes, manifest);
-  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
-  assert.equal(sql.report.revised, 0);
-  assert.equal(
-    (await readJournal(f.output))!.entries["4"].selected,
-    first.journal.entries["4"].selected,
-  );
-});
-
-test("observation lookups use a record-first index on fresh and reopened ledgers", async () => {
-  const f = await fixture();
-  const result = await rest(f);
-  const { openLedger } = await import("../src/ledger.ts");
-  let db = new DatabaseSync(join(f.output, "journal.sqlite"));
-  const plans = () =>
-    [
-      "SELECT * FROM observations WHERE record=? ORDER BY run",
-      "SELECT observations.*,observation_details.details FROM observations LEFT JOIN observation_details USING(run,record) WHERE record=? ORDER BY run",
-      "SELECT event FROM observations WHERE record=? ORDER BY run DESC",
-    ].map((sql) =>
-      db
-        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .all(4)
-        .map((row) => row.detail)
-        .join("\n"),
-    );
-  assert.deepEqual(
-    db
-      .prepare("PRAGMA index_info(observations_record)")
-      .all()
-      .map((row) => row.name),
-    ["record", "run"],
-  );
-  for (const plan of plans())
-    assert.match(
-      plan,
-      /SEARCH observations USING (?:COVERING )?INDEX observations_record/,
-    );
-  db.exec("DROP INDEX observations_record");
-  db.close();
-  db = openLedger(
-    join(f.output, "journal.sqlite"),
-    result.journal.source,
-    result.journal.importer,
-  );
-  for (const plan of plans())
-    assert.match(
-      plan,
-      /SEARCH observations USING (?:COVERING )?INDEX observations_record/,
-    );
-  db.close();
-});
-
-test("REST commits count retained observations in one grouped query", async (context) => {
-  const f = await fixture();
-  await rest(f);
-  const result = importCapture({
-    sourceBytes: f.restBytes,
-    manifest: f.restManifest,
-    seed,
-    roots: [],
-    journal: await readJournal(f.output),
-  });
-  const queries: string[] = [];
-  const original = DatabaseSync.prototype.prepare;
-  context.mock.method(
-    DatabaseSync.prototype,
-    "prepare",
-    function (this: DatabaseSync, sql: string) {
-      queries.push(sql);
-      return original.call(this, sql);
-    },
-  );
-  await publishProposal(f.output, f.restBytes, f.restManifest, result);
-  assert.equal(
-    queries.filter((sql) =>
-      /SELECT COUNT\(\*\).*FROM observations WHERE record/i.test(sql),
-    ).length,
-    0,
-  );
-  assert.equal(
-    queries.filter((sql) => /FROM observations GROUP BY record/i.test(sql))
-      .length,
-    1,
-  );
-});
-
-test("new REST observations reference the exact archive instead of copying derived viewer values", async () => {
-  const f = await fixture();
-  f.rows[0].embedding = [0.1, 0.2];
-  f.rows[0].user_vote = 1;
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const manifest = { ...f.restManifest, sha256: contentHash(bytes) };
-  const result = await rest(f, bytes, manifest);
-  const observation = (await readJournal(f.output))!.entries[
-    "4"
-  ].observations.at(-1)!;
-  assert.deepEqual(observation.original, {
-    archive: manifest.sha256,
-    locator: "definitions/definitionid=4",
-  });
-  assert.equal(observation.extraction, "lensisku-list-fidelity-v3");
-  assert.deepEqual(
-    await readFile(
-      join(f.output, "source-archive", `${manifest.sha256.slice(7)}.json`),
-    ),
-    Buffer.from(bytes),
-  );
-  assert.equal(
-    Object.hasOwn(
-      result.journal.entries["4"].versions[0].carrier.body.legacy.original,
-      "embedding",
-    ),
-    false,
-  );
-});
-
-test("REST and SQL rafsi retain separate evidence through a shared journal", async () => {
-  const f = await fixture();
-  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
-  const before = (await readJournal(f.output))!;
-  const wordClaims = before.rafsi_claims!.filter(
-    (item) => item.body.rafsi === "baj",
-  );
-  assert.equal(wordClaims.length, 1);
-  f.rows[0].official_rafsi = "baj";
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const result = await rest(f, bytes, {
-    ...f.restManifest,
-    sha256: contentHash(bytes),
-    unavailable_fields: f.restManifest.unavailable_fields.filter(
-      (field) => field !== "official_rafsi",
-    ),
-  });
-  const claims = result.journal.rafsi_claims!.filter(
-    (item) => item.body.rafsi === "baj",
-  );
-  assert.equal(claims.length, 2);
-  assert.deepEqual(
-    new Set(claims.map((item) => item.body.legacy.record.kind)),
-    new Set(["word", "definition"]),
-  );
-  assert.equal(
-    claims[0].envelope.header.action.assignment,
-    claims[1].envelope.header.action.assignment,
-  );
-  assert.notEqual(claims[0].body.legacy.locator, claims[1].body.legacy.locator);
-  assert.ok(
-    result.carriers.some(
-      (item) => canonical(item) === canonical(wordClaims[0]),
-    ),
-  );
-  const repeated = await importSqlSnapshot({ ...f, seed, roots: [] });
-  const after = (await readJournal(f.output))!;
-  for (const claim of claims)
-    assert.ok(
-      after.rafsi_claims!.some((item) => canonical(item) === canonical(claim)),
-    );
-  assert.ok(repeated.report.fidelity.official_rafsi_claims > 0);
-  assert.ok(sql.report.fidelity.official_rafsi_claims > 0);
-});
-
-test("SQL claim planning includes retained upgrade selections and excludes replaced ones", async () => {
-  for (const scenario of ["absent", "replaced", "invalid"]) {
-    const f = await fixture();
-    f.rows[0].official_rafsi = "baj bajr";
-    const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-    const manifest = { ...f.restManifest, sha256: contentHash(bytes) };
-    const legacy = importCapture({
-      sourceBytes: bytes,
-      manifest,
-      seed,
-      roots: [],
-    });
-    // Earlier journals kept known rafsi without separate claim publications.
-    const entry = legacy.journal.entries["4"];
-    entry.baseline.official_rafsi = entry.versions[0].lexical.official_rafsi = {
-      known: ["baj", "bajr"],
-    };
-    entry.versions[0].digest = contentHash(
-      utf8(canonical(entry.versions[0].lexical)),
-    );
-    await publishProposal(f.output, bytes, manifest, legacy);
-    const before = (await readJournal(f.output))!;
-    assert.equal(before.rafsi_claims?.length ?? 0, 0);
-    let inDefinitions = false;
-    let sql = (await readFile(f.sourcePath, "utf8"))
-      .split("\r\n")
-      .filter((line) => {
-        if (line.startsWith("COPY "))
-          inDefinitions = line.startsWith("COPY public.definitions ");
-        if (line === "\\.") inDefinitions = false;
-        return (
-          scenario !== "absent" || !inDefinitions || line.split("\t")[3] !== "4"
-        );
-      })
-      .map((line) => {
-        if (line.startsWith("COPY "))
-          inDefinitions = line.startsWith("COPY public.definitions ");
-        if (line === "\\.") inDefinitions = false;
-        if (
-          scenario === "invalid" &&
-          inDefinitions &&
-          line.split("\t")[3] === "4"
-        ) {
-          const fields = line.split("\t");
-          fields[25] = "már";
-          return fields.join("\t");
-        }
-        return line;
-      })
-      .join("\r\n");
-    if (scenario === "replaced") sql = sql.replace("\tbaj bajr\t", "\tbaj\t");
-    const source = Buffer.from(sql);
-    const sqlManifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
-    sqlManifest.sha256 = contentHash(source);
-    sqlManifest.bytes = source.length;
-    if (scenario === "absent") sqlManifest.expected_rows.definitions = 3;
-    await writeFile(f.sourcePath, source);
-    await writeFile(f.manifestPath, canonical(sqlManifest));
-    const result = await importSqlSnapshot({ ...f, seed, roots: [] });
-    const after = (await readJournal(f.output))!;
-    const growth =
-      after.rafsi_claims!.length - (before.rafsi_claims?.length ?? 0);
-    assert.equal(growth, scenario === "replaced" ? 4 : 5, scenario);
-    assert.equal(result.size_estimate.new_rafsi_claim_count, growth, scenario);
-    assert.equal(
-      result.size_estimate.new_publication_count,
-      result.report.added + result.report.revised,
-      scenario,
-    );
-    if (scenario === "absent") assert.equal(result.report.unresolved.length, 0);
-    if (scenario === "invalid")
-      assert.deepEqual(
-        result.report.unresolved.map((issue) => issue.record),
-        [4],
-      );
-    const repeated = await importSqlSnapshot({ ...f, seed, roots: [] });
-    assert.equal(repeated.size_estimate.new_rafsi_claim_count, 0);
-    assert.equal(
-      (await readJournal(f.output))!.rafsi_claims!.length,
-      after.rafsi_claims!.length,
-    );
+  const original = (await readJournal(f.output))!.entries["4"];
+  f.rows[0].score = -100;
+  f.rows[0].username = "List display name";
+  const unchanged = await runDetail(f, { details: [] });
+  assert.ok(!unchanged.report.unresolved.some(({ record }) => record === 4));
+  assert.equal((await readJournal(f.output))!.entries["4"].observations.length, 1);
+  f.rows[0] = { ...f.rows[0], time: f.rows[0].time - 1 };
+  for (const details of [[], [{ id: 4, body: {}, status: 500 }],
+    [{ id: 4, body: { ...f.rows[0], place_keywords: null } }],
+    [{ id: 4, body: { ...f.rows[0], notes: "Different" } }]]) {
+    const failed = await runDetail(f, { details });
+    assert.deepEqual(failed.report.unresolved.filter(({ record }) => record === 4).length, 1);
+    assert.deepEqual((await readJournal(f.output))!.entries["4"], original);
   }
+  const recovered = await runDetail(f);
+  const entry = (await readJournal(f.output))!.entries["4"];
+  assert.equal(recovered.report.reused, 1);
+  assert.equal(entry.selected, original.selected);
+  assert.equal(entry.observations.length, 2);
+  assert.equal(entry.observations.at(-1)!.extraction, "lensisku-detail-fidelity-v1");
+  assert.ok(!(await runDetail(f, { details: [] })).report.unresolved.some(({ record }) => record === 4));
+});
+
+test("detail claims share the word's official set and incomplete siblings defer its change", async () => {
+  const f = await fixture();
+  f.rows.push({ ...f.rows[0], definitionid: 998, definition: "Another definition of bajra." });
+  await runDetail(f);
+  const start = (await readJournal(f.output))!;
+  assert.equal(start.rafsi_claims!.length, 2);
+  f.rows[0] = { ...f.rows[0], time: f.rows[0].time + 1, official_rafsi: "bajr" };
+  f.rows[1] = { ...f.rows[1], official_rafsi: "bajr" };
+  for (const details of [[{ id: 4, body: f.rows[0] }],
+    [{ id: 4, body: f.rows[0] }, { id: 998, body: { ...f.rows[1], experimental_rafsi: undefined } }],
+    [{ id: 4, body: f.rows[0] }, { id: 998, body: { ...f.rows[1], official_rafsi: "baj" } }]]) {
+    const deferred = await runDetail(f, { details });
+    assert.deepEqual(deferred.report.unresolved.map(({ record }) => record).sort(), [4, 998]);
+    assert.deepEqual((await readJournal(f.output))!.entries, start.entries);
+  }
+  const complete = await runDetail(f);
+  assert.equal(complete.report.revised, 2);
+  assert.equal(complete.report.fidelity.official_rafsi_claims, 1);
+  const end = (await readJournal(f.output))!;
+  assert.deepEqual(end.rafsi_claims, start.rafsi_claims);
+  f.rows.splice(1);
+  assert.equal((await runDetail(f)).report.fidelity.official_rafsi_claims, 1);
+});
+
+test("complete details agree on official rafsi even when a sibling cannot be signed", async (t) => {
+  for (const official of ["baj bajr", null]) {
+    await t.test(official ?? "empty official set", async () => {
+      const f = await fixture();
+      f.rows.push({ ...f.rows[0], definitionid: 998, definition: "Another sense." });
+      if (official) {
+        for (const row of f.rows) row.official_rafsi = "bajr";
+        await runDetail(f);
+      }
+      const before = (await readJournal(f.output))?.entries["998"];
+      f.rows[0].definition = "A corrected definition.";
+      for (const row of f.rows) {
+        row.official_rafsi = official;
+        row.time++;
+      }
+      f.rows[1].experimental_rafsi = "báj";
+      const { report } = await runDetail(f);
+      assert.equal(report.added + report.revised, 1);
+      assert.equal(report.fidelity.official_rafsi_claims, official ? 2 : 0);
+      assert.deepEqual(report.unresolved.map(({ record }) => record), [998]);
+      assert.match(report.unresolved[0].reason, /Invalid experimental_rafsi/);
+      const { entries } = (await readJournal(f.output))!;
+      assert.equal(entries["4"].versions.at(-1)!.carrier.body.legacy.original.definition, f.rows[0].definition);
+      assert.deepEqual(entries["998"], before);
+      f.rows[1].experimental_rafsi = "baj";
+      const retry = (await runDetail(f)).report;
+      assert.equal(retry.added + retry.revised, 1);
+      assert.deepEqual(retry.unresolved, []);
+      assert.deepEqual((await readJournal(f.output))!.entries["4"], entries["4"]);
+    });
+  }
+});
+
+test("detail list rows can repeat across pages", async (t) => {
+  for (const agrees of [true, false]) {
+    await t.test(agrees ? "equal rows" : "contradicting rows", async () => {
+      const f = await fixture();
+      const row = f.rows[0];
+      const duplicate = { ...row, definition: agrees ? row.definition : "Different text." };
+      const { report } = await runDetail(f, { pages: [[row], [duplicate]] });
+      assert.equal(report.added, agrees ? 1 : 0);
+      assert.equal(report.duplicates, agrees ? 1 : 0);
+      assert.deepEqual(report.conflicts, agrees ? [] : [4]);
+      assert.deepEqual(report.unresolved.map(({ record }) => record), agrees ? [] : [4]);
+    });
+  }
+});
+
+test("detail rights are opt-in and stay on a reused event after restart", async () => {
+  const f = await fixture();
+  f.rows[0].user_id = 55;
+  const first = JSON.parse((await (await command(f, "detail"))([], ["--lensisku-public-domain"])).stdout);
+  const entry = (await readJournal(f.output))!.entries["4"];
+  const signed = entry.versions[0].carrier;
+  assert.equal(first.report.added, 1);
+  assert.equal(signed.body.license.expression, "LicenseRef-Lensisku-Public-Domain");
+  assert.equal(signed.body.legacy.attribution.author_account, null);
+  assert.equal(signed.body.legacy.extraction, "lensisku-detail-fidelity-v1");
+  assert.equal(Object.hasOwn(signed.body.legacy.original, "user_id"), false);
+  const files = await readdir(join(f.output, "source-archive"));
+  assert.ok(files.includes(`${signed.body.legacy.snapshot.slice(7)}.json`));
+  const skipped = JSON.parse((await (await command(f, "detail"))()).stdout);
+  assert.equal(skipped.report.rights_preserved, 1);
+  assert.equal(skipped.report.added, 0);
+  assert.match(skipped.report.notices.join("\n"), /Reused definitions keep their original rights/);
+  f.rows[0].time++;
+  const repeated = JSON.parse((await (await command(f, "detail"))()).stdout);
+  assert.equal(repeated.report.rights_preserved, 1);
+  assert.deepEqual((await readJournal(f.output))!.entries["4"].versions[0].carrier, signed);
+  f.rows[0].definition = "An actual edit.";
+  await runDetail(f);
+  const changed = (await readJournal(f.output))!.entries["4"];
+  assert.equal(changed.versions.at(-1)!.carrier.body.license.expression, "unknown");
+  assert.deepEqual(changed.versions.at(-1)!.carrier.envelope.header.action.parents, [entry.selected]);
+
+  const lookalike = await fixture();
+  const manifestPath = await writeDetailCapture(lookalike.root, lookalike.rows, { source: "https://lensisku.lojban.org.example" });
+  await assert.rejects(importDetailCapture({ ...lookalike, manifestPath, seed, roots: [], lensiskuPublicDomain: true }), /origin/);
+  await assert.rejects(stat(lookalike.output), { code: "ENOENT" });
+});
+
+test("a detail capture pins the last commit and can recover an interrupted export", async () => {
+  const f = await fixture();
+  const first = await writeDetailCapture(f.root, f.rows);
+  const options = { ...f, manifestPath: first, seed, roots: [] };
+  await assert.rejects(importDetailCapture({ ...options, checkpoint: async (name) => {
+    if (name === "journal-durable") throw new Error("Interrupted after commit");
+  } }), /Interrupted after commit/);
+  const retained = (await readJournal(f.output))!;
+  assert.equal(retained.ledger_run, 1);
+  const repaired = await importDetailCapture(options);
+  assert.ok(repaired.view);
+  assert.equal((await readJournal(f.output))!.ledger_run, 1);
+
+  f.rows[0].definition = "A new detail after the interruption.";
+  const stale = await writeDetailCapture(f.root, f.rows);
+  await assert.rejects(importDetailCapture({ ...options, manifestPath: stale }), /stale journal run/);
+  assert.equal((await runDetail(f)).report.revised, 1);
+  assert.equal((await readJournal(f.output))!.ledger_run, 2);
+});
+
+test("both commands report selected and waiting IDs that a source omits", async () => {
+  const f = await fixture();
+  const initial = await runDetail(f);
+  assert.equal(initial.report.added, 1);
+  f.rows.push({ ...f.rows[0], definitionid: 998, definition: "Waiting." });
+  const waiting = await runDetail(f, { details: [] });
+  assert.deepEqual(waiting.report.unresolved.map(({ record }) => record), [998]);
+
+  f.rows.length = 0;
+  const missing = await runDetail(f, { details: [] });
+  const failedPage = await runDetail(f, { details: [], listStatus: 500 });
+  const source = (await readFile(f.sourcePath, "utf8")).replace(/^2\t4\t1\t4\t.*\r\n/m, "");
+  const manifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+  await writeFile(f.sourcePath, source);
+  await writeFile(f.manifestPath, canonical({
+    ...manifest, sha256: contentHash(utf8(source)), bytes: Buffer.byteLength(source),
+    expected_rows: { ...manifest.expected_rows, definitions: 3 },
+  }));
+  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
+  for (const { report } of [missing, failedPage, sql]) {
+    assert.equal(report.incomplete, true);
+    assert.deepEqual(report.omitted, [4, 998]);
+    assert.deepEqual(report.unresolved.filter(({ record }) => record !== null).map(({ record, reason }) => [record, reason]), [
+      [4, "The definition is absent from this capture."],
+      [998, "The definition is absent from this capture."],
+    ]);
+  }
+});
+
+test("both commands report a selected definition that leaves lexical scope", async () => {
+  const batches = await stagedImports();
+  const { entry } = await batches.detail();
+  const details = await batches.detail({ type_name: "phrase" });
+  const sql = await batches.sqlCapture(
+    (source) => source.replace(/^1\tgismu\r$/m, "1\tphrase\r"),
+    {},
+  );
+  for (const result of [details, sql]) {
+    assert.equal(result.entry.selected, entry.selected);
+    assert.deepEqual(result.report.unresolved.map(({ record, reason }: { record: number; reason: string }) => [record, reason]), [
+      [4, "The definition is outside the lexical import."],
+    ]);
+    assert.equal(result.report.incomplete, true);
+  }
+  const fresh = await stagedImports();
+  for (const result of [
+    await fresh.detail({ type_name: "phrase" }),
+    await fresh.sqlCapture((source) => source.replace(/^1\tgismu\r$/m, "1\tphrase\r"), {}),
+  ]) assert.deepEqual(result.report.unresolved, []);
+});
+
+test("each command resumes after a stopped process", async (t) => {
+  for (const adapter of ["detail", "sql"] as const)
+    for (const signal of ["SIGINT", "SIGKILL"] as const)
+      await t.test(`${adapter} ${signal}`, async () => {
+        const f = await fixture();
+        const run = await command(f, adapter);
+        const fault = join(f.root, "stop-import.cjs");
+        await writeFile(fault, `
+          const fs = require("node:fs/promises");
+          const name = ${JSON.stringify(signal === "SIGINT" ? "open" : "rename")};
+          const original = fs[name];
+          fs[name] = function (...args) {
+            const path = String(args[0]);
+            if (${signal === "SIGINT" ? 'path.endsWith("/carriers.jsonl.next")' : 'path.endsWith(".manifest.next")'}) {
+              process.kill(process.pid, ${JSON.stringify(signal)});
+              return new Promise(() => {});
+            }
+            return original.apply(this, args);
+          };
+          require("node:module").syncBuiltinESMExports();
+        `);
+        // Preserve the original child exit code so a missed injection cannot pass.
+        await assert.rejects(run(["--require", fault]), { signal });
+        const interrupted = await readJournal(f.output);
+        assert.equal(interrupted?.ledger_run, signal === "SIGINT" ? 1 : 0);
+        await run();
+        const carriersPath = join(f.output, "carriers.jsonl");
+        const recovered = await readFile(carriersPath);
+        assert.equal((await readJournal(f.output))!.entries["4"].versions.length, 1);
+        await run();
+        assert.deepEqual(await readFile(carriersPath), recovered);
+      });
+});
+
+test("detail fidelity preserves spelling, rafsi tokens, classification and place counts", async () => {
+  const f = await fixture();
+  const row = f.rows[0];
+  const texts = [
+    ["fully_converted", "$x_1$ goes."],
+    ["partly_converted", "$x_1$ relates g_1"],
+    ["blocked", "x_{1} + 2"],
+    ["untouched", "x_{1}foo"],
+    ["untouched", "x_{1}_"],
+    ["untouched", "x_{1}0"],
+  ] as const;
+  f.rows = texts.map(([, definition], i) => ({
+    ...row, definitionid: 9980 + i, valsiid: 8880 + i, definition,
+    valsiword: i ? "bajra" : "már",
+    type_name: i === 0 ? "cmevla" : i === 5 ? "source-specific-exotic-type" : "gismu",
+    official_rafsi: "ba\u00a0j", experimental_rafsi: null,
+  }));
+  const { report } = await runDetail(f);
+  assert.deepEqual(report.unresolved, []);
+  for (const category of new Set(texts.map(([label]) => label)))
+    assert.equal(report.fidelity.places[category], texts.filter(([label]) => label === category).length, category);
+  const ledger = (await readJournal(f.output))!;
+  const claim = ledger.rafsi_claims!.find((record) => record.body.legacy.record.id === 8880)!;
+  const definition = ledger.entries["9980"].versions[0].carrier;
+  assert.equal(claim.body.rafsi, "ba\u00a0j");
+  assert.equal(claim.body.word.spelling, "mar");
+  assert.equal(claim.body.legacy.original.valsiword, "már");
+  assert.equal(definition.body.word.spelling, "már");
+  assert.equal(claim.envelope.header.action.word, definition.envelope.header.action.word);
+  assert.ok(JSON.parse(await readFile(join(f.output, "import-selection.json"), "utf8")).includes(claim.envelope.id));
+  assert.match(report.notices.join("\n"), /9980: official_rafsi.*non-ASCII whitespace/);
+  const unsupported = ledger.entries["9985"].versions[0].carrier.body;
+  assert.equal(unsupported.classification.kind, "other");
+  assert.ok(unsupported.legacy.limitations.includes("Source classification source-specific-exotic-type maps to other."));
+});
+
+test("official and experimental claim envelopes survive a switch in either direction", async (t) => {
+  for (const first of ["detail", "sql"] as const)
+    await t.test(first, async () => {
+      const f = await fixture();
+      f.rows[0].experimental_rafsi = "bra";
+      const text = (await readFile(f.sourcePath, "utf8")).replace(/^2\t4\t1\t4\t.*\r$/m, (line) => {
+        const columns = line.split("\t");
+        columns[25] = "bra";
+        return columns.join("\t");
+      });
+      await writeFile(f.sourcePath, text);
+      const manifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+      await writeFile(f.manifestPath, canonical({ ...manifest, sha256: contentHash(utf8(text)), bytes: Buffer.byteLength(text) }));
+      const sql = () => importSqlSnapshot({ ...f, seed, roots: [] });
+      const detail = () => runDetail(f, { refresh: [4] });
+      const claims = async () => (await readJournal(f.output))!.rafsi_claims!
+        .filter(({ body }) => body.word.spelling === "bajra");
+      if (first === "sql") await sql();
+      else await detail();
+      const prior = await claims();
+      assert.deepEqual(prior.map(({ body }) => [body.legacy.record.kind, body.rafsi]).sort(), [
+        ["definition", "bra"], ["word", "baj"], ["word", "bajr"],
+      ]);
+      if (first === "sql") await detail();
+      else await sql();
+      assert.deepEqual(await claims(), prior);
+    });
 });

@@ -259,3 +259,5 @@ export function offerRankingRetry(parent: HTMLElement, view: ViewScores, run: ()
   }));
   parent.append(note);
 }
+
+export const inactivePair = "This pair is inactive because all claims or all definitions are retired.";

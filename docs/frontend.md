@@ -2639,6 +2639,12 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+The server allows one second for a site ranking, including any time in the queue.
+This limit also applies to converted words and the dictionary order for type assistance.
+When the queue is full, the server omits the ranking immediately.
+An unfinished calculation can still supply the answer on a later visit to the same evaluation.
+The server can deliver public inputs even when it omits the site ranking.
+
 If the host cannot run the whole ranking, it still returns HTTP 200 and the visible content.
 It adds `ranking_failure: "resource_unavailable"` and sets `calculation` to null.
 A word keeps its definitions, claims, statuses and source information. Its scores and layers are empty.
@@ -2649,7 +2655,7 @@ The marker does not apply to partial calculations, unavailable virtuals or histo
 When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
 Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
 In either view, show a missing position on a card only when there are layers for the word.
-In Score details, explain a pending cutoff, a definition outside the selection or a pair without a claim in this view. These records have no rank even when the calculation succeeds.
+A definition outside the selection or cutoff, a pair without a claim and an inactive pair have no rank. Score details explain why without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
 Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.

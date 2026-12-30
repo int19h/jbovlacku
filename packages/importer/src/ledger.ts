@@ -16,7 +16,7 @@ import {
   type Lexical,
 } from "./index.ts";
 
-export const LEDGER_FORMAT = "jbovlacku-import-ledger-v3";
+export const LEDGER_FORMAT = "jbovlacku-import-ledger-v4";
 const parse = <T>(text: string): T => JSON.parse(canonicalize(utf8(text))) as T;
 const digest = (value: unknown) => contentHash(utf8(canonical(value)));
 
@@ -92,6 +92,7 @@ export function openLedger(
         "CREATE TABLE IF NOT EXISTS rafsi_claims(event TEXT PRIMARY KEY,claim_key TEXT UNIQUE NOT NULL,carrier TEXT NOT NULL)",
       );
       initializeRuns(db);
+      db.exec("CREATE TABLE IF NOT EXISTS pending_details(record INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS official_words(word INTEGER PRIMARY KEY, tokens TEXT NOT NULL)");
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");

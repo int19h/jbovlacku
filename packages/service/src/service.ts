@@ -106,7 +106,6 @@ import {
   wordId,
   STATE_EXPORT_VERSION,
   type AccountControlResponse,
-  type ConversionGroup,
   type Evaluation,
   type EvaluationRequest,
   type VirtualDescriptor,
@@ -747,6 +746,9 @@ export class DictionaryService {
           const ranking = await this.useSession(key, () =>
             session.rankWord(
               evaluation.publications[exactCandidates[0].event].word,
+              undefined,
+              undefined,
+              signal,
             ),
           );
           for (const [index, layer] of (ranking.layers as string[][]).entries())
@@ -2292,6 +2294,7 @@ export class DictionaryService {
     if (!base) {
       base = (async () => {
         const text = await session.rankingBase();
+        if (typeof text !== "string") return text;
         const bytes = utf8(text);
         return {
           id: contentHash(bytes),
@@ -2311,10 +2314,9 @@ export class DictionaryService {
   private async rankingInputs(
     session: EvaluationSession,
     snapshot: Snapshot,
-    word: string,
-    groups?: ConversionGroup[],
+    projection: ReturnType<EvaluationSession["rankingInputs"]>,
   ) {
-    const { version, ...inputs } = await session.rankingInputs(word, groups);
+    const { version, ...inputs } = await projection;
     const value = {
       version,
       base: (await this.rankingBase(session)).id,
@@ -4092,6 +4094,12 @@ export class DictionaryService {
       if (session)
         // One use covers both calls, so the session cannot retire between them.
         await this.useSession(key, async () => {
+          const projection = inputsFlag === "1"
+            ? Promise.resolve().then(() => session.rankingInputs(id, conversionGroups))
+            : undefined;
+          const delivery = projection
+            ? this.rankingInputs(session, snapshot, projection).catch(() => null)
+            : null;
           try {
             ranking = await session.rankWord(
               id,
@@ -4099,15 +4107,11 @@ export class DictionaryService {
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
               conversionGroups,
+              request.signal,
+              projection,
             );
           } catch {}
-          if (inputsFlag === "1")
-            rankingInputs = await this.rankingInputs(
-              session,
-              snapshot,
-              id,
-              conversionGroups,
-            );
+          rankingInputs = await delivery;
         }).catch(() => {});
       const omitted = ranking === fallback && (session || this.expectsRanking(key));
       const scores = ranking.scores as Record<string, unknown>[];
@@ -4229,7 +4233,9 @@ export class DictionaryService {
           context_word: word,
         };
         await this.useSession(key, async () => {
-          ranking = await session.rankWord(word, undefined, [group]);
+          ranking = await session.rankWord(
+            word, undefined, [group], request.signal,
+          );
         }).catch(() => {});
       }
       return json({
