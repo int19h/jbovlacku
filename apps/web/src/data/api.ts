@@ -1064,7 +1064,7 @@ export function getWord(
   id: string,
   options: RequestOptions & {
     snapshot?: string;
-    view?: string;
+    view?: string | null;
     fresh?: boolean;
     reviewers?: boolean;
     inputs?: boolean;
@@ -1073,7 +1073,7 @@ export function getWord(
   // Read the pin once. The URL, the cache key and the answer check all use
   // these values, even if the caller changes its options later.
   const snapshot = options.snapshot || null;
-  const view = options.view ?? preferredView;
+  const view = options.view !== undefined ? options.view : preferredView;
   // The request options and the peer are copied too, so the endpoint stays
   // the one that the cache key names after the materialization wait.
   const request = fixedRequest(options);
@@ -1760,17 +1760,17 @@ export async function identityHeads(
 }
 export async function getIdentity(
   identity: string,
-  options: RequestOptions & { snapshot?: string; view?: string; fresh?: boolean } = {},
+  options: RequestOptions & { snapshot?: string; view?: string | null; fresh?: boolean } = {},
 ): Promise<IdentityResponse> {
   if (!identityId(identity)) throw new Error("The identity is invalid.");
-  // Read the snapshot pin and the request options once, for the URL, the
-  // request after the materialization wait, and the answer check.
+  // Read the snapshot pin, view choice, and request options once, for the
+  // URL, the request after the materialization wait, and the answer check.
   const request = fixedRequest(options);
   const snapshot = request.snapshot || null;
+  const view = request.view !== undefined ? request.view : preferredView;
   if (request.fresh && !snapshot) await waitForMaterialization(request);
   const params = new URLSearchParams();
   if (snapshot) params.set("snapshot", snapshot);
-  const view = request.view ?? preferredView;
   if (view) params.set("view", view);
   const query = params.size ? `?${params}` : "";
   const value = await api<unknown>(
@@ -1781,7 +1781,7 @@ export async function getIdentity(
     !isObject(value) ||
     !hashId(value.snapshot) ||
     (snapshot && value.snapshot !== snapshot) ||
-    (request.view !== undefined && value.view !== request.view) ||
+    (view && value.view !== view) ||
     value.identity !== identity ||
     !identityId(value.actor) ||
     !isObject(value.profile) ||

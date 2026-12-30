@@ -1434,7 +1434,7 @@ test("the retired-results filter asks the server for retired publications and sh
   page,
 }) => {
   await page.goto("/");
-  await page.evaluate(async (corePath) => {
+  const seeded = await page.evaluate(async (corePath) => {
     const core = await import(corePath);
     await core.initializeCore();
     const seed = new Uint8Array(32).fill(219);
@@ -1491,7 +1491,24 @@ test("the retired-results filter asks the server for retired publications and sh
       });
       if (!response.ok) throw new Error(await response.text());
     }
+    return { word: core.wordId(word), definition: definition.envelope.id };
   }, corePath);
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/v1/words/${encodeURIComponent(seeded.word)}`,
+      );
+      if (!response.ok()) return false;
+      const { statuses } = await response.json();
+      return (
+        Array.isArray(statuses) &&
+        statuses.some(
+          (status: { event?: string; state?: string }) =>
+            status.event === seeded.definition && status.state === "deprecated",
+        )
+      );
+    })
+    .toBe(true);
   const requests: string[] = [];
   await page.route("**/api/v1/search?**", async (route) => {
     requests.push(new URL(route.request().url()).search);
