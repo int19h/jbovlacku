@@ -8,8 +8,8 @@ import {
   prepareSigning,
   utf8,
 } from "../../../../packages/core/src/browser.ts";
-import { forgetWord, RequestError, TransportError } from "../data/api.ts";
-import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
+import { forgetWord } from "../data/api.ts";
+import { loadOwnHistory, unreachable, type OwnHistory } from "../data/history.ts";
 import {
   freshPeer,
   type DeliveryEngine,
@@ -133,11 +133,7 @@ export class Signer {
       } catch (error) {
         // A lost connection must not block signing. Sign from the history
         // saved in this browser. Delivery keeps the group for retry.
-        const unreachable =
-          error instanceof TransportError ||
-          (error instanceof RequestError &&
-            [502, 503, 504].includes(error.status));
-        if (!unreachable) throw error;
+        if (!unreachable(error)) throw error;
         history = await localParents();
       }
     if (history.pending) throw new Error(OWN_WAIT);
@@ -151,10 +147,9 @@ export class Signer {
         throw new Error("Unlock this identity again before signing.");
     };
     requireKey();
+    if (history.earlier && checked.some((item) => !item.currentAuthor))
+      throw new Error(`${history.earlier} Nothing was signed.`);
     try {
-      // A status check compares the whole approved handover and reports a change.
-      if (history.earlier && checked.some((item) => !item.currentAuthor))
-        throw new Error("Finish loading history from your earlier key before changing this choice. Nothing was signed.");
       for (const item of checked) await item.checkHistory!(history);
       if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {

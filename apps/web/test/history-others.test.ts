@@ -129,6 +129,7 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
       [current.identity, native && currentChoice ? [acceptance, native.envelope, currentChoice] : [acceptance]],
     ]);
     const cuts: (string | null)[] = [];
+    let link = "recognized";
     let stop = true;
     let release!: () => void;
     const gate = new Promise<void>((done) => { release = done; });
@@ -148,8 +149,8 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
         return route.fulfill({ json: {
           snapshot: url.searchParams.get("snapshot") ?? snapshot, view: url.searchParams.get("view") ?? undefined,
           identity: id, actor: old, profile: { state: "none", claims: [] }, counts: {},
-          suspended: false, compromised: false, retired: id !== current.identity,
-          successor: id === current.identity ? null : id === old && depth === 2 ? middle : current.identity,
+          suspended: link === "suspended", compromised: false, retired: id !== current.identity,
+          successor: id === current.identity || (id === old && link === "rejected") ? null : id === old && depth === 2 ? middle : current.identity,
         } });
       const after = url.searchParams.get("after");
       if (id === old) {
@@ -258,6 +259,17 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
         await expect(notice).toBeHidden();
         await expect(page.getByText(/This order uses the judgments available/)).toBeVisible();
         await expect(page.getByText(/Earlier choices (are still loading|were not loaded)/)).toHaveCount(0);
+        link = "suspended";
+        await page.reload();
+        await expect(notice).toHaveText(/The server has suspended the link/);
+        await expect(again).toBeHidden();
+        await expect(page.getByText(/This order uses .*suspended the link/)).toBeVisible();
+        link = "rejected";
+        await page.reload();
+        await settledWord(page);
+        await expect(endorse(currentTarget)).toHaveAttribute("aria-pressed", "true");
+        await expect(endorse(oldTarget)).toHaveAttribute("aria-pressed", "false");
+        await expect(notice).toBeHidden();
         return;
       }
       await followLink(page, "/identity");
@@ -867,9 +879,10 @@ for (const end of ["finished", "failed"]) {
   });
 }
 
-test("a recovered key can judge before evaluation unless the home server contradicts it", async ({ page }) => {
+for (const rejection of ["theft", "second transfer", "different successor"])
+test(`a recovered key drops inherited choices after ${rejection}`, async ({ page }) => {
   const { identity } = await createIdentity(page);
-  const results = await page.evaluate(async ({ identity, passphrase, snapshot }) => {
+  const results = await page.evaluate(async ({ identity, passphrase, snapshot, rejection, other }) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { createKey, unlockKey } = await import(String("/src/data/keys.ts"));
     const { outboxItem, queueRecoveryAcceptance, signWith } = await import(String("/src/data/lifecycle.ts"));
@@ -888,24 +901,51 @@ test("a recovered key can judge before evaluation unless the home server contrad
       signingDisabled: async () => null, touch() {}, store,
     }, new DeliveryEngine(store), () => mode === "offline");
     const view = accept.envelope.id;
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     window.fetch = async input => {
-      const path = new URL(String(input), location.origin).pathname;
+      const path = decodeURIComponent(new URL(String(input), location.origin).pathname);
       if (mode === "503") return Response.json({ code: "busy", message: "Busy." }, { status: 503 });
       if (path.includes("/identity-heads/")) return Response.json({ snapshot, identity: backup.identity, heads: [], next: null });
       if (path.endsWith("/manifest")) return Response.json({ snapshot, view, manifest: {}, packages: [] });
-      if (path.includes("/events/")) return Response.json({ code: "not_found", message: "Unknown." }, { status: 404 });
-      return Response.json({ snapshot, view, identity, actor: identity, successor: mode === "different" ? identity : null,
+      if (path.includes("/events/")) {
+        if (mode === "pending" || (["accept only", "other transfer only"].includes(mode) && path.endsWith(transfer.envelope.id)))
+          return Response.json({ code: "not_found", message: "Unknown." }, { status: 404 });
+        return Response.json(path.endsWith(accept.envelope.id) ? accept.envelope : transfer.envelope);
+      }
+      return Response.json({ snapshot, view, identity, actor: identity,
+        successor: mode === "recognized" ? backup.identity : ["other transfer only", "different successor"].includes(mode) ? other : null,
+        retired: !["pending", "accept only"].includes(mode), compromised: mode === "theft",
         suspended: mode === "suspended", profile: { state: "none", claims: [] }, counts: {} });
     };
     const answers: (boolean | string)[] = [];
-    for (mode of ["offline", "503", "pending", "different", "suspended"]) {
-      const target = "jve1:" + String(answers.length).repeat(64);
-      const action = { kind: "judgment.set", target, value: "bless" };
+    const attempts = ["offline", "503", "pending", "accept only", "other transfer only", "suspended", "recognized", rejection, rejection, "undo"];
+    for (mode of attempts) {
+      const undo = mode === "undo";
+      if (undo) mode = rejection;
+      const target = "jve1:" + String(undo ? attempts.indexOf("recognized") : answers.length).repeat(64);
+      const action = { kind: "judgment.set", target, value: undo ? "clear" : "bless" };
       answers.push(await signer.sign([{ action, body: null, checkHistory() {} }])
         .then((group: SignedGroup) => { group.action.release(); return true; }, (error: Error) => error.message));
+      if (mode === "recognized" || mode === rejection) {
+        const history = await loadOwnHistory(store, backup.identity, { registers: true });
+        if (!history.complete || history.inherited.size !== Number(mode === "recognized"))
+          answers.push(history.earlier ?? "Wrong inherited choices");
+      }
     }
     return answers;
-  }, { identity, passphrase: PASSPHRASE, snapshot });
-  const refused = expect.stringContaining("Finish loading history from your earlier key");
-  expect(results).toEqual([true, true, true, refused, refused]);
+  }, { identity, passphrase: PASSPHRASE, snapshot, rejection, other: identityFromSeed(seed(46)) });
+  const waiting = expect.stringContaining("Finish loading");
+  expect.soft(results).toEqual([true, true, true, waiting, waiting,
+    expect.stringContaining("suspended"), true, true, true, true]);
+  await page.route("**/history-others-fixture", route => route.fulfill({ contentType: "text/html", body: "<title>Offline</title>" }));
+  await page.goto("/history-others-fixture");
+  expect(await page.evaluate(async (corePath) => {
+    await (await import(corePath)).initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const store = new LocalStore();
+    const key = await store.get("keys", "selected");
+    const history = await loadOwnHistory(store, key.identity, { offline: true, registers: true });
+    return [history.complete, history.inherited.size];
+  }, corePath)).toEqual([true, 0]);
 });

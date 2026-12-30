@@ -50,7 +50,7 @@ import {
   uncountedSections,
   uncountedSpelling,
 } from "../components/cutoff.ts";
-import { snapshotExpired } from "../data/history.ts";
+import { snapshotExpired, suspendedLink } from "../data/history.ts";
 import {
   wordIdValid,
   type DefinitionBody,
@@ -852,8 +852,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const describeEarlier = async () => {
         const latest = await app.own.registers();
         if (!context.live()) return;
-        const note = latest && !latest.earlier ? "" : app.own.loadStatus && !app.own.loadStatus.cause
-          ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
+        const status = app.own.loadStatus;
+        const note = latest && !latest.earlier ? ""
+          : status?.cause === suspendedLink ? suspendedLink + " "
+          : status && !status.cause ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
         earlier.data = `This order uses the judgments available when this page opened. ${note}`;
       };
       void describeEarlier();

@@ -21,6 +21,7 @@ import {
   type RenderContext,
   type Route,
 } from "./app/router.ts";
+import { suspendedLink } from "./data/history.ts";
 import { OwnState, type App, type OwnProgress } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
 import { button, el, p, link, describe } from "./lib/dom.ts";
@@ -148,11 +149,12 @@ async function start() {
     if (status.cause) messages.push(status.cause);
     if (status.earlier) messages.push("Choices from this key wait until its history is ready.");
     else if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
-    historyText.textContent = messages.join(" ");
+    const suspended = status.cause === suspendedLink;
+    historyText.textContent = suspended ? suspendedLink : messages.join(" ");
     if (status.cause || historyNotice.hidden) historyLive.textContent = historyText.textContent;
-    historyAction.hidden = !status.cause;
+    historyAction.hidden = !status.cause || suspended;
     historyNotice.hidden = false;
-    if (status.cause && restoreFocus && document.activeElement === document.body) historyAction.focus();
+    if (!historyAction.hidden && restoreFocus && document.activeElement === document.body) historyAction.focus();
     if (status.cause) restoreFocus = false;
   };
   const own: OwnState = new OwnState(store, session, () => offlineSigning.value, (status, previous) => {

@@ -50,6 +50,10 @@ const workLimit = () =>
   new Error(
     `Own history exceeds the browser work limit of ${WORK_LIMIT} events. Signing with this key is unavailable in this browser client. Export the outbox from Not delivered to keep your signed records. A larger history needs a future client without this limit.`,
   );
+export const suspendedLink = "The server has suspended the link to your earlier key. Its choices are unknown.";
+export const unreachable = (error: unknown) => error instanceof TransportError ||
+  (error instanceof RequestError && [502, 503, 504].includes(error.status));
+
 export interface OwnHistory {
   identity: string;
   /** Snapshot that supplied server heads, or null for offline history. */
@@ -396,12 +400,16 @@ async function readOwnHistory(
       while (root && !invalidActions.has(root.id) && root.header.action.kind === "identity.accept" && !options.enough?.(result())) {
         const transferId = root.header.action.transfer;
         if (!eventId(transferId)) break;
-        // Both handover and recovery save this pair with the successor key.
+        // A late confirmation from another tab cannot undo a rejection.
+        const rejected = `own-rejected:${root.id}`;
+        if (await timed(store.get("meta", rejected))) break;
         const pair = await timed(store.get<import("./lifecycle.ts").HandoverRecord>("keys", `handover-of:${root.header.issuer}`));
-        const acceptedHere = pair?.accept === root.id && pair.transfer === transferId;
         const key = `own-continuity:${root.header.issuer}`;
         const links = new Map(await timed(store.get<[string, string][]>("meta", key)));
-        const confirmed = acceptedHere || links.get(root.id) === transferId;
+        const saved = links.get(root.id);
+        if (!snapshot && saved === "suspended") throw new Error(suspendedLink);
+        const acceptedHere = saved !== "suspended" && pair?.accept === root.id && pair.transfer === transferId;
+        const confirmed = acceptedHere || saved === transferId;
         if (!snapshot && !confirmed) throw new Error(waiting);
         const record: CheckedOwn | undefined = local.get(transferId) ?? (await timed(store.ownPages(ownEvidence, transferId)))[0];
         let previous = record && await loadOwnHistory(store, record.header.issuer, { offline: true, transfer: transferId, signal: options.signal });
@@ -418,26 +426,36 @@ async function readOwnHistory(
         if (!transfer.actionValid || action.kind !== "identity.transfer" ||
             action.successor !== root.header.issuer || issuers.has(retired)) break;
         if (snapshot) {
+          let acceptanceKnown = false;
           try {
             const pin = await (evaluated ??= getManifest(request));
             const status = await getIdentity(retired, { ...request, snapshot: pin.snapshot, view: pin.view });
             if (!(status.successor === null || identityId(status.successor)) || typeof status.suspended !== "boolean")
               throw new Error("The server returned invalid continuity state.");
-            if (status.suspended) throw new Error(waiting);
-            // An evaluation may still predate the local acceptance.
-            if (!status.successor || status.successor === root.header.issuer)
-              await getEnvelope(root.id, pin.snapshot, request);
+            if (status.suspended) {
+              await timed(store.put("meta", key, [...links.set(root.id, "suspended")]));
+              throw new Error(suspendedLink);
+            }
+            await getEnvelope(root.id, pin.snapshot, request);
+            acceptanceKnown = true;
             if (status.successor !== root.header.issuer) {
-              if (links.delete(root.id)) await timed(store.put("meta", key, [...links]));
-              throw new Error(waiting);
+              if (!status.retired) throw new Error(waiting);
+              // A different transfer could have retired this key first.
+              await getEnvelope(transferId, pin.snapshot, request);
+              await timed(store.put("meta", rejected, true));
+              break;
             }
           } catch (error) {
-            if (!(error instanceof RequestError && ((error.status === 503 && confirmed) || (error.status === 404 && acceptedHere)))) throw error;
+            if (error instanceof RequestError && error.status === 404) {
+              if (acceptanceKnown || !acceptedHere) throw new Error(waiting);
+            } else {
+              if (!unreachable(error)) throw error;
+              if (saved === "suspended") throw new Error(suspendedLink);
+              if (!confirmed) throw error;
+            }
           }
-          if (!confirmed) {
-            links.set(root.id, transferId);
-            await timed(store.put("meta", key, [...links]), storageSignal(options.signal));
-          }
+          if (!confirmed)
+            await timed(store.put("meta", key, [...links.set(root.id, transferId)]), storageSignal(options.signal));
         }
         issuers.add(retired);
         if (!ancestors.size) {

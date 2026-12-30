@@ -517,7 +517,6 @@ export async function handoverPage(
       if (
         !transfer ||
         history.invalidActions?.has(transfer.id) ||
-        transfer.id !== existingTransfer.id ||
         transfer.header.issuer !== old.identity ||
         transfer.header.action.kind !== "identity.transfer" ||
         transfer.header.action.successor !== existingTransfer.successor
