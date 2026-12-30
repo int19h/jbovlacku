@@ -972,15 +972,17 @@ interface ExactConversion extends ConversionReference {
   status: ConversionStatus;
   calculation: WordResponse["calculation"];
   score: WordResponse["scores"][number] | null;
+  ranking_failure?: "resource_unavailable";
 }
 
 export async function getConversion(
-  id: string, descriptor: VirtualDescriptor, signal: AbortSignal, snapshot?: string,
+  id: string, descriptor: VirtualDescriptor, signal: AbortSignal, snapshot?: string, personal = false,
 ) {
   const query = new URLSearchParams({ ...descriptor });
   const view = preferredView;
   if (view) query.set("view", view);
   if (snapshot) query.set("snapshot", snapshot);
+  const started = performance.now();
   const result = await api<ExactConversion>(
     `/virtual-definitions/${encodeURIComponent(id)}?${query}`, { signal },
   );
@@ -997,6 +999,8 @@ export async function getConversion(
     if (!result.calculation || !describeProfile(result.calculation.algorithm).known)
       result.score = null;
   }
+  if (!personal && result.ranking_failure === "resource_unavailable" && !signal.aborted)
+    reportMissed(result.snapshot, started);
   return result;
 }
 

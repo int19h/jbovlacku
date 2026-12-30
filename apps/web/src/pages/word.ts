@@ -86,7 +86,7 @@ import {
 } from "../components/localview.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
-import { conversionFailure, conversionRows, derive, exactLink, groupPath, retiredConversion } from "./virtual-definition.ts";
+import { conversionFailure, conversionRows, derive, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
@@ -1247,7 +1247,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       block.prepend(el("p", { class: "meta" },
         link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion)),
         text(" · Derived from "), link(source, routes.definition(ref.descriptor.base)),
-        text(" · "), link("Permanent link", exactLink(ref.descriptor))));
+        text(" · "), link("Permanent link", routes.virtualDefinition(ref.descriptor))));
     } else if (virtuals.size) block.prepend(p(`Written for ${record.body!.word.spelling}`, "meta"));
     if (!ref && prose && kind) prose.after(p(kindLabel(kind), "meta definition-kind"));
     // The ordered read may already know this name. Join it. Do not start one.

@@ -1,5 +1,6 @@
 import type { ReadingManifest } from "../model/types.ts";
 import { wordLink } from "./word-link.ts";
+import { virtualDefinitionId, type VirtualDescriptor } from "../../../../packages/core/src/browser.ts";
 /**
  * Client routing. Every route preserves browser history. Query changes while
  * typing use replace-state and a stable navigation state when selected.
@@ -264,6 +265,8 @@ export const routes = {
   },
   word: wordLink,
   definition: (id: string) => `/definition/${encodeURIComponent(id)}`,
+  virtualDefinition: (descriptor: VirtualDescriptor, id = virtualDefinitionId(descriptor)) =>
+    `/virtual-definition/${encodeURIComponent(id)}?${new URLSearchParams({ ...descriptor })}`,
   rafsi: (spelling: string) => `/rafsi/${encodeURIComponent(spelling)}`,
   identity: (key: string) => `/identity/${encodeURIComponent(key)}`,
   localIdentity: "/identity",

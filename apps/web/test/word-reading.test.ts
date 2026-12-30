@@ -2901,9 +2901,9 @@ test("exact conversion stays readable without automatic spelling recognition", a
     await route.fulfill({ json: result });
   });
   await page.goto(exact);
-  await expect(page.locator("main")).toContainText("Personal scores are unavailable for this spelling.");
+  await expect(page.locator("main")).toContainText("Personal scores are unavailable for this conversion in this view and snapshot.");
   await page.locator(".judgment-details summary").click();
-  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this spelling.");
+  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this conversion in this view and snapshot.");
   await expect(page.locator("article .prose")).toContainText("and");
   await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -3116,6 +3116,167 @@ test("an inactive conversion group needs no personal calculation", async ({ page
   await expect(details).toContainText("The base definition is retired.");
   await expect(page.locator("main")).not.toContainText("Personal scores are unavailable");
 });
+test("exact conversion keeps a heading and keyboard focus across loading, unavailable states and retry", async ({ page }) => {
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const seLink = page.getByRole("link", { name: "se cukta", exact: true });
+  const exactUrl = (await seLink.getAttribute("href"))!;
+
+  // Loading state (held request) has a heading immediately.
+  let seenHeld!: () => void;
+  const heldSeen = new Promise<void>((r) => (seenHeld = r));
+  let releaseHeld!: () => void;
+  const held = new Promise<void>((r) => (releaseHeld = r));
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    seenHeld();
+    await held;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await seLink.focus();
+    await page.keyboard.press("Enter");
+    await heldSeen;
+    await expect(page.locator("main h1")).toHaveText("Place conversion");
+    releaseHeld();
+    await expect(page.locator("main h1")).toHaveText("se cukta");
+  } finally {
+    releaseHeld();
+    await page.unroute("**/api/v1/virtual-definitions/**");
+  }
+
+  // Invalid link has a heading.
+  await page.goto("/virtual-definition/jvv1:bad?base=bad&conversion=se&rule=place-conversion-v1");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+
+  // Conflicted base via keyboard Enter focuses the heading instead of document.body.
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.status.eligibility = "unavailable";
+    result.status.reasons = ["conflicted"];
+    result.score = result.calculation = null;
+    await route.fulfill({ json: result });
+  });
+  await page.getByRole("link", { name: "se cukta", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main")).toContainText("in conflict");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("H1");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+
+  // Failed read / offline and keyboard Enter on "Try again" keep focus on the heading.
+  await page.route("**/api/v1/virtual-definitions/**", (route) =>
+    route.abort("internetdisconnected"),
+  );
+  await page.goto(exactUrl);
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  const retryButton = page.getByRole("button", { name: "Try again" });
+  await retryButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("H1");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+});
+
+test("place conversions and converted cards isolate author glosses and text in bdi", async ({ page }) => {
+  await page.goto("/");
+  const rtlGloss = "\u0648\u062c\u0647\u0629\u202eRTL";
+  const senseText = "dir\u0007bell";
+  const record = await build(page, definitionRecord, make => make(76, 3,
+    { language: "jbo", spelling: "klama" }, "en", {
+      text: [[1, " goes to ", 2, "."]],
+      frame: {
+        role: "predicate",
+        arity: { mode: "variadic", minimum: 2 },
+        tail: { from: 3, description: [["extra\u202etail"]], type_hints: [] },
+        places: [
+          { index: 1, glosses: [{ language: "en", text: "goer", sense: null }] },
+          {
+            index: 2,
+            glosses: [{ language: "ar", text: "\u0648\u062c\u0647\u0629\u202eRTL", sense: "dir\u0007bell" }],
+            defaults: [{ kind: "suggested", value: { format: "prose", language: "ar", text: "def\u202eRTL" }, condition: [], explanation: [] }],
+          },
+        ],
+      },
+    }));
+  await openConversion(page, record, "se");
+  // Check card glosses, place strip, and Places in detail on the exact conversion page.
+  await expect(page.locator(".glosses bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+  await expect(page.locator(".place-strip bdi[lang='ar']")).toHaveText(rtlGloss);
+  await expect(page.locator(".place-strip bdi[lang='en']")).toHaveText(["goer", "extra\u202etail"]);
+  await page.getByText("Places in detail", { exact: true }).click();
+  await expect(page.locator(".places-table bdi[lang='ar']")).toHaveText([rtlGloss, senseText, "def\u202eRTL"]);
+
+  // Return to base definition and check "Place conversions" disclosure uses the same isolation.
+  await page.getByRole("link", { name: "klama", exact: true }).click();
+  await page.getByText("Place conversions", { exact: true }).click();
+  const convRow = page.locator(".word-head details .body p").first();
+  await expect(convRow.locator("bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+});
+
+test("exact conversion aligns site omission notice and personal failure details and retry with definition page", async ({ page }) => {
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const exactUrl = (await page.getByRole("link", { name: "se cukta", exact: true }).getAttribute("href"))!;
+
+  // 1. Site view: calculation null without ranking_failure does not claim Ranking was not calculated.
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.calculation = null;
+    result.score = null;
+    delete result.ranking_failure;
+    await route.fulfill({ json: result });
+  });
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).not.toContainText("Ranking was not calculated.");
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("Score unavailable. No numeric score is assumed.");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+
+  // 2. Site view: ranking_failure on an outdated snapshot says Ranking was not calculated and offers Update this page.
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.calculation = null;
+    result.score = null;
+    result.ranking_failure = "resource_unavailable";
+    await route.fulfill({ json: result });
+  });
+  await page.route("**/api/v1/manifest", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.snapshot = "sha256:" + "a".repeat(64);
+    await route.fulfill({ json: result });
+  });
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).toContainText("Ranking was not calculated.");
+  await expect(page.locator(".shell-notices")).toContainText("Update this page");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+  await page.unroute("**/api/v1/manifest");
+
+  // 3. Personal view: failed word read shows reason and keeps Score details, and Try again asks again.
+  await page.goto("/trust");
+  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  let wordCalls = 0;
+  await page.route("**/api/v1/words/**", async (route) => {
+    wordCalls++;
+    if (wordCalls === 1) {
+      await route.fulfill({ status: 503, json: { code: "resource_unavailable", message: "Busy" } });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).toContainText("The word did not load.");
+  await expect(page.locator(".judgment-details")).toHaveCount(1);
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("The word did not load.");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("article .score:not(.unavailable)")).toBeVisible();
+  expect(wordCalls).toBe(2);
+  await page.unroute("**/api/v1/words/**");
+});
+
 test("incomplete definitions say they have no rank in this view and snapshot", async ({
   page,
 }) => {
