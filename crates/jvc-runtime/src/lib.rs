@@ -776,7 +776,7 @@ fn rank_word_with_limits(
         })
         .transpose()?;
     let empty_extra = BTreeSet::new();
-    let mut graphs: BTreeMap<String, jvc_rank::Ranking> = BTreeMap::new();
+    let mut graphs: BTreeMap<String, (jvc_rank::Ranking, jvc_rank::Influence)> = BTreeMap::new();
     let mut failed_graphs: BTreeSet<String> = BTreeSet::new();
     let mut failed_graph_bytes = 0usize;
     let mut unavailable = Vec::new();
@@ -786,7 +786,6 @@ fn rank_word_with_limits(
         jvc_rank::Score,
         String,
         bool,
-        usize,
         jvc_rank::StartingKind,
     );
     let mut scores = BTreeMap::new();
@@ -822,7 +821,7 @@ fn rank_word_with_limits(
                 .unwrap_or(&empty_extra),
         );
         let mut graph_key = String::new();
-        if contextual.available && params.is_some() {
+        if let Some(parameters) = params.as_ref().filter(|_| contextual.available) {
             // Reuse weights only when the profile and the complete resolved graph match.
             let mut graph_description = json!({"calculation":contextual.calculation,"actors":contextual.actors,"roots":contextual.roots,"rows":contextual.rows});
             if profile == Some(jvc_rank::Profile::ShunV1) {
@@ -851,12 +850,13 @@ fn rank_word_with_limits(
                     contextual.refusals.clone(),
                     limits,
                 );
-                match graph
-                    .and_then(|g| jvc_rank::rank(&g, params.as_ref().unwrap(), limits.clone()))
-                {
-                    Ok(ranking) => {
+                match graph.and_then(|g| {
+                    let ranking = jvc_rank::rank(&g, parameters, limits.clone())?;
+                    Ok((ranking, jvc_rank::Influence::from_exact(g, parameters)))
+                }) {
+                    Ok((ranking, influence)) => {
                         exact &= ranking.exact;
-                        graphs.insert(graph_key.clone(), ranking);
+                        graphs.insert(graph_key.clone(), (ranking, influence));
                     }
                     // The same graph fails again, so the word remembers it.
                     Err(_) if graph_key.len() <= max_failed_graph_bytes - failed_graph_bytes => {
@@ -867,7 +867,7 @@ fn rank_word_with_limits(
                 }
             }
         }
-        let Some(ranking) = graphs.get(&graph_key) else {
+        let Some((ranking, _)) = graphs.get(&graph_key) else {
             unavailable.extend(context_targets.iter().map(|(id, ..)| (*id).clone()));
             definition_incomplete |= context.kind == "definition";
             exact = false;
@@ -935,7 +935,6 @@ fn rank_word_with_limits(
                             score,
                             graph_key.clone(),
                             *definition,
-                            reviewers,
                             *starting_kind,
                         ),
                     );
@@ -969,8 +968,8 @@ fn rank_word_with_limits(
     let mut comparison_terms = 0usize;
     for (position, a) in ids.iter().enumerate() {
         for b in &ids[position + 1..] {
-            let (ca, sa, ga, _, _, _) = &scored[a];
-            let (cb, sb, gb, _, _, _) = &scored[b];
+            let (ca, sa, ga, _, _) = &scored[a];
+            let (cb, sb, gb, _, _) = &scored[b];
             if ca.deprecated != cb.deprecated {
                 if ca.deprecated {
                     higher.get_mut(a).unwrap().insert(b.clone());
@@ -981,7 +980,7 @@ fn rank_word_with_limits(
             }
             if ga == gb {
                 comparison_terms = comparison_terms
-                    .checked_add(graphs[ga].weights.len())
+                    .checked_add(graphs[ga].0.weights.len())
                     .ok_or_else(|| {
                         Error::new("resource_unavailable", "candidate actor terms overflow")
                     })?;
@@ -993,7 +992,7 @@ fn rank_word_with_limits(
                 }
             }
             let difference = if ga == gb {
-                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].weights, limits)
+                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].0.weights, limits)
                     .map_err(|e| Error::new("resource_unavailable", e.to_string()))?
             } else {
                 jvc_rank::separate_difference(sa, sb)
@@ -1031,30 +1030,19 @@ fn rank_word_with_limits(
         layers.push(layer);
     }
     if !definition_incomplete {
-        let zero = jvc_rank::rational(0, 1);
-        let unjudged: Vec<_> = ids
-            .iter()
-            .map(|id| {
-                let (candidate, score, _, _, reviewers, kind) = &scored[id];
-                jvc_rank::UnjudgedCandidate {
-                    id: id.clone(),
-                    unjudged_zero: !candidate.deprecated
-                        && *reviewers == 0
-                        && score.net.lower == zero
-                        && score.net.upper == zero,
-                    kind: *kind,
-                }
-            })
-            .collect();
-        jvc_rank::order_unjudged_layers(&mut layers, &unjudged)
-            .map_err(|e| Error::new("ranking", e.to_string()))?;
+        jvc_rank::order_unjudged_layers(&mut layers, |id| {
+            let (candidate, _, graph, _, kind) = &scored[id];
+            let influence = &graphs[graph].1;
+            (!candidate.deprecated && influence.no_influential_reviewers(&candidate.verdicts))
+                .then_some(*kind)
+        });
     }
     let calculation = if graphs.is_empty() {
         Value::Null
     } else {
         let overlay = evaluation.overlay.as_deref().unwrap_or(&Value::Null);
         let suspensions=evaluation.lifecycle.suspended.iter().flat_map(|(identity,causes)|causes.iter().map(move|cause|json!({"identity":identity,"cause":cause,"reason":"incomplete_history"}))).collect::<Vec<_>>();
-        json!({"algorithm":profile.unwrap().name(),"budget":params.as_ref().unwrap().work,"completed":graphs.values().map(|r|r.completed_work).sum::<u64>(),"exact":exact,"overlay":jvc_core::hash_id("sha256:",b"",&canonical_value(overlay)?),"incomplete_identities":evaluation.lifecycle.suspended.keys().collect::<Vec<_>>(),"suspensions":suspensions})
+        json!({"algorithm":profile.unwrap().name(),"budget":params.as_ref().unwrap().work,"completed":graphs.values().map(|(r, _)|r.completed_work).sum::<u64>(),"exact":exact,"overlay":jvc_core::hash_id("sha256:",b"",&canonical_value(overlay)?),"incomplete_identities":evaluation.lifecycle.suspended.keys().collect::<Vec<_>>(),"suspensions":suspensions})
     };
     Ok(
         json!({"calculation":calculation,"scores":scores.into_values().collect::<Vec<_>>(),"layers":layers,"unavailable_scores":unavailable}),

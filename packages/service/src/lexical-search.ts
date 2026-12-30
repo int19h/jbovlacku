@@ -214,9 +214,14 @@ export function lexicalSearch(
     const old = hits.get(wordId);
     if (old) {
       old.definitions.push(entry.event);
+      const statusOrder =
+        Number(old.preview.status === "active") -
+        Number(preview.status === "active");
       if (
         matchRank(match) < matchRank(old.match) ||
-        (match === old.match && entry.event < old.preview.event)
+        (match === old.match &&
+          (statusOrder < 0 ||
+            (statusOrder === 0 && entry.event < old.preview.event)))
       ) {
         old.match = match;
         old.position = position;

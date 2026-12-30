@@ -48,6 +48,30 @@ async function guardLocalQuery(
   };
 }
 
+test("a downloaded package finds a word offline", async ({ page, context }) => {
+  await page.goto("/preferences");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "The English search package is saved in this browser.",
+  );
+
+  const search = page.getByLabel("Search words and meanings");
+  const results = page.getByRole("region", { name: "Search results" });
+  // Start the worker while the app files are still available.
+  await search.fill("dictionary");
+  await search.press("Enter");
+  await expect(
+    results.getByRole("link", { name: "vlacku", exact: true }),
+  ).toBeVisible();
+
+  await context.setOffline(true);
+  await search.fill("book");
+  await search.press("Enter");
+  await expect(
+    results.getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+});
+
 test("downloaded local search sends nothing and offline signing uses saved history", async ({
   page,
 }) => {
@@ -1124,10 +1148,10 @@ test("local search ranks match classes, keeps the strongest match, and sends not
       broda.getByText("a stronger later match", { exact: true }),
     ).toBeVisible();
     await expect(
-      broda.getByRole("link", { name: "also: 1 other matching definition" }),
+      broda.getByRole("link", { name: "2 definitions in this download" }),
     ).toBeVisible();
     await expect(
-      page.getByText("Local results include every retained publication."),
+      page.getByText(/This package cannot tell you which definitions are retired in this view/),
     ).toBeVisible();
     privacy.assertPrivate();
   } finally {
@@ -1306,7 +1330,7 @@ test("local search pages through many results in stable order, keeps equal-class
   ).toHaveCount(0);
   await expect(results.getByText("lujvo", { exact: true })).toBeVisible();
   await expect(
-    results.getByRole("link", { name: "also: 2 other matching definitions" }),
+    results.getByRole("link", { name: "3 definitions in this download" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Show all" }).click();
   await expect(results.locator("article")).toHaveCount(121);
@@ -1318,9 +1342,7 @@ test("local search pages through many results in stable order, keeps equal-class
     expected,
   );
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
-  await expect(
-    page.getByText("Local results include every retained publication."),
-  ).toHaveCount(0);
+  await expect(page.getByText(/This package cannot tell you which definitions are retired in this view/)).toBeVisible();
   privacy.assertPrivate();
   expect(await results.locator("img").count()).toBe(0);
   expect(await page.evaluate(() => Boolean((window as any).bad))).toBe(false);
@@ -1483,13 +1505,15 @@ test("the retired-results filter asks the server for retired publications and sh
   ).toBeVisible();
   expect(requests.at(-1)).not.toContain("retired=");
   await expect(
-    page.locator("article.hit").getByText("status: retired"),
+    page.locator("article.hit").getByText("Retired result"),
   ).toHaveCount(0);
   await page.getByLabel("Include retired results").check();
   await expect(page).toHaveURL(/retired=1/);
   await expect(
-    page.locator("article.hit").getByText("status: retired").first(),
+    page.locator("article.hit").getByText("Retired result").first(),
   ).toBeVisible();
+  await page.locator("article.hit").filter({ hasText: "Retired result" }).first()
+    .screenshot({ path: test.info().outputPath("online-retired.png") });
   expect(requests.at(-1)).toContain("retired=1");
   await expect(
     page

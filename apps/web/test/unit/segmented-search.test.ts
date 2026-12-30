@@ -246,3 +246,59 @@ test("ordering evidence is optional v2 metadata with strict field validation", a
       validateEntry({ ...v2, search_status: invalid }, "en", 2),
     );
 });
+
+test("an active definition wins an equal lexical match over a lower retired event ID", () => {
+  const [retired, active] = entries(["broda", "broda"]);
+  const word = wordId(active.word);
+  const evaluation = {
+    publications: {
+      [retired.event]: { word, eligible: "eligible", status: "deprecated" },
+      [active.event]: { word, eligible: "eligible", status: "active" },
+    },
+    receipts: {
+      [retired.event]: { interpretation: "effective" },
+      [active.event]: { interpretation: "effective" },
+    },
+  } as unknown as Evaluation;
+  const [hit] = lexicalSearch(
+    [retired, active] as SearchEntry[],
+    "broda",
+    "en",
+    evaluation,
+    true,
+  );
+  assert.equal(hit.preview.event, active.event);
+  assert.deepEqual(hit.definitions, [retired.event, active.event]);
+
+  const [stronger] = lexicalSearch(
+    [
+      { ...retired, glosses: [{ language: "en", text: "book", sense: null }] },
+      { ...active, plain_text: "A book." },
+    ] as SearchEntry[],
+    "book",
+    "en",
+    evaluation,
+    true,
+  );
+  assert.equal(stronger.preview.event, retired.event);
+});
+
+test("downloaded pattern search uses the same retired filter as ordinary search", () => {
+  const [retired, active, onlyRetired] = entries(["broda", "broda", "brode"]);
+  retired.search_status = "retired";
+  active.search_status = "active";
+  onlyRetired.search_status = "retired";
+  const source = [retired, active, onlyRetired];
+  const packageView = "jve1:" + "a".repeat(64);
+  const shape = (includeRetired: boolean) =>
+    localSearch(source, "brod*", undefined, false, {
+      packageView,
+      includeRetired,
+    }).map((hit) => [hit.preview?.event, hit.preview?.status]);
+
+  assert.deepEqual(shape(false), [[active.event, "active"]]);
+  assert.deepEqual(shape(true), [
+    [active.event, "active"],
+    [onlyRetired.event, "retired"],
+  ]);
+});

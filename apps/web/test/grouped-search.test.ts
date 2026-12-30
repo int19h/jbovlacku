@@ -1171,7 +1171,7 @@ test("an old package keeps its hits and visibly explains missing ordering eviden
   ]);
   await expect(group(page, "Lojban words").locator("article")).toHaveCount(20);
   await expect(
-    page.getByText("Known-word ordering is unavailable for this package.", {
+    page.getByText("This package cannot tell you which definitions are retired in this view.", {
       exact: false,
     }),
   ).toBeVisible();
@@ -1476,9 +1476,8 @@ test("a chosen view mismatch explains the server evidence without download advic
   ]);
   const notice = page
     .locator("main > .notice")
-    .filter({ hasText: "Known-word ordering" });
-  await expect(notice).toContainText("server view");
-  await expect(notice).toContainText("chosen view");
+    .filter({ hasText: "This package cannot tell you which definitions are retired in this view" });
+  await expect(notice).toContainText("Use server search for this view in Settings.");
   await expect(notice).toContainText("Definitions comes first");
   await expect(notice).not.toContainText(/download/i);
   expect(uploads).toEqual([]);
@@ -2456,7 +2455,7 @@ for (const colorScheme of ["light", "dark"] as const)
     expect(state.calls).toHaveLength(1);
   });
 
-test("local source notices stay in their disclosure and the retired note follows the filter", async ({
+test("local source notices stay in their disclosure with a usable retired filter", async ({
   page,
 }) => {
   await localPackage(page);
@@ -2471,15 +2470,14 @@ test("local source notices stay in their disclosure and the retired note follows
   );
   await expect(packageNote).toBeHidden();
   await expect(
-    page.getByText(/^Local results include every retained publication/),
+    page.getByText(/This package cannot tell you which definitions are retired in this view/),
   ).toHaveCount(0);
   await source.locator("summary").click();
   await expect(packageNote).toContainText("sha256:" + "a".repeat(64));
   await expect(packageNote).toBeVisible();
-  await page.goto("/search?q=se&lang=en&retired=1");
-  await expect(
-    page.getByText(/^Local results include every retained publication/),
-  ).toBeVisible();
+  await page.getByRole("checkbox", { name: "Include retired results" }).check();
+  await expect(page).toHaveURL(/retired=1/);
+  await expect(page.getByText(/This package cannot tell you which definitions are retired in this view/)).toHaveCount(0);
   await page.goto("/search?lang=en");
   await expect(packageNote).toBeHidden();
   await source.locator("summary").click();

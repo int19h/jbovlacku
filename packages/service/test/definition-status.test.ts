@@ -63,23 +63,23 @@ test("a retired definition leaves every ranked answer and comes back with its ju
     url: null,
     attribution: "Synthetic fixture",
   };
-  const define = (text: string, parents: string[]) =>
+  const define = (text: string, parents: string[], language = "en") =>
     sign(
       author,
       {
         kind: "definition.publish",
         word: wordId(word),
-        language: "en",
+        language,
         parents,
         origin: "native",
       },
       {
         word,
-        language: "en",
+        language,
         text: [[text]],
         frame: null,
         operands: [],
-        glosses: [{ language: "en", text: "movement", sense: null }],
+        glosses: [{ language, text: "movement", sense: null }],
         notes: [],
         etymology: { text: [], formation: null, compound: null },
         examples: [],
@@ -223,4 +223,20 @@ test("a retired definition leaves every ranked answer and comes back with its ju
   assert.deepEqual(during.body, before.body);
   await set("active");
   assert.deepEqual(await observe(), before);
+
+  const french = define("aller quelque part", [], "fr");
+  await admit(french);
+  await set("deprecated");
+  // Check the count against the word page, even when only one of the
+  // definitions in All matches the query and language of this search.
+  const result = await read("/search?q=movement&language=en");
+  const answer = await read(
+    `/words/${wordId(word)}?snapshot=${result.snapshot}&view=${result.view}`,
+  );
+  assert.deepEqual(result.hits[0].definitions, [other]);
+  assert.deepEqual(
+    answer.definitions.sort(),
+    [id, other, french.envelope.id].sort(),
+  );
+  assert.equal(result.hits[0].definition_count, answer.definitions.length);
 });

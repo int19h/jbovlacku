@@ -145,7 +145,8 @@ Consent for a different known provider or scope shows "Meaning search needs cons
 An unknown or unavailable provider keeps the neutral "Meaning search · Turn off" line for saved consent. The line and consent details offer a lasting off choice. That choice keeps consent and other AI choices.
 Discovery updates and failed saves keep focus on the off control unless the reader moves elsewhere.
 When AI and a query profile are available, the on control returns beside search. Lexical counts and controls do not wait for meaning requests or definition reads.
-Source metadata stays in Search source and snapshot. The first upload notice stays outside it before the request. The local status-limit note appears only when retired results are on.
+Source metadata stays in Search source and snapshot. The first upload notice stays outside it before the request.
+Local search reports when the package lacks status for the chosen view.
 
 One screen-reader count region announces lexical groups in displayed order. Local counts include the full total and the shown count when rows remain hidden.
 A settled meaning update includes those lexical counts before its meaning count. Smaller group headings show their counts on the same line.
@@ -209,6 +210,7 @@ A download keeps its requested language even when the language selector changes 
 Search sits in the header of every page. Result rows show the headword, rafsi, type, highlighted definition text, attribution, and a net score with Endorse and Oppose arrows.
 Word pages show every definition under the selected view, with place strips, revision notices, comparisons, source evidence, rafsi pair cards, and reviewer details.
 After an HTTP 503 read failure, word and search pages offer Retry reading with the same URL and selected view.
+A reading page that misses a part while the server starts shows one notice and reads itself again one time when the first evaluation is there. If the reader used the page, it offers Retry reading instead.
 A failed retry shows its retry number and announces the current error reason, including HTTP 500 and connection failures.
 Revision comparisons group changes by readable fields and numbered places, with rich text and complete place and source details.
 They align inserted and removed list items and keep exact structured values in closed disclosures.
@@ -863,7 +865,7 @@ The development guide lists local tests. Their scope does not establish full spe
 
 ## Target features without an implementation
 
-The status editor, transfer editor, wizard meaning search, and Lensisku cross-posting remain target features.
+The transfer editor, wizard meaning search, and Lensisku cross-posting remain target features.
 
 The complete `jvc` command catalog in the format specification remains a target interface.
 The [development guide](development.md) describes the implemented native commands.

@@ -164,6 +164,11 @@ export async function definitionPage(
     wordError = error;
   }
   if (!context.live()) return;
+  const retryScores = async () => {
+    if ((await context.allowRedraw?.()) === false || !context.live()) return;
+    forgetWord(wordKey);
+    navigate(location.href, { replace: true });
+  };
   const viewPromise =
     personal && word
       ? viewScores(app, wordKey, word, {
@@ -218,10 +223,7 @@ export async function definitionPage(
     main.append(block);
     const scoresNote = personalScoresNote(app, context, {
       insert: (note) => block.after(note),
-      onRetry: () => {
-        forgetWord(wordKey);
-        navigate(location.pathname + location.search, { replace: true });
-      },
+      onRetry: retryScores,
     });
     scoresNote.showUnavailable(reason);
   } else {
@@ -243,10 +245,7 @@ export async function definitionPage(
     main.append(block);
     const scoresNote = personalScoresNote(app, context, {
       insert: (note) => block.after(note),
-      onRetry: () => {
-        forgetWord(wordKey);
-        navigate(location.pathname + location.search, { replace: true });
-      },
+      onRetry: retryScores,
     });
     scoresNote.scheduleNotReady();
     void viewPromise!.then((settled) => {
