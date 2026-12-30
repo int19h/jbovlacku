@@ -328,7 +328,7 @@ async function readOwnHistory(
   } else if (unmarked.size) {
     await save(state.pending, [...unmarked.values()]);
   }
-  if (frontier.length > 64)
+  if (complete && frontier.length > 64)
     throw new Error("Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.");
   const pending = !!state.pending;
   const currentComplete = complete;

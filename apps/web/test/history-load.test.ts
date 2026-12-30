@@ -1131,3 +1131,113 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
     }
   });
 }
+
+test("an interrupted chain waits for history in both offline signing paths", async ({ page }) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const fill = 71;
+  const seed = new Uint8Array(32).fill(fill);
+  const identity = identityFromSeed(seed);
+  let parents: string[] = [];
+  const chain = Array.from({ length: 389 }, (_, index) => {
+    const n = index + 1;
+    const { envelope } = createEvent(seed, parents, nonce(n), {
+      kind: "judgment.set", target: target(n), value: "bless",
+    }, null);
+    parents = [envelope.id];
+    return envelope;
+  });
+  const first = chain[0];
+  const tip = chain.at(-1)!;
+  let growing = false;
+  let fail = true;
+  const requests: string[] = [];
+  await openHarness(page);
+  await page.route("**/api/v1/{identity-heads,events,identities}/**", (route) => {
+    const url = new URL(route.request().url());
+    const pin = growing ? secondSnapshot : snapshot;
+    if (url.pathname.includes("/identity-heads/")) {
+      requests.push("heads");
+      return route.fulfill({
+        json: { snapshot: pin, identity, heads: [growing ? tip.id : first.id], next: null },
+      });
+    }
+    if (url.pathname.includes("/events/")) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      requests.push("record");
+      return route.fulfill({ json: chain.find((record) => record.id === id) });
+    }
+    const after = url.searchParams.get("after") ?? "";
+    if (after && fail) {
+      requests.push("503");
+      return route.fulfill({ status: 503, json: { code: "busy", message: "Temporarily unavailable." } });
+    }
+    requests.push("page");
+    const rows = (growing ? chain : [first]).filter((row) => row.id > after).sort(ordered);
+    const envelopes = rows.slice(0, 128);
+    return route.fulfill({
+      json: {
+        identity, snapshot: pin, history: "accepted", envelopes,
+        next: rows.length > 128 ? envelopes.at(-1)!.id : null,
+      },
+    });
+  });
+  expect(await browserRead(page, identity)).toMatchObject({ saved: 1, pending: false });
+  growing = true;
+  requests.length = 0;
+  const automatic = await browserSign(page, identity, fill, false);
+  expect(requests).toEqual(["heads", "record", "page", "503"]);
+  const explicit = await browserSign(page, identity, fill, true);
+  for (const outcome of [automatic, explicit])
+    expect.soft(outcome).toMatchObject({
+      error: expect.stringContaining("Finish loading your signing history"),
+      signatures: 0, queued: 0,
+    });
+  const partial = await page.evaluate(async (identity) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const store = new LocalStore();
+    const history = await loadOwnHistory(store, identity, { offline: true });
+    await store.put("keys", "selected", {
+      format: "jbovlacku-key-backup", version: 1, identity, jwe: "fixture",
+    });
+    return { complete: history.complete, pending: history.pending, ends: history.frontier.length };
+  }, identity);
+  expect(partial).toMatchObject({ complete: false, pending: true });
+  expect(partial.ends).toBeGreaterThan(64);
+  await page.goto("/identity");
+  await page.getByText("Offline signing", { exact: true }).click();
+  await page.getByLabel("Sign from history saved in this browser only").check();
+  await page.getByRole("link", { name: "Start", exact: true }).click();
+  const knownHistory = page.getByRole("region", { name: "Known history", exact: true });
+  await expect(knownHistory).toContainText("The ordinary handover needs the complete known history.");
+  await expect(knownHistory).not.toContainText(/known heads|separate device branches/);
+  fail = false;
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: chain.length, frontier: [tip.id], pending: false,
+  });
+});
+
+test("a complete history with 65 branches still gives the branch limit", async ({ page }) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const fill = 91;
+  const seed = new Uint8Array(32).fill(fill);
+  const identity = identityFromSeed(seed);
+  const records = Array.from({ length: 65 }, (_, n) => createEvent(
+    seed, [], nonce(n), { kind: "judgment.set", target: target(n + 1), value: "bless" }, null,
+  ).envelope);
+  await openHarness(page);
+  await page.evaluate(async ({ corePath, identity, records }) => {
+    const core = await import(corePath);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().recordBranch(identity, records);
+  }, { corePath, identity, records });
+  expect(await browserSign(page, identity, fill, true)).toMatchObject({
+    error: expect.stringContaining("Own history has more than 64 branches, which is the format limit for one record."),
+    signatures: 0, queued: 0,
+  });
+});

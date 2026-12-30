@@ -639,19 +639,21 @@ export async function handoverPage(
       return;
     }
     const g = gathered;
-    historyBox.append(
-      p(
-        `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
-        "small",
-      ),
-    );
-    if (g.heads.length > 1)
+    if (g.history.complete) {
       historyBox.append(
         p(
-          "More than one head means separate device branches. Every branch is included. Opposite judgments in different branches stay conflicted until a later event resolves them.",
+          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
           "small",
         ),
       );
+      if (g.heads.length > 1)
+        historyBox.append(
+          p(
+            "More than one head means separate device branches. Every branch is included. Opposite judgments in different branches stay conflicted until a later event resolves them.",
+            "small",
+          ),
+        );
+    }
     const list = el("ul", { class: "small" });
     for (const k of g.knowledge) {
       const item = el("li");
