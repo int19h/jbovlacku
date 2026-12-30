@@ -468,6 +468,13 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
         /AI help is used up for your network until .+\. You can fill the fields in by hand\./,
     },
     {
+      code: "billing_session_limit",
+      message: "The server can word this in any way.",
+      retryAfter: "1800",
+      expected:
+        /You used up AI help in this session until .+\. You can fill the fields in by hand\./,
+    },
+    {
       code: "billing_network_busy",
       message:
         "Another AI task from your network still runs. Try again at 14:02 UTC, or sooner.",

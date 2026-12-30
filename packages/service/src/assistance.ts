@@ -2801,12 +2801,12 @@ export class AssistanceService {
     const runningUntil: number[] = [];
     if (session.count >= (this.options.sessionJobs ?? 128))
       used.push(session.quotaExpires);
-    if (
+    const networkUsed = Boolean(
       quota &&
-      quota.expires > now &&
-      quota.count >= (this.options.networkJobs ?? 256)
-    )
-      used.push(quota.expires);
+        quota.expires > now &&
+        quota.count >= (this.options.networkJobs ?? 256),
+    );
+    if (networkUsed) used.push(quota!.expires);
     const jobs = [...this.jobs.values()];
     const ownJobs = jobs.filter((job) => job.owner === owner);
     if (ownJobs.length >= 128)
@@ -2843,9 +2843,11 @@ export class AssistanceService {
     if (until === -Infinity) return null;
     if (used.length)
       return this.retry(
-        `AI help is used up for your network ${utcTimeText(until, now, true)}.`,
+        networkUsed
+          ? `AI help is used up for your network ${utcTimeText(until, now, true)}.`
+          : `You used up AI help in this session ${utcTimeText(until, now, true)}.`,
         [until],
-        "billing_network_limit",
+        networkUsed ? "billing_network_limit" : "billing_session_limit",
       );
     // Only a session with finished results can free a place by itself.
     if (

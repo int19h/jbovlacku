@@ -402,7 +402,7 @@ An empty model price, provider name, route, or model name stops startup while AI
 
 A running request holds its full worst case. When it ends, only the answers that the server sent still count.
 An answer counts its reported cost, or its own worst case if the cost stays unknown.
-If you use your own upstream key, the server adds the upstream charge when the answer includes it.
+The server adds the upstream charge only when the answer says that it used your own upstream key and gives that charge.
 If the answer omits that charge, the ledger can count only the fee from the provider that routes the call.
 Set a separate limit on the upstream key.
 A provider error with a valid reported cost counts that cost, including zero.
@@ -448,6 +448,8 @@ Configure the proxy to forward the `Host` header, or add that upstream name to `
 
 If the log shows `{"event":"client_address_missing"}` after the proxy setup, the proxy configuration no longer matches what the host proxy sends.
 Every writer then shares one empty network bucket. Follow the proxy setup steps again.
+
+If the log shows `{"event":"evaluation_memory_grew"}`, an evaluation worker grew past its reservation. This growth can slow updates, and the size in the log does not predict total memory use.
 
 If writers get HTTP 429 `write_limit` while the dictionary is small, one network or one key reached its window. The answer carries `Retry-After` in seconds and the browser retries by itself. Raise both shared settings for a class behind one address.
 If writers get HTTP 503 `writes_stopped`, the local policy stops writes. If they get 403 `admission_refused`, the policy refuses that key. Read `policy_loaded` in the log for the current state and counts.

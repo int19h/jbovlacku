@@ -3287,7 +3287,7 @@ The server publishes this retention limit in its assistance disclosure. It never
 After result disposal, GET returns HTTP 410 with `result_discarded`. The browser explains the disposal and offers another request.
 An oversized spending request returns `billing_request_too_large` without a retry time.
 Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
-Settled hourly and daily server limits use `billing_limit`, the used amount of one network uses `billing_network_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
+Settled hourly and daily server limits use `billing_limit`, and the 30-day server limit uses `billing_monthly_limit`. The used amount or hourly job limit of one network uses `billing_network_limit`, and the hourly job limit of one session uses `billing_session_limit`. Active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
 If another AI task from this network is running, a second task that passes the other checks must also leave room in the hour for ordinary help with places. If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
 The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable. The time is a suggestion, and another limit can still refuse the next attempt.
 For `billing_pending` and `billing_network_busy`, the editor gives a retry time and says that a place can open sooner.

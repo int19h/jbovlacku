@@ -2256,6 +2256,89 @@ test("9.3: the hourly number of tasks of one network names the time and no earli
   });
 });
 
+test("9.3: session and network hourly task limits keep cause apart from the latest retry time", async (t) => {
+  let clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () =>
+      Response.json(definitionCompletion(0.001))) as typeof fetch,
+  };
+  const network = "198.51.100.1";
+  const app = buildApp(provider, () => clock, {
+    sessionJobs: 1,
+    networkJobs: 2,
+  });
+  const finishIn = async (headers: Record<string, string>) => {
+    const response = (await app.route(
+      "/assist",
+      headers,
+      definitionRequest(),
+      network,
+    ))!;
+    assert.equal(response.status, 202);
+    const id = ((await response.json()) as { job: string }).job;
+    assert.equal((await app.poll(id, headers, network)).state, "completed");
+    await app.route(`/jobs/${id}`, headers, undefined, network, "DELETE");
+  };
+
+  // 1. Session limit alone: same session gets billing_session_limit; another session on the network passes.
+  const first = await app.session(network);
+  await finishIn(first);
+  const sessionOnly = (await app.route(
+    "/assist",
+    first,
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(sessionOnly.status, 429);
+  assert.equal(sessionOnly.headers.get("retry-after"), "3600");
+  assert.deepEqual(await sessionOnly.json(), {
+    code: "billing_session_limit",
+    message: "You used up AI help in this session until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
+
+  // 2. Both limits reached, with the session clearing later than the network: network cause, latest retry time.
+  clock += 15 * 60 * 1000;
+  const second = await app.session(network);
+  await finishIn(second);
+  const both = (await app.route(
+    "/assist",
+    second,
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(both.status, 429);
+  assert.equal(both.headers.get("retry-after"), "3600");
+  assert.deepEqual(await both.json(), {
+    code: "billing_network_limit",
+    message: "AI help is used up for your network until 10:15 UTC.",
+    event: null,
+    field: null,
+  });
+
+  // 3. Network limit alone: fresh session gets billing_network_limit until the network window clears.
+  const networkOnly = (await app.route(
+    "/assist",
+    await app.session(network),
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(networkOnly.status, 429);
+  assert.equal(networkOnly.headers.get("retry-after"), "2700");
+  assert.deepEqual(await networkOnly.json(), {
+    code: "billing_network_limit",
+    message: "AI help is used up for your network until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
+});
+
 for (const [name, network, other] of [
   ["one IPv4 address", () => "198.51.100.1", "203.0.113.9"],
   [

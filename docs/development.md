@@ -615,6 +615,7 @@ The browser makes no reservation.
 
 If a worker grows beyond its reservation, it logs one `evaluation_memory_grew` event.
 The event gives the worker number and both sizes in bytes.
+This growth can slow updates, and the size in the log does not predict total memory use.
 
 ## Browser development
 
@@ -1082,7 +1083,7 @@ Its message explains that waiting cannot help. Make the request smaller or raise
 A temporary spending refusal returns HTTP 429 with `Retry-After` in whole seconds.
 The 30-day server limit returns `billing_monthly_limit`, and `Retry-After` waits until the oldest counted UTC day leaves the window.
 For settled hourly or daily charges of the server, `billing_limit` uses the earliest expiry that clears every exhausted window.
-When only the allowance of the caller's network is used up, the code is `billing_network_limit`. An hourly number of jobs that is used up has the same code.
+When only the allowance or hourly job limit of the caller's network is used up, the code is `billing_network_limit`. When only the hourly job limit of one session is used up, the code is `billing_session_limit`.
 When active work holds a server allowance, `billing_pending` sets `Retry-After` from the active deadline or the projected window expiry.
 The server logs one `ai_budget` event when a server limit is first reached in its window, and one when paid calls resume.
 The service never reduces `max_tokens` to spend a remainder. Accepted jobs finish even if reported costs exceed their reservations.

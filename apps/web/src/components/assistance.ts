@@ -1277,6 +1277,8 @@ export function assistanceAction(
           message = `Another AI task from your network still runs. Try again ${retryTime(retryAt)}, or sooner.`;
         else if (value.code === "billing_network_limit")
           message = `AI help is used up for your network ${retryTime(retryAt, true)}.`;
+        else if (value.code === "billing_session_limit")
+          message = `You used up AI help in this session ${retryTime(retryAt, true)}.`;
         else if (value.code === "billing_pending")
           message = `AI help is busy for now on this server. Try again ${retryTime(retryAt)}, or sooner.`;
         else if (value.code === "billing_limit")
