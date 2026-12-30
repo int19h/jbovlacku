@@ -797,6 +797,22 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
   };
   const sessionKey = `${word.snapshot}|${view.envelope.id}`;
   const live = sessions.get(sessionKey)!;
+  const rank = live.rankWord;
+  live.rankWord = () => {
+    throw new Error("Ranking worker stopped");
+  };
+  const failed = await convertedWord(service, "te djan zei ctuca", "&inputs=1");
+  assert.equal(failed.ranking_failure, "resource_unavailable");
+  assert.deepEqual(failed.definitions, word.definitions);
+  assert.deepEqual(failed.virtuals, word.virtuals);
+  assert.deepEqual(failed.unavailable_scores, [stored.envelope.id, ...listed].sort());
+  assert.deepEqual(failed.layers, []);
+  assert.deepEqual(failed.scores, []);
+  assert.ok(failed.ranking_inputs);
+  const omitted = await virtualRead(service, withBody.envelope.id, "te");
+  assert.equal(omitted.ranking_failure, "resource_unavailable");
+  assert.equal(omitted.score, null);
+  live.rankWord = rank;
   sessions.delete(sessionKey);
   retiredSessions.add(sessionKey);
   try {
@@ -807,6 +823,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     );
     assert.equal(fallback.calculation, null);
     assert.equal(fallback.ranking_inputs, null);
+    assert.equal(fallback.ranking_failure, undefined);
     assert.deepEqual(fallback.scores, []);
     assert.deepEqual(fallback.layers, []);
     assert.deepEqual(
@@ -817,6 +834,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     const direct = await virtualRead(service, withBody.envelope.id, "te");
     assert.equal(direct.status.eligibility, "eligible");
     assert.equal(direct.score, null);
+    assert.equal(direct.ranking_failure, undefined);
     assert.equal(direct.calculation, null);
   } finally {
     live.free();

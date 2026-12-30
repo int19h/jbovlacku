@@ -367,6 +367,7 @@ export interface WordResponse {
   scores: ScoreRecord[];
   statuses: PublicationStatus[];
   layers: string[][];
+  ranking_failure?: "resource_unavailable";
   unavailable_scores: string[];
   ranking_inputs?: unknown;
 }

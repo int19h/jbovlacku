@@ -452,16 +452,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         layers: [],
         unavailable_scores: [],
       }
-    : {
-        personal: false,
-        reason: null,
-        snapshot: word.snapshot,
-        view: word.view,
-        calculation: word.calculation,
-        scores: word.scores,
-        layers: word.layers,
-        unavailable_scores: word.unavailable_scores,
-      };
+    : await viewPromise;
   // The order on screen. Personal scores can change `view` before the reader
   // asks to see that order, and a late card joins the order that is on screen.
   let shown = view;
@@ -753,7 +744,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const part = el("div", { class: "word-scored" });
   scored = part;
   main.append(part);
-  // The current reason for unavailable personal scores. Each score control
+  // The current reason for unavailable scores. Each score control
   // reads it through a getter.
   const live = { reason: view.reason ?? undefined };
   const orderSentence = myJudgmentsFirst
@@ -771,7 +762,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   scoresNote?.scheduleNotReady();
   if (ranks && !view.personal && view.calculation === null)
     part.append(
-      p("Ranking is unavailable for this word. No score is assumed.", "small"),
+      p(
+        view.reason ?? "Ranking is unavailable for this word. No score is assumed.",
+        "small",
+      ),
     );
   const provenance = provenanceLine(view, false);
   const sourceDetails = el(
@@ -820,7 +814,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     return {
       ordered: ordered.filter((item) => visible.has(item.id)),
       rankedLayers,
-      unknownProfile,
     };
   };
   const profileNote = (v: ViewScores) =>
@@ -1014,7 +1007,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
    */
   const arrange = (v: ViewScores) => {
     describeOrder(v);
-    const { ordered, rankedLayers, unknownProfile } = orderOf(v);
+    const { ordered, rankedLayers } = orderOf(v);
     const sequence: HTMLElement[] = [];
     let lastLayer: number | null = -1;
     for (const { id: definition, layer } of ordered) {
@@ -1026,8 +1019,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const block = blocks.get(definition);
       if (!block) continue;
       block.classList.toggle("secondary", layer !== null && layer > 0);
-      const needsRank =
-        layer === null && !(v.personal && v.reason) && !unknownProfile;
+      const needsRank = layer === null && rankedLayers.length > 0;
       const rankNote = block.querySelector(":scope > .no-rank");
       if (needsRank) {
         if (!rankNote)
@@ -1503,6 +1495,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       {
         ...pairScore,
+        signal: context.signal,
         unavailable: entry.status !== "eligible" || pairScore.unavailable,
         personal: view.personal,
         get reason() {

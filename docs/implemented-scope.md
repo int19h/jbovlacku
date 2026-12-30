@@ -702,6 +702,8 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
+If the host omits a ranking, the word and direct virtual responses carry `ranking_failure`.
+The site view keeps event order after applying “My judgments first” and reads the word again on the next visit. The personal view keeps and uses complete public inputs.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
 Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID?spelling=FORM` includes conversion groups when the word has converted candidates.
 In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.
@@ -743,7 +745,7 @@ Preparation shares its authenticated state, applies effective receipts and priva
 It returns graph metadata only. The synchronous `rankWord` operation explicitly rejects the float profile.
 
 Jobs and app capability remain unavailable. Exact ranking never substitutes float arithmetic.
-Until step 6, word pages under this profile show the generic ranking-unavailable message without the profile name.
+When the site cannot run the profile, word pages say “Ranking was not calculated.”
 The Trust page describes its shun route rule, but float scores remain unavailable.
 
 Core definition rankings exclude definitions without effective receipts.

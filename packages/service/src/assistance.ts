@@ -72,6 +72,7 @@ export interface ContextDefinition {
   body: Data;
 }
 export interface TypeDictionary {
+  ranking_failure?: "resource_unavailable";
   method: "lexical" | "semantic" | "none";
   profile?: string;
   snapshot: string | null;
@@ -1137,6 +1138,8 @@ export async function runAssistance(
   const explanations: string[] = [];
   let existing: ExistingWord | null = null;
   if (request.operation === "type") {
+    if (typeDictionary.ranking_failure)
+      explanations.push("Ranking was not calculated.");
     const type = typeCase(request, context, typeDictionary);
     log.related = {
       method: typeDictionary.method,
