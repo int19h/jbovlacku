@@ -17,6 +17,7 @@ import {
 import type { App } from "../app/context.ts";
 import {
   forgetWord,
+  getPreferredView,
   getReceipt,
   getWord,
   loadDefinition,
@@ -53,6 +54,7 @@ export async function definitionPage(
   const { main } = context;
   main.className = "surface-word";
   const personal = wantsRankingInputs(app);
+  const choice = getPreferredView();
   const id = route.segments[1] ?? "";
   context.title("Definition");
   if (!eventId(id)) {
@@ -84,7 +86,7 @@ export async function definitionPage(
       if (receipt.id !== id)
         throw new Error("The server returned a receipt for another record.");
       main.append(
-        ...receiptLines(receipt, record, kind !== "definition.publish"),
+        ...receiptLines(receipt, record, kind !== "definition.publish", choice),
       );
     } catch (error) {
       if (!context.live()) return;
@@ -158,6 +160,7 @@ export async function definitionPage(
   try {
     word = await getWord(wordKey, {
       snapshot: context.update?.manifest.snapshot,
+      view: choice,
       signal: context.signal,
       inputs: personal,
     });

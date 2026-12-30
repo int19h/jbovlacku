@@ -41,7 +41,7 @@ import {
   savedRowReader,
   savedSpellingChecks,
 } from "../data/saved-package.ts";
-import { forgetWord, getWord, loadRecord } from "../data/api.ts";
+import { forgetWord, getPreferredView, getWord, loadRecord } from "../data/api.ts";
 import { createApproval } from "../lib/approval.ts";
 import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import { needsKey } from "../components/needs-key.ts";
@@ -238,6 +238,7 @@ async function pairCard(
   w: { spelling: string; language: string },
   rafsi: string,
   personal: boolean,
+  choice: string | null,
   snapshot?: string,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
@@ -261,6 +262,7 @@ async function pairCard(
   try {
     const word = await getWord(id, {
       snapshot,
+      view: choice,
       signal: context.signal,
       inputs: personal,
     });
@@ -390,6 +392,7 @@ export async function rafsiPage(
   const { main } = context;
   main.className = "surface-word";
   const personal = wantsRankingInputs(app);
+  const choice = getPreferredView();
   // The cap is decided on the raw spelling before anything normalizes it:
   // normalization can shrink the input (padded patterns) or expand it.
   const raw = route.segments[1] ?? "";
@@ -491,7 +494,7 @@ export async function rafsiPage(
     while (shown < Math.min(limit, words.length)) {
       if (!context.live()) return;
       const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal, words.pins.get(word.language));
+      const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
       if (!context.live()) return;
       cards.append(card);
       shown++;
@@ -855,6 +858,7 @@ export async function rafsiPairPage(
   const { main } = context;
   main.className = "surface-word";
   const personal = wantsRankingInputs(app);
+  const choice = getPreferredView();
   const pair = (route.segments[1] ?? "").trim();
   if (!/^jvr1:[0-9a-f]{64}$/.test(pair)) {
     if (coreReady && !(await coreReady)) return;
@@ -907,7 +911,7 @@ export async function rafsiPairPage(
       }),
     ),
   );
-  const card = await pairCard(app, context, found, found.rafsi, personal, found.snapshot);
+  const card = await pairCard(app, context, found, found.rafsi, personal, choice, found.snapshot);
   if (context.live())
     main.append(card, el("p", { class: "fingerprint", text: pair }));
 }

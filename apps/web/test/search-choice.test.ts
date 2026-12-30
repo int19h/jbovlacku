@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
+import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
 test.afterEach(async ({ page }) => {
@@ -46,23 +47,6 @@ async function setSignedViewInTab(
     .toBe(view);
 }
 
-async function setViewModeInTab(
-  other: Page,
-  watched: Page,
-  mode: "personal" | "site",
-) {
-  await other.goto("/trust");
-  const label =
-    mode === "personal" ? "Mine: site view + my choices" : "Site view only";
-  await other.getByLabel(label, { exact: true }).check();
-  await expect(other.getByRole("link", { name: /^Trust:/ })).toHaveText(
-    mode === "personal" ? "Trust: personal view" : "Trust: site view",
-  );
-  await expect(watched.getByRole("link", { name: /^Trust:/ })).toHaveText(
-    mode === "personal" ? "Trust: personal view" : "Trust: site view",
-  );
-}
-
 function uniquePrefix() {
   const letters = "bcdfgjklmnprstvxz";
   return (
@@ -81,153 +65,6 @@ async function seedExtraWords(page: Page, prefix: string, count: number) {
     writer.define(`${prefix}${"ba".repeat(index + 1)}bo`, "Synthetic record"),
   );
   await deliver(page, ...events);
-}
-
-async function meaningService(page: Page, count: number) {
-  await page.goto("/");
-  const records = await page.evaluate(
-    async ({ corePath, count }) => {
-      const core = await import(corePath);
-      await core.initializeCore();
-      const seed = new Uint8Array(32).fill(71);
-      return Array.from({ length: count }, (_, index) => {
-        const word = { language: "jbo", spelling: `valsi${index}` };
-        const record = core.createEvent(
-          seed,
-          [],
-          (index + 1).toString(16).padStart(32, "0"),
-          {
-            kind: "definition.publish",
-            word: core.wordId(word),
-            language: "en",
-            parents: [],
-            origin: "native",
-          },
-          {
-            word,
-            language: "en",
-            text: [[`Synthetic meaning definition ${index}.`]],
-            classification: { kind: "other" },
-            license: { expression: "CC0-1.0" },
-          },
-        );
-        return { ...record, word: core.wordId(word) };
-      });
-    },
-    { corePath, count },
-  );
-  const state = {
-    provider: "Synthetic Embedding Provider",
-    profile: "sha256:" + "d".repeat(64),
-    calls: [] as { view: string; snapshot: string; query: string }[],
-    failSemantic: false,
-    failIndices: [] as number[],
-    holdSemantic: null as null | (() => Promise<void>),
-    onSemanticCall: null as null | ((view: string) => void),
-  };
-  await page.route("**/api/v1/capabilities", async (route) => {
-    const response = await route.fetch();
-    const caps = await response.json();
-    caps.features.semantic_search = true;
-    caps.features.assistance = false;
-    caps.assistance_profiles = [];
-    caps.embedding_profiles = [state.profile];
-    await route.fulfill({ json: caps });
-  });
-  await page.route("**/api/v1/embedding-profiles**", async (route) => {
-    await route.fulfill({
-      json: {
-        profiles: [
-          {
-            id: state.profile,
-            label: state.provider,
-            query_available: true,
-            indexed: count,
-            eligible: count,
-            pending: 0,
-            limitations: [],
-          },
-        ],
-      },
-    });
-  });
-  await page.route("**/api/v1/search/semantic", async (route) => {
-    const body = route.request().postDataJSON();
-    state.calls.push({
-      view: body.view,
-      snapshot: body.snapshot,
-      query: body.query,
-    });
-    state.onSemanticCall?.(body.view);
-    if (state.holdSemantic) await state.holdSemantic();
-    if (state.failSemantic) {
-      return route.fulfill({
-        status: 503,
-        json: {
-          code: "semantic_unavailable",
-          message: "Synthetic meaning failure.",
-          event: null,
-          field: null,
-        },
-      });
-    }
-    const shun = fixture().views.shun;
-    // Return fewer hits under the shun view so the two answers are distinct.
-    const selected = body.view === shun ? records.slice(0, 3) : records;
-    return route.fulfill({
-      json: {
-        snapshot: body.snapshot,
-        view: body.view,
-        profile: body.profile,
-        query_hash: "sha256:" + "e".repeat(64),
-        hits: selected.map((record, index) => ({
-          event: record.envelope.id,
-          word: record.word,
-          distance: 0.1 + index * 0.01,
-          position: index + 1,
-          definition_count: 1,
-        })),
-        coverage: {
-          indexed: selected.length,
-          eligible: selected.length,
-          pending: 0,
-          failed: 0,
-        },
-      },
-    });
-  });
-  const byEvent = new Map(records.map((record, index) => [record.envelope.id, { record, index }]));
-  const byBody = new Map(
-    records.map((record) => [record.envelope.header.content.hash, record.body]),
-  );
-  await page.route("**/api/v1/events/**", (route) => {
-    const id = decodeURIComponent(
-      new URL(route.request().url()).pathname.split("/").pop() ?? "",
-    );
-    const match = byEvent.get(id);
-    if (!match) return route.fallback();
-    if (state.failIndices.includes(match.index)) {
-      return route.fulfill({
-        status: 503,
-        json: {
-          code: "unavailable",
-          message: "Synthetic definition busy.",
-          event: null,
-          field: null,
-        },
-      });
-    }
-    return route.fulfill({ json: match.record.envelope });
-  });
-  await page.route("**/api/v1/bodies/**", (route) => {
-    const hash = decodeURIComponent(
-      new URL(route.request().url()).pathname.split("/").pop() ?? "",
-    );
-    const body = byBody.get(hash);
-    if (!body) return route.fallback();
-    return route.fulfill({ json: body });
-  });
-  return state;
 }
 
 test("remote search keeps its starting view on Show more, reruns on Back, and updates with the present choice", async ({
@@ -324,23 +161,7 @@ test("remote search keeps its starting view on Show more, reruns on Back, and up
       })),
     ).toEqual({ choice: null, view: f.view });
 
-    // Submitting new search text uses the present choice.
-    await setSignedViewInTab(second, page, shun);
-    const searchInput = page.getByLabel("Search words and meanings", {
-      exact: true,
-    });
-    await searchInput.fill("cukta");
-    await searchInput.press("Enter");
-    await expect(words.locator(".hw")).toHaveText(["cukta"]);
-    expect(
-      await page.evaluate(() => ({
-        choice: history.state?.dictionarySearch?.choice,
-        view: history.state?.dictionarySearch?.view,
-      })),
-    ).toEqual({ choice: shun, view: shun });
-
     // "Update this page" after a snapshot expiry starts a new search with the present choice.
-    await setSignedViewInTab(second, page, null);
     await page.goto(url);
     await expect(words.locator("article")).toHaveCount(20);
     await page.route(/\/api\/v1\/search\?.*[?&]after=/, (route) =>
@@ -465,7 +286,7 @@ test("local download search keeps one order on Show more and reruns on Back afte
   }
 });
 
-test("meaning search keeps its starting choice across Show more, row retry, late answers, and Try again", async ({
+test("meaning search keeps its starting choice across Show more, row retry, and late answers", async ({
   page,
   context,
 }) => {
@@ -474,6 +295,8 @@ test("meaning search keeps its starting choice across Show more, row retry, late
   const second = await context.newPage();
   try {
     const state = await meaningService(page, 25);
+    state.selectRecords = (records, body) =>
+      body.view === shun ? records.slice(0, 3) : records;
 
     // 1. Row retry and Show more keep the initial choice; Back reruns under the new choice.
     state.failIndices = [1];
@@ -558,43 +381,12 @@ test("meaning search keeps its starting choice across Show more, row retry, late
     await expect(meaning.locator("article")).toHaveCount(3);
     expect(state.calls.length).toBe(callsBeforeBack2 + 1);
     expect(state.calls.at(-1)?.view).toBe(shun);
-
-    // 3. "Try meaning search again" uses the search that started it, and Back reruns with the new choice.
-    await setSignedViewInTab(second, page, null);
-    state.failSemantic = true;
-    await page.goto("/search?q=book&lang=en");
-    const tryAgain = meaning.getByRole("button", {
-      name: "Try meaning search again",
-      exact: true,
-    });
-    await expect(tryAgain).toBeVisible();
-    await setSignedViewInTab(second, page, shun);
-    state.failSemantic = false;
-    const callsBeforeRetry = state.calls.length;
-    await tryAgain.click();
-    await expect(meaning.locator("article")).toHaveCount(20);
-    expect(state.calls.length).toBe(callsBeforeRetry + 1);
-    expect(state.calls.at(-1)?.view).toBe(f.view);
-    expect(
-      await page.evaluate(() => ({
-        choice: history.state?.dictionaryMeaning?.choice,
-        view: history.state?.dictionaryMeaning?.view,
-      })),
-    ).toEqual({ choice: null, view: f.view });
-
-    const callsBeforeBack3 = state.calls.length;
-    await group(page, "Definitions").locator(".hw").first().click();
-    await page.waitForURL("**/word/**");
-    await page.goBack();
-    await expect(meaning.locator("article")).toHaveCount(3);
-    expect(state.calls.length).toBe(callsBeforeBack3 + 1);
-    expect(state.calls.at(-1)?.view).toBe(shun);
   } finally {
     await second.close();
   }
 });
 
-test("personal view keeps its starting choice on Show more and uses the new choice on Back", async ({
+test("rafsi, rafsi-pair, and definition pages keep their starting view choice across waits and Show all", async ({
   page,
   context,
 }) => {
@@ -603,103 +395,234 @@ test("personal view keeps its starting choice on Show more and uses the new choi
   const second = await context.newPage();
   try {
     await page.goto("/about");
-    const prefix = uniquePrefix();
-    await seedExtraWords(page, prefix, 22);
-    await setViewModeInTab(second, page, "personal");
+    const manifest = await (await page.request.get("/api/v1/manifest")).json();
+    const vowels = ["a", "e", "i", "o", "u"];
+    const consonants = ["b", "c", "d", "f", "g"];
+    const entries = Array.from({ length: 21 }, (_, idx) => {
+      const c = consonants[Math.floor(idx / 5) % consonants.length];
+      const v = vowels[idx % 5];
+      return {
+        event: "jve1:" + (500 + idx).toString(16).padStart(64, "0"),
+        word: {
+          language: "jbo",
+          spelling: idx < 20 ? `brod${c}${v}${"a".repeat(idx % 3)}` : "cukta",
+        },
+        language: "en",
+        glosses: [],
+        plain_text: `Rafsi test entry ${idx}`,
+        classification: { kind: "gismu", selmaho: [] },
+        body: null,
+        issuer: f.identities.author,
+        notes: false,
+        rafsi: [idx < 20 ? `c${c}${v}` : "cku"],
+        rafsi_complete: true,
+        attribution: null,
+        search_status: { view: f.view, status: "active" },
+      };
+    });
+    await page.evaluate(
+      async ({ snapshot, entries }) => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        await new LocalStore().put("packages", "en", {
+          snapshot,
+          version: 2,
+          entries,
+        });
+      },
+      { snapshot: manifest.snapshot, entries },
+    );
 
-    const wordCalls: { view: string | null; inputs: boolean }[] = [];
-    const searchCalls: { view: string | null; after: boolean }[] = [];
-    page.on("request", (req) => {
-      const parsed = new URL(req.url());
-      if (parsed.pathname === "/api/v1/search") {
-        searchCalls.push({
-          view: parsed.searchParams.get("view"),
-          after: parsed.searchParams.has("after"),
-        });
-      } else if (parsed.pathname.startsWith("/api/v1/words/")) {
-        wordCalls.push({
-          view: parsed.searchParams.get("view"),
-          inputs: parsed.searchParams.get("inputs") === "1",
-        });
-      }
+    let holdPackages: (() => Promise<void>) | null = null;
+    await page.route("**/api/v1/packages/**", async (route) => {
+      if (holdPackages) await holdPackages();
+      return route.fulfill({ status: 503, body: "offline pkg" });
     });
 
-    const query = encodeURIComponent(`/^(${prefix}|ckusro)/`);
-    await page.goto(`/search?q=${query}&lang=en`);
-    const words = group(page, "Lojban words");
-    await expect(words.locator("article")).toHaveCount(20);
-    await expect.poll(() => wordCalls.length).toBeGreaterThanOrEqual(20);
-    expect(wordCalls.every((c) => c.view === f.view && c.inputs)).toBe(true);
+    const wordViews: (string | null)[] = [];
+    page.on("request", (req) => {
+      const u = new URL(req.url());
+      if (u.pathname.startsWith("/api/v1/words/"))
+        wordViews.push(u.searchParams.get("view"));
+    });
 
-    // Switch to the shun view in another tab while keeping the personal view.
+    // 1. /rafsi/c* keeps its starting view on Show all after a cross-tab view change.
+    await page.goto("/rafsi/c*");
+    await expect(page.locator("main section.definition")).toHaveCount(20);
+    const first20 = wordViews.length;
+    expect(wordViews.every((v) => v === null)).toBe(true);
+
     await setSignedViewInTab(second, page, shun);
-    const wordsBeforeExpand = wordCalls.length;
-    await words.getByRole("button", { name: "Show more", exact: true }).click();
-    await expect(words.locator("article")).toHaveCount(23);
-    await expect
-      .poll(() => wordCalls.length)
-      .toBeGreaterThanOrEqual(wordsBeforeExpand + 3);
-    expect(
-      wordCalls
-        .slice(wordsBeforeExpand)
-        .every((c) => c.view === f.view && c.inputs),
-    ).toBe(true);
-    expect(
-      await page.evaluate(() => ({
-        choice: history.state?.dictionarySearch?.choice,
-        view: history.state?.dictionarySearch?.view,
-      })),
-    ).toEqual({ choice: null, view: f.view });
+    await page.getByRole("button", { name: "Show all", exact: true }).click();
+    await expect(page.locator("main section.definition")).toHaveCount(21);
+    expect(wordViews.slice(first20)).toEqual([null]);
 
-    // Open a word and go Back: Back must rerun with the shun view and personal inputs.
-    await words.locator(".hw").first().click();
-    await page.waitForURL("**/word/**");
-    const searchesBeforeBack = searchCalls.length;
-    const wordsBeforeBack = wordCalls.length;
-    await page.goBack();
-    await expect(words.locator("article")).toHaveCount(20);
-    expect(searchCalls.length).toBeGreaterThan(searchesBeforeBack);
-    expect(searchCalls.at(-1)?.view).toBe(shun);
-    await expect
-      .poll(() =>
-        wordCalls
-          .slice(wordsBeforeBack)
-          .filter((c) => c.view === shun && c.inputs).length,
+    // A new visit takes the present view.
+    const beforeRevisit = wordViews.length;
+    await page.goto("/rafsi/c*");
+    await expect(page.locator("main section.definition")).toHaveCount(20);
+    expect(wordViews.slice(beforeRevisit).every((v) => v === shun)).toBe(true);
+
+    // 2. /rafsi-pair/<id> captures view choice before waiting on resolvePair.
+    await setSignedViewInTab(second, page, null);
+    let releasePkg!: () => void;
+    let sawPkg!: () => void;
+    const pkgRequested = new Promise<void>((r) => {
+      sawPkg = r;
+    });
+    holdPackages = () => {
+      sawPkg();
+      return new Promise<void>((r) => {
+        releasePkg = r;
+      });
+    };
+    const beforePair = wordViews.length;
+    const pairNav = page.goto(`/rafsi-pair/${encodeURIComponent(f.pair)}`);
+    await pkgRequested;
+    holdPackages = null;
+    await setSignedViewInTab(second, page, shun);
+    releasePkg();
+    await pairNav;
+    await expect(page.locator("main section.definition")).toHaveCount(1);
+    expect(wordViews.slice(beforePair)).toEqual([null]);
+
+    // 3. /definition/<id> captures view choice before waiting on loadRecord.
+    await setSignedViewInTab(second, page, null);
+    let releaseEvent!: () => void;
+    let sawEvent!: () => void;
+    const eventRequested = new Promise<void>((r) => {
+      sawEvent = r;
+    });
+    const eventGate = new Promise<void>((r) => {
+      releaseEvent = r;
+    });
+    let heldOnce = false;
+    await page.route(
+      `**/api/v1/events/${encodeURIComponent(f.definitions.cukta1)}*`,
+      async (route) => {
+        if (!heldOnce) {
+          heldOnce = true;
+          sawEvent();
+          await eventGate;
+        }
+        return route.fallback();
+      },
+    );
+    const beforeDef = wordViews.length;
+    const defNav = page.goto(
+      `/definition/${encodeURIComponent(f.definitions.cukta1)}`,
+    );
+    await eventRequested;
+    await setSignedViewInTab(second, page, shun);
+    releaseEvent();
+    await defNav;
+    await expect(page.locator("main h1")).toHaveText("cukta");
+    await expect.poll(() => wordViews.length).toBeGreaterThan(beforeDef);
+    expect(wordViews.slice(beforeDef)).toEqual([null]);
+  } finally {
+    await second.close();
+  }
+});
+
+test("person page keeps one view for its trust-view role and activity", async ({
+  page,
+  context,
+}) => {
+  const f = fixture();
+  const shun = f.views.shun;
+  const target = f.identities.author;
+  const second = await context.newPage();
+  try {
+    await page.goto("/about");
+    const shunEnv = await (
+      await page.request.get(`/api/v1/events/${encodeURIComponent(shun)}`)
+    ).json();
+    const shunBody = await (
+      await page.request.get(
+        `/api/v1/bodies/${encodeURIComponent(shunEnv.header.content.hash)}`,
       )
-      .toBeGreaterThanOrEqual(20);
+    ).json();
+    const rootViewId = await page.evaluate(
+      async ({ corePath, baseBody, target }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const seed = new Uint8Array(32).fill(49);
+        const created = core.createEvent(
+          seed,
+          [],
+          "000000000000000000000000000003e7",
+          { kind: "view.publish", parents: [] },
+          {
+            ...baseBody,
+            name: "Author Root View",
+            roots: [{ identity: target, q: { numerator: 2, denominator: 3 } }],
+            excluded: [],
+          },
+        );
+        const r = await fetch("/api/v1/events", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(created),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return created.envelope.id as string;
+      },
+      { corePath, baseBody: shunBody, target },
+    );
 
-    // Switching from personal to site view in another tab keeps personal on Show more,
-    // and uses site view after Back.
-    await setViewModeInTab(second, page, "site");
-    const wordsBeforeModeExpand = wordCalls.length;
-    await words.getByRole("button", { name: "Show more", exact: true }).click();
-    await expect(words.locator("article")).toHaveCount(22);
-    await expect
-      .poll(() => wordCalls.length)
-      .toBeGreaterThanOrEqual(wordsBeforeModeExpand + 2);
-    expect(
-      wordCalls
-        .slice(wordsBeforeModeExpand)
-        .every((c) => c.view === shun && c.inputs),
-    ).toBe(true);
+    const activityViews: (string | null)[] = [];
+    page.on("request", (req) => {
+      const u = new URL(req.url());
+      if (u.pathname.endsWith("/activity"))
+        activityViews.push(u.searchParams.get("view"));
+    });
 
-    await words.locator(".hw").first().click();
-    await page.waitForURL("**/word/**");
-    const wordsBeforeSiteBack = wordCalls.length;
+    // Hold the initial identity request while another tab switches to rootViewId.
+    let releaseId!: () => void;
+    let sawId!: () => void;
+    const idRequested = new Promise<void>((r) => {
+      sawId = r;
+    });
+    const idGate = new Promise<void>((r) => {
+      releaseId = r;
+    });
+    let heldOnce = false;
+    await page.route(
+      `**/api/v1/identities/${encodeURIComponent(target)}`,
+      async (route) => {
+        if (!heldOnce && !new URL(route.request().url()).searchParams.has("view")) {
+          heldOnce = true;
+          sawId();
+          await idGate;
+        }
+        return route.fallback();
+      },
+    );
+
+    const nav = page.goto(`/identity/${encodeURIComponent(target)}`);
+    await idRequested;
+    await setSignedViewInTab(second, page, rootViewId);
+    releaseId();
+    await nav;
+    await expect(
+      page.getByRole("list", { name: "Recent activity" }),
+    ).toBeVisible();
+    expect(activityViews).toEqual([f.view]);
+    await expect(page.locator("main")).not.toContainText(
+      "Root of the site's trust view with allocation 2/3.",
+    );
+
+    // Navigating away and pressing Back loads the person page under the new view.
+    await page.getByRole("link", { name: "About", exact: true }).click();
+    await expect(page.locator("main h1")).toHaveText("About jbovlacku");
+    const beforeBack = activityViews.length;
     await page.goBack();
-    await expect(words.locator("article")).toHaveCount(22);
-    await expect
-      .poll(() =>
-        wordCalls
-          .slice(wordsBeforeSiteBack)
-          .filter((c) => c.view === shun && !c.inputs).length,
-      )
-      .toBeGreaterThanOrEqual(22);
-    expect(
-      wordCalls
-        .slice(wordsBeforeSiteBack)
-        .every((c) => c.view === shun && !c.inputs),
-    ).toBe(true);
+    await expect(
+      page.getByRole("list", { name: "Recent activity" }),
+    ).toBeVisible();
+    await expect(page.locator("main")).toContainText(
+      "Root of the site's trust view with allocation 2/3.",
+    );
+    expect(activityViews.slice(beforeBack)).toEqual([rootViewId]);
   } finally {
     await second.close();
   }

@@ -58,11 +58,12 @@ export function receiptLines(
   receipt: Receipt,
   record: LoadedRecord,
   alone: boolean,
+  choice: string | null = getPreferredView(),
 ): HTMLElement[] {
   const { header } = record.envelope;
   const body = bodyOf(record);
   const note =
-    alone && receipt.view === (getPreferredView() ?? receipt.view)
+    alone && receipt.view === (choice ?? receipt.view)
       ? cutoffNote({
           action: header.action,
           issuer: header.issuer,
