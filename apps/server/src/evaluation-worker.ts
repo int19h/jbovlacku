@@ -3,7 +3,7 @@ import {
   stateFrames,
 } from "../../../packages/core/src/state-export.ts";
 import { parentPort, workerData } from "node:worker_threads";
-import { initializeCore } from "../../../packages/core/src/index.ts";
+import { contentHash, initializeCore } from "../../../packages/core/src/index.ts";
 import {
   EvaluationSession,
   EvaluationSessionBuilder,
@@ -110,34 +110,27 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
         case "state":
           sendState(id);
           return;
-        case "rank":
-          result = JSON.parse(
-            value.groups !== undefined
-              ? session!.rank_groups(
+        case "rankingBase":
+        case "rankingInputs": {
+          const base = operation === "rankingBase";
+          const text = base
+            ? session!.ranking_base()
+            : value.groups !== undefined
+              ? session!.ranking_inputs_with_groups(
                   value.word,
-                  value.reviewers,
                   encoder.encode(JSON.stringify(value.groups)),
                 )
-              : value.reviewers === undefined
-                ? session!.rank(value.word)
-                : session!.rank_with_reviewers(value.word, value.reviewers),
-          );
-          break;
-        case "rankingBase":
-          result = session!.ranking_base();
-          break;
-        case "rankingInputs": {
-          const word = typeof value === "string" ? value : value.word;
-          const groups = typeof value === "string" ? undefined : value.groups;
-          result = JSON.parse(
-            groups !== undefined
-              ? session!.ranking_inputs_with_groups(
-                  word,
-                  encoder.encode(JSON.stringify(groups)),
-                )
-              : session!.ranking_inputs(word),
-          );
-          break;
+              : session!.ranking_inputs(value.word);
+          // Even when the base cannot travel, personal inputs still name it.
+          if (base && Buffer.byteLength(text) > 16 * 1024 * 1024) {
+            result = { id: contentHash(encoder.encode(text)), text: null };
+            break;
+          }
+          if (!base && Buffer.byteLength(text) > 4 * 1024 * 1024)
+            throw new Error("The ranking inputs exceed the transfer limit.");
+          const bytes = encoder.encode(text);
+          port.postMessage({ id, value: bytes }, [bytes.buffer]);
+          return;
         }
         case "resultCheckpoint":
         case "checkpoint": {

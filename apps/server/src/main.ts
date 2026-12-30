@@ -414,7 +414,10 @@ if (outcome.status === "failed") {
   const closeService = (): Promise<void> =>
     (closing ??= shutdownHost({
       activeRequests: lifecycle.activeRequests,
-      stopAccepting: () => lifecycle.stopAccepting(),
+      stopAccepting: () => {
+        evaluationRuntime.stopRanking();
+        return lifecycle.stopAccepting();
+      },
       closeConnections: () => lifecycle.closeConnections(),
       flush: () => service.flushMaterialization(),
       prepareEvaluationShutdown: async () => {

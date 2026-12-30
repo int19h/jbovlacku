@@ -501,7 +501,7 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
 Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
-The app shows the saved count while it loads history. If the read stops, it shows the reason and a Retry button. Each request has its own 20-second limit.
+If a history read takes more than one second, the app shows the saved count at the bottom edge without moving the page. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -2649,6 +2649,12 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+The server allows one second for a site ranking, including any time in the queue.
+This limit also applies to converted words and the dictionary order for type assistance.
+When the queue is full, the server omits the ranking immediately.
+An unfinished calculation can still supply the answer on a later visit to the same evaluation.
+The server can deliver public inputs even when it omits the site ranking.
+
 If the host cannot run the whole ranking, it still returns HTTP 200 and the visible content.
 It adds `ranking_failure: "resource_unavailable"` and sets `calculation` to null.
 A word keeps its definitions, claims, statuses and source information. Its scores and layers are empty.
