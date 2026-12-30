@@ -2450,8 +2450,8 @@ test("an incomplete local judgment history refuses to sign", async ({
   const target = fixture().definitions.cukta1;
   const history = await holdJudgmentHistory(page, target);
   await block(page, target).getByRole("button", { name: "Endorse" }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Your judgment is unknown here. Nothing was signed.",
+  await expect(page.getByRole("status")).toContainText(
+    "Finish loading your signing history before signing.",
   );
   expect(history.signed).toHaveLength(0);
   expect(

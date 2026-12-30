@@ -45,8 +45,11 @@ test("a failed local write never reports a saved group and sends nothing", async
       return new Response("{}");
     };
     const store = {
-      get: async (name: string) =>
-        name === "heads" ? [envelope.id] : undefined,
+      get: async (name: string, key: string) => {
+        if (name === "heads") return [envelope.id];
+        if (name === "keys" && key === `own-load:${created.backup.identity}`)
+          return { complete: true };
+      },
       list: async (name: string) =>
         name === "ownhistory" ? [{ ...envelope, ownCheck: { version: 1, valid: true } }] : [],
       saveOwnLoad: async () => ({}),
