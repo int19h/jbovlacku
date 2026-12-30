@@ -2870,3 +2870,30 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await page.unroute("**/api/v1/virtual-definitions/**");
   }
 });
+
+test("exact conversion stays readable without automatic spelling recognition", async ({ page }) => {
+  await page.goto("/");
+  const record = await build(page, definitionRecord, make => make(75, 2,
+    { language: "jbo", spelling: "se klama" }, "en", {
+      text: [[1, " and ", 2, "."]],
+      frame: { role: "predicate", arity: { mode: "context" }, places: [{ index: 1 }, { index: 2 }] },
+    }));
+  await openConversion(page, record, "se");
+  const exact = page.url();
+  await page.goto("/trust");
+  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  // The word route does not expand conversion chains.
+  await page.route("**/api/v1/words/**", async route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("spelling")).toBe("se se klama");
+    const result = await (await route.fetch()).json();
+    expect(result.virtuals).toEqual([]);
+    await route.fulfill({ json: result });
+  });
+  await page.goto(exact);
+  await expect(page.locator("main")).toContainText("Personal scores are unavailable for this spelling.");
+  await expect(page.locator("article .prose")).toContainText("and");
+  await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});

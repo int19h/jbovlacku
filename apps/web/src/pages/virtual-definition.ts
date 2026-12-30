@@ -119,8 +119,8 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       const word = await getWord(key, { spelling, snapshot, view, inputs: true, signal });
       if (!context.live()) return;
       if (!word.virtuals?.some((v) => v.id === id)) {
-        reason = "Personal scores are unavailable for this spelling.";
-        note.showUnavailable(reason);
+        note.settle(false);
+        block.after(p("Personal scores are unavailable for this spelling.", "small"));
         return;
       }
       const result = await viewScores(app, key, word, { personal, signal });
