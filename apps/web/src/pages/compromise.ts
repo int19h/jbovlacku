@@ -57,7 +57,8 @@ import {
 } from "../model/types.ts";
 import { isRichText, richTextToText } from "../model/richtext.ts";
 
-const MISSING_HISTORY = "Use a device or server that has the full history.";
+const MISSING_HISTORY =
+  'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect.';
 
 function spellingOf(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;

@@ -1211,8 +1211,20 @@ test("an interrupted chain waits for history in both offline signing paths", asy
   await page.getByLabel("Sign from history saved in this browser only").check();
   await page.getByRole("link", { name: "Start", exact: true }).click();
   const knownHistory = page.getByRole("region", { name: "Known history", exact: true });
-  await expect(knownHistory).toContainText("The ordinary handover needs the complete known history.");
+  const handoverNotice = knownHistory.locator(".notice");
+  await expect(handoverNotice).toHaveText(
+    'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.',
+  );
+  await expect(handoverNotice).not.toContainText(/missing|server/i);
   await expect(knownHistory).not.toContainText(/known heads|separate device branches/);
+  await page.locator('header a[href="/identity"]').click();
+  await page.getByRole("link", { name: /^Report / }).click();
+  const compromiseNotice = page.locator("main .notice");
+  await expect(compromiseNotice).toHaveText(
+    'Could not check the history. This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect. Try again.',
+  );
+  await expect(compromiseNotice).not.toContainText(/missing|server/i);
+  await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
   fail = false;
   expect(await browserRead(page, identity)).toMatchObject({
     saved: chain.length, frontier: [tip.id], pending: false,

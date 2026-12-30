@@ -451,7 +451,7 @@ export async function handoverPage(
     let fetched = 0;
     if (!history.complete)
       blocked =
-        "Part of this key's history is missing from this browser and its server. The ordinary handover needs the complete known history.";
+        'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.';
     for (const k of knowledge)
       if (scanIncomplete(k) || k.unverified.length)
         blocked ??= `${k.peer.label}: ${k.status}. The ordinary handover needs a complete scan of every configured peer.`;
