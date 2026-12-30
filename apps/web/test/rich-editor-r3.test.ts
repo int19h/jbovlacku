@@ -1,10 +1,10 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { createIdentity, fixture } from "./helpers.ts";
-import { richNodes } from "./rich-helpers.ts";
+import { openRichHost, richNodes } from "./rich-helpers.ts";
 import type { RichText } from "../src/model/types.ts";
 
 async function mount(page: Page, value: RichText) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async (value) => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Round three field", { value, operands: () => [] });

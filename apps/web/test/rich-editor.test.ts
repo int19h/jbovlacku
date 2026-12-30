@@ -1,6 +1,11 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { createIdentity, corePath } from "./helpers.ts";
-import { richText, setRichNodes, typeRichText } from "./rich-helpers.ts";
+import {
+  openRichHost,
+  richText,
+  setRichNodes,
+  typeRichText,
+} from "./rich-helpers.ts";
 import type { RichText } from "../src/model/types.ts";
 
 async function seed(page: Page, fields = false) {
@@ -812,7 +817,7 @@ async function mountKeyboardField(
   narrow = false,
   direction?: string,
 ) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(
     async ({ text, narrow, direction }) => {
       const { richField } = await import(
@@ -1093,7 +1098,7 @@ test("line keys reveal a caret the reader scrolled away from", async ({
   const value = Array.from({ length: 45 }, (_, index) => [
     `line ${index} alpha beta`,
   ]);
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async (value) => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Long keyboard field", { value });
@@ -1156,7 +1161,7 @@ for (const resetCase of resetFocusCases) {
       page,
       browserName,
     }) => {
-      await page.goto("/");
+      await openRichHost(page);
       await page.evaluate(async (before) => {
         const { richField } = await import(
           String("/src/components/rich-field.ts")
@@ -1220,7 +1225,7 @@ for (const route of ["helper", "plain", "blur"] as const) {
     page,
     browserName,
   }) => {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async (route) => {
       const { richField } = await import(
         String("/src/components/rich-field.ts")
@@ -1308,7 +1313,7 @@ for (const route of ["helper", "plain", "blur"] as const) {
 test("tab into the field after a reset types at the document end once focus settles", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async () => {
     const { richField } = await import(
       String("/src/components/rich-field.ts"),
@@ -1356,7 +1361,7 @@ test("tab into the field after a reset types at the document end once focus sett
 test("a motion key pressed before Tab and released in the field moves no caret", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async () => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Held key field", { value: [["alpha beta"]] });
@@ -1423,7 +1428,7 @@ for (const route of ["click", "selectall"] as const) {
     page,
     browserName,
   }) => {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async () => {
       const { richField } = await import(
         String("/src/components/rich-field.ts"),
@@ -1493,7 +1498,7 @@ test.describe("touch input", () => {
     page,
     browserName,
   }) => {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async () => {
       const { richField } = await import(
         String("/src/components/rich-field.ts"),
@@ -1538,7 +1543,7 @@ test.describe("touch input", () => {
     page,
     browserName,
   }) => {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async () => {
       const { richField } = await import(
         String("/src/components/rich-field.ts"),
@@ -1590,7 +1595,7 @@ test("Firefox Ctrl-drag keeps ProseMirror's normalized selection", async ({
   browserName,
 }) => {
   test.skip(browserName !== "firefox", "Only Firefox holds several ranges.");
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async () => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Ranges field", {
@@ -1662,7 +1667,7 @@ test("a selected chip keeps its node selection for Cmd arrows", async ({
     ["Meta+ArrowRight", [[1, "x alpha beta"]]],
     ["Meta+ArrowLeft", [["x", 1, " alpha beta"]]],
   ] as const) {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async () => {
       const { richField } = await import(
         String("/src/components/rich-field.ts")
@@ -1888,7 +1893,7 @@ for (const inlineCase of inlineHomeCases) {
     page,
     browserName,
   }) => {
-    await page.goto("/");
+    await openRichHost(page);
     await page.evaluate(async (value) => {
       const { richField } = await import(
         String("/src/components/rich-field.ts")

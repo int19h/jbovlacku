@@ -5,7 +5,7 @@ import {
   type Page,
   type TestInfo,
 } from "@playwright/test";
-import { richNodes } from "./rich-helpers.ts";
+import { openRichHost, richNodes } from "./rich-helpers.ts";
 import { acceptFirstSignature, corePath } from "./helpers.ts";
 import type { RichText } from "../src/model/types.ts";
 
@@ -13,7 +13,7 @@ const inline = ".rich-literal,.rich-code,.rich-word-link,.rich-web-link";
 type Point = [paragraph: number, node: number, offset: number];
 
 async function mount(page: Page, value: RichText) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async (value) => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Round seven field", { value });
