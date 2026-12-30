@@ -1323,6 +1323,20 @@ a.saved-name:has(> span) {
 a.saved-name > span {
   white-space: nowrap;
 }
+/* The reader's own entry in reviewer and trust lists. */
+a.reader-you {
+  font-weight: 700;
+  text-decoration: none;
+}
+a.reader-you > bdi {
+  padding: 0 0.45em;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+a.reader-you:hover > bdi {
+  text-decoration: underline;
+}
 /* Only source-marked sentence links use the inline exception in ui-design.md.
    Explicit action classes keep the default target inside the same sentence. */
 .inline-prose[data-inline-prose-reason] > a:not(.btn, .touch-link, .pl) {

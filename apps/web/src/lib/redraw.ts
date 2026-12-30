@@ -24,12 +24,18 @@ const controls = "a, button";
 const pressable = `${controls}, summary`;
 
 /** Names what `node` or the controls in it act on, or what a row is about. */
-export function actsOn<T extends Element>(node: T, meaning: unknown): T {
+export function actsOn<T extends Element>(
+  node: T,
+  meaning: unknown,
+  keepContent = false,
+): T {
   keys.set(node, JSON.stringify(meaning));
   stated.add(node);
+  if (keepContent) keptContent.add(node);
   return node;
 }
 const stated = new WeakSet<Node>();
+const keptContent = new WeakSet<Node>();
 /** Gives a key to `node` and to each element in it. */
 function name(node: Node, meaning = false) {
   if (!(node instanceof Element)) return;
@@ -171,7 +177,10 @@ function merge(parent: Element, nodes: Node[]) {
     const kept = key === undefined ? undefined : old.get(key);
     if (!kept) return node as ChildNode;
     old.delete(key!);
-    if (!kept.matches(controls) || (kept.matches("a") && stated.has(kept)))
+    if (
+      !kept.matches(controls) ||
+      (kept.matches("a") && stated.has(kept) && !keptContent.has(node))
+    )
       merge(kept, [...node.childNodes]);
     return kept;
   });

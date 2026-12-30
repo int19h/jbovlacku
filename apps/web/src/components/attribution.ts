@@ -6,6 +6,7 @@ export { sourceDate } from "../lib/source-date.ts";
  */
 import { el, link, text } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { actsOn } from "../lib/redraw.ts";
 import type {
   DefinitionBody,
   Envelope,
@@ -117,23 +118,49 @@ export interface Attribution {
   /** A date string with provenance, or null. */
   date: string | null;
 }
+/** Cached profile response for `identity`, when the cache is valid. */
+function cachedProfile(identity: string): IdentityResponse | null {
+  return keyChangePending()
+    ? null
+    : (profileCache.get(identity)?.response ?? null);
+}
 /** A link to an identity page. The title carries the fingerprint. Names use <bdi>. */
 export function identityLink(
   identity: string,
   name?: string | null,
   options: { resolve?: boolean } = {},
 ): HTMLAnchorElement {
-  const label = el("bdi", { text: name ?? shortIdentity(identity) });
+  const explicit = Boolean(name);
+  const cached = explicit ? null : cachedProfile(identity);
+  const known = explicit ? name! : profileName(cached);
+  const label = el("bdi", { text: known ?? shortIdentity(identity) });
   const anchor = link(label, `/identity/${encodeURIComponent(identity)}`);
   anchor.title = fingerprintText(identity);
   anchor.className = "identity-link";
-  if (!name && options.resolve !== false)
-    void identityProfile(identity)
-      .then((response) => {
-        const known = profileName(response);
-        if (known && anchor.isConnected) label.textContent = known;
-      })
-      .catch(() => {});
+  if (!explicit) {
+    actsOn(anchor, ["identity", identity], !cached);
+    anchor.dataset.publicIdentity = identity;
+    if (!cached && options.resolve !== false) {
+      let version = profileVersions.get(identity);
+      if (!version) profileVersions.set(identity, (version = Symbol()));
+      void identityProfile(identity)
+        .then((response) => {
+          if (profileVersions.get(identity) !== version) return;
+          const next = profileName(response) ?? shortIdentity(identity);
+          const target = anchor.querySelector("bdi");
+          if (target) target.textContent = next;
+          if (typeof document !== "undefined")
+            for (const live of document.querySelectorAll<HTMLAnchorElement>(
+              "a.identity-link[data-public-identity]",
+            )) {
+              if (live.dataset.publicIdentity !== identity) continue;
+              const bdi = live.querySelector("bdi");
+              if (bdi) bdi.textContent = next;
+            }
+        })
+        .catch(() => {});
+    }
+  }
   return anchor;
 }
 interface LegacyShape {

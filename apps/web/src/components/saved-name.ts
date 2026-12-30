@@ -56,15 +56,21 @@ export function savedIdentityLink(
   saved: SavedName | null | undefined,
 ): HTMLAnchorElement {
   const short = shortIdentity(identity);
-  const label = identity === self ? "you" : (saved?.name ?? short);
+  const isSelf = identity === self;
   const anchor = link(
-    el("bdi", { text: label }),
+    el("bdi", { text: isSelf ? "you" : (saved?.name ?? short) }),
     `/identity/${encodeURIComponent(identity)}`,
     // Each link has the class, because a redraw can add a name to it later.
-    { class: "identity-link saved-name", title: fingerprintText(identity) },
+    {
+      class: isSelf
+        ? "identity-link saved-name reader-you"
+        : "identity-link saved-name",
+      title: fingerprintText(identity),
+      ...(isSelf ? { "aria-label": "You, the current reader" } : {}),
+    },
   );
   // A saved name never appears without the fingerprint. Each has a box of its
   // own, because a name can end with marks that turn the text after it around.
-  if (identity !== self && saved) anchor.append(text(` (${short})`));
+  if (!isSelf && saved) anchor.append(text(` (${short})`));
   return anchor;
 }

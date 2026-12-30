@@ -1,4 +1,8 @@
-import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
+import {
+  hasVisibleText,
+  richHasContent,
+  richHasVisibleText,
+} from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
 import { confirmSheet } from "../components/confirm-sheet.ts";
@@ -816,6 +820,8 @@ async function profileEditor(
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
     const nameValue = authorText(name.input.value);
+    if (nameValue && !hasVisibleText(nameValue))
+      errors.push("Enter a visible name or leave the name empty.");
     if ([...nameValue].length > PROFILE_LIMITS.name)
       errors.push(
         `The name has ${[...nameValue].length} characters. The limit is ${PROFILE_LIMITS.name}.`,

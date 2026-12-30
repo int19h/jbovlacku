@@ -10,19 +10,40 @@ export function richHasContent(value: RichText): boolean {
   );
 }
 
+const VISIBLE_TEXT =
+  /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u;
+
+/**
+ * Whether `value` has at least one visible code point.
+ * This is a presence check only and never changes the stored string.
+ */
+export function hasVisibleText(value: string): boolean {
+  return VISIBLE_TEXT.test(value);
+}
+
 /**
  * Whether a reader sees any text. An inline code span or a word whose text
- * is only whitespace shows nothing, so it does not count. This only reads
- * the value and never changes it.
+ * has no visible code point shows nothing, so it does not count. Place and
+ * operand tokens and displayed web addresses count. This only reads the value
+ * and never changes it.
  */
 export function richHasVisibleText(value: RichText): boolean {
   return value.some((paragraph) =>
     paragraph.some((node) => {
-      if (typeof node === "string") return node.trim().length > 0;
-      if (typeof node === "number" || "operand" in node || "url" in node)
-        return true;
-      if ("code" in node) return String(node.code).trim().length > 0;
-      return String(node.label ?? node.word?.spelling ?? "").trim().length > 0;
+      if (typeof node === "string") return hasVisibleText(node);
+      if (typeof node === "number")
+        return Number.isInteger(node) && node >= 1;
+      if (!node || typeof node !== "object") return false;
+      if ("operand" in node) return typeof node.operand === "string";
+      if ("url" in node) {
+        if (typeof node.url !== "string") return false;
+        try {
+          if (new URL(node.url).protocol === "https:") return true;
+        } catch {}
+        return hasVisibleText(String(node.label ?? node.url));
+      }
+      if ("code" in node) return hasVisibleText(String(node.code));
+      return hasVisibleText(String(node.label ?? node.word?.spelling ?? ""));
     }),
   );
 }

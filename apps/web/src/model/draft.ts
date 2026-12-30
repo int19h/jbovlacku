@@ -1,7 +1,11 @@
 import { LENSISKU_NOTICE } from "../../../../packages/core/src/lensisku-rights.ts";
 import { importCitation, importsWithNotice, isLensiskuNotice } from "./import-rights.ts";
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
-import { editedRich, richHasContent } from "./rich-values.ts";
+import {
+  editedRich,
+  hasVisibleText,
+  richHasVisibleText,
+} from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
 import {
   keepTyped,
@@ -322,6 +326,8 @@ export interface Draft extends TypedFields {
   sources: DraftSource[];
   labels: string[];
   operands: DraftOperand[];
+  /** Core-valid parent definition text with no visible text, preserved when unedited. */
+  parentText?: RichText;
   parents: string[];
   /** Set when the draft revises an imported publication. */
   revisedImport: { event: string; source: string } | null;
@@ -1520,8 +1526,8 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       });
     const glosses: Gloss[] = [];
     for (const g of place.glosses) {
-      if (!g.fromParent && !g.text.trim()) {
-        if (g.sense?.trim())
+      if (!g.fromParent && !hasVisibleText(g.text)) {
+        if (g.text.trim() || g.sense?.trim())
           problems.push({
             field,
             row: `Add a gloss for place ${place.index}`,
@@ -1545,8 +1551,9 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
     }
     const defaults: Default[] = [];
     place.defaults.forEach((d, i) => {
-      if (!d.fromParent && !d.text.trim()) {
+      if (!d.fromParent && !hasVisibleText(d.text)) {
         if (
+          d.text.trim() ||
           countNodes(d.condition) ||
           countNodes(d.explanation) ||
           d.kind !== "conventional" ||
@@ -1619,7 +1626,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
           return [];
         const word = authorSpelling(d.word);
         const which = `${label}'s derivation ${i + 1}`;
-        if (!word)
+        if (!word || !hasVisibleText(word))
           problems.push({
             field,
             row: `Source word of derivation ${i + 1} for place ${place.index}`,
@@ -1947,7 +1954,8 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
   }
   const rich: RichField[] = [];
   const spelling = authorSpelling(draft.spelling);
-  if (!spelling)
+  const visibleSpelling = Boolean(spelling && hasVisibleText(spelling));
+  if (!visibleSpelling)
     problems.push({
       field: "spelling",
       message: "Enter the Lojban word.",
@@ -1972,7 +1980,7 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
       message: "The word type is not a permitted lexical kind.",
       blocking: true,
     });
-  if (spelling && draft.kind && lexicalKinds.includes(draft.kind)) {
+  if (visibleSpelling && draft.kind && lexicalKinds.includes(draft.kind)) {
     const feedback = wordFormFeedback(draft);
     if (feedback.mismatch)
       problems.push({
@@ -1996,7 +2004,10 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
     value: text,
     local: true,
   });
-  if (!richHasContent(draft.text))
+  const retainedParentText =
+    draft.parentText !== undefined &&
+    JSON.stringify(draft.text) === JSON.stringify(draft.parentText);
+  if (!retainedParentText && !richHasVisibleText(draft.text))
     problems.push({
       field: "text",
       message: "Write the definition.",
@@ -2084,8 +2095,9 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
   });
   const examples: Example[] = [];
   draft.examples.forEach((e, i) => {
-      if (!e.fromParent && !e.text.trim()) {
+      if (!e.fromParent && !hasVisibleText(e.text)) {
         if (
+          e.text.trim() ||
           countNodes(e.translation) ||
           countNodes(e.notes) ||
           (e.language.trim() || "jbo") !== "jbo"
@@ -2188,8 +2200,8 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
   const sources: SourceReference[] = [];
   draft.sources.forEach((s, i) => {
     const number = sourceNumbers?.[i] ?? i + 1;
-    if (!s.fromParent && !s.label.trim()) {
-      if (s.url || s.event || s.locator)
+    if (!s.fromParent && !hasVisibleText(s.label)) {
+      if (s.label.trim() || s.url || s.event || s.locator)
         problems.push({
           field: "sources",
           row: `Source ${number} label`,
@@ -2298,12 +2310,12 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
         message: `${label} links "${address}", which is not a valid address. ${ADDRESS_RULE}`,
         blocking: true,
       });
-  if (!draft.kind || !spelling)
+  if (!draft.kind || !visibleSpelling)
     return { body: null, problems, wordId: null, claims: [] };
   const glosses: Gloss[] = [];
   for (const g of draft.glosses) {
-    if (!g.fromParent && !g.text.trim()) {
-      if (g.sense?.trim())
+    if (!g.fromParent && !hasVisibleText(g.text)) {
+      if (g.text.trim() || g.sense?.trim())
         problems.push({
           field: "glosses",
           row: "Add a gloss",
@@ -2443,7 +2455,7 @@ export function draftFromBody(
         language: g.language,
         text: g.text,
         sense: g.sense,
-        ...(g.text.trim() ? {} : { fromParent: true as const }),
+        ...(hasVisibleText(g.text) ? {} : { fromParent: true as const }),
       })),
       kind: choice,
       hint: choice === "custom" ? hint : null,
@@ -2461,7 +2473,7 @@ export function draftFromBody(
         text: d.value.text,
         condition: structuredClone(d.condition),
         explanation: structuredClone(d.explanation),
-        ...(d.value.text.trim() ? {} : { fromParent: true as const }),
+        ...(hasVisibleText(d.value.text) ? {} : { fromParent: true as const }),
       })),
       constraints: place.constraints.map((c) => structuredClone(c)),
       ...parentConstraintIds(place.constraints),
@@ -2471,7 +2483,7 @@ export function draftFromBody(
   const legacy = body.legacy as { source?: string } | null;
   const sources: DraftSource[] = body.sources.filter((s) => !isLensiskuNotice(s)).map((s) => ({
     ...s,
-    ...(s.label.trim() ? {} : { fromParent: true as const }),
+    ...(hasVisibleText(s.label) ? {} : { fromParent: true as const }),
   }));
   let revisedImport: Draft["revisedImport"] = null;
   if (origin === "import") {
@@ -2489,6 +2501,9 @@ export function draftFromBody(
     kind: body.classification.kind,
     selmaho: [...body.classification.selmaho],
     text: structuredClone(body.text),
+    ...(richHasVisibleText(body.text)
+      ? {}
+      : { parentText: structuredClone(body.text) }),
     structured: true,
     frameMode: frame ? frame.arity.mode : "none",
     fixedZeroApproved: frame?.arity.mode === "fixed" && frame.arity.count === 0,
@@ -2509,7 +2524,7 @@ export function draftFromBody(
       language: g.language,
       text: g.text,
       sense: g.sense,
-      ...(g.text.trim() ? {} : { fromParent: true as const }),
+      ...(hasVisibleText(g.text) ? {} : { fromParent: true as const }),
     })),
     notes: structuredClone(body.notes),
     examples: body.examples.map((e) => ({
@@ -2517,7 +2532,7 @@ export function draftFromBody(
       text: e.text,
       translation: structuredClone(e.translation),
       notes: structuredClone(e.notes),
-      ...(e.text.trim() ? {} : { fromParent: true as const }),
+      ...(hasVisibleText(e.text) ? {} : { fromParent: true as const }),
     })),
     etymologyText: structuredClone(body.etymology.text),
     formNotes: [],
