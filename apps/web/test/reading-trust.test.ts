@@ -1091,9 +1091,7 @@ test("a late acceptance held only by a mirror blocks recovery before any signatu
       await page.evaluate(async (identity) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const { loadOwnHistory } = await import(String("/src/data/history.ts"));
-        const own = await loadOwnHistory(new LocalStore(), identity, {
-          accepted: true,
-        });
+        const own = await loadOwnHistory(new LocalStore(), identity);
         return { complete: own.complete, events: [...own.events.keys()] };
       }, data.successor.identity),
     ).toEqual({ complete: true, events: [] });

@@ -612,7 +612,7 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
 }) => {
   const { branch, mode } = await mirrorBranchSetup(page);
   await page.goto("/identity/transfer");
-  await expect(knownHistory(page)).toContainText("1 fetched from other peers");
+  await expect(knownHistory(page)).toContainText("1 new to this browser");
   const stored = await page.evaluate(async (branchId) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
@@ -632,7 +632,7 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
   );
   await expect(knownHistory(page)).toContainText("mirror: did not answer");
   await expect(knownHistory(page)).not.toContainText(
-    "fetched from other peers",
+    "new to this browser",
   );
   await createSuccessor(page);
   await tickHandoverApprovals(page);

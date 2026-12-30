@@ -489,11 +489,11 @@ test("only verified server evidence clears a discard marker and notice claims ar
               next: null,
             }),
           );
+        if (path.includes("/activity?"))
+          return Response.json({ snapshot, identity, history: "accepted", envelopes: [], next: null });
         return new Response(JSON.stringify(stale.envelope));
       };
-      mismatchedBlocked = await loadOwnHistory(incomplete, identity, {
-        probe: true,
-      }).then(
+      mismatchedBlocked = await loadOwnHistory(incomplete, identity).then(
         () => false,
         () => true,
       );
