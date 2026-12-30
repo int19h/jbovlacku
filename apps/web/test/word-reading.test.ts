@@ -2737,12 +2737,12 @@ for (const omitted of [false, true]) {
       const details = page.locator(".judgment-details").first();
       await details.locator("summary").click();
       await expect(details).toContainText(explanation);
-      await expect(details).not.toContainText(/The server could not compute|Ranking for this word is unavailable/);
+      await expect(details).not.toContainText(/Score unavailable|Ranking for this word is unavailable/);
     };
     const url = `/definition/${encodeURIComponent(fixture().definitions.dunda1)}`;
     await check(url, "The cutoff for this definition is still pending.");
     pending = false;
-    await check(url, "This view did not select this definition.");
+    await check(url, "This definition has no rank in this view and snapshot.");
     await check("/rafsi/cku", "No claim in the selected view.");
   });
 }
@@ -2838,7 +2838,7 @@ test("exact conversion of du keeps a gap and a literal number", async ({ page })
   await expect(page.locator(".place-strip [id]").last()).toHaveAttribute("id",/-3$/);
 });
 
-test("exact conversion distinguishes failed, withheld and missing bodies, conflict and retirement", async ({ page }) => {
+test("exact conversion distinguishes failed, withheld and missing bodies and unavailable views", async ({ page }) => {
   await page.goto("/definition/" + fixture().definitions.cukta1);
   await page.getByText("Place conversions", { exact: true }).click();
   const url = await page.getByRole("link", { name: "se cukta", exact: true }).getAttribute("href");
@@ -2860,23 +2860,63 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await expect(page.locator("article.definition")).toHaveCount(0);
     await page.unroute("**/api/v1/bodies/**");
   }
-  for (const retired of [false,true]) {
-    await page.route("**/api/v1/virtual-definitions/**", async route => {
-      const result = await (await route.fetch()).json();
-      result.status.eligibility = retired ? "inactive" : "unavailable";
-      result.status.reasons = retired ? [] : ["conflicted"];
-      if (!retired) result.score = result.calculation = null;
-      await route.fulfill({json:result});
-    });
+  for (const status of [404, 422]) {
+    await page.route("**/api/v1/virtual-definitions/**", route => route.fulfill({
+      status, json: { code: "view_unavailable", message: "Requested view is unavailable." },
+    }));
     await page.goto(url!);
-    await expect(page.locator("main")).toContainText(retired ? "is retired" : "in conflict");
-    await expect(page.locator("article.definition")).toHaveCount(retired ? 1 : 0);
-    if (retired) {
-      await page.locator(".judgment-details summary").click();
-      await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
-    }
-    await expect(page.locator("article button")).toHaveCount(0);
+    await expect(page.locator("main")).toContainText("Requested view is unavailable.");
     await page.unroute("**/api/v1/virtual-definitions/**");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator("article.definition")).toBeVisible();
+  }
+});
+
+test("a retired conversion shows its calculated score in both views", async ({ page, browserName }) => {
+  const { startCore, Signatory, deliver } = await import("./retire-rig.ts");
+  await startCore();
+  const author = new Signatory();
+  const word = { language: "jbo", spelling: browserName === "chromium" ? "tavla" : "tavle" };
+  const { wordId } = await import("../../../packages/core/src/index.ts");
+  const base = author.sign({
+    kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
+  }, {
+    word, language: "en", text: [[1, " talks to ", 2]],
+    frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] },
+    classification: { kind: "gismu" }, license: { expression: "CC0-1.0" },
+  });
+  const id = base.envelope.id;
+  await deliver(page, base, author.status(id, "deprecated"));
+  const path = "/definition/" + id;
+  await page.goto(path);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const url = (await page.getByRole("link", { name: "se " + word.spelling, exact: true }).getAttribute("href"))!;
+  const details = page.locator(".judgment-details");
+  for (const personal of [false, true]) {
+    if (personal) {
+      await page.goto("/trust");
+      await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+      await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+    }
+    for (const target of [url, path, "/conversion/" + word.spelling + "/se"]) {
+      await page.goto(target);
+      if (target !== path) await expect(page.locator("main")).toContainText("The base definition is retired.");
+      await expect(page.locator("article .score").first()).toHaveText("0");
+      await details.locator("summary").click();
+      await expect(details).toContainText("Direct reviewers");
+      await expect(details).not.toContainText("No judgments yet.");
+    }
+    if (!personal) {
+      await page.route("**/api/v1/virtual-definitions/**", async route => {
+        const result = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...result, score: null, calculation: null } });
+      });
+      await page.goto(url);
+      await expect(page.locator("article .score.unavailable")).toBeVisible();
+      await details.locator("summary").click();
+      await expect(details).toContainText("Score unavailable.");
+      await page.unroute("**/api/v1/virtual-definitions/**");
+    }
   }
 });
 
@@ -2901,9 +2941,9 @@ test("exact conversion stays readable without automatic spelling recognition", a
     await route.fulfill({ json: result });
   });
   await page.goto(exact);
-  await expect(page.locator("main")).toContainText("Personal scores are unavailable for this spelling.");
+  await expect(page.locator("main")).toContainText("Personal scores are unavailable for this conversion in this view and snapshot.");
   await page.locator(".judgment-details summary").click();
-  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this spelling.");
+  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this conversion in this view and snapshot.");
   await expect(page.locator("article .prose")).toContainText("and");
   await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -3101,18 +3141,440 @@ test("a language that contradicts a signed header gives a reason instead of a ca
   await expect(page.getByText("French only")).toHaveCount(0);
 });
 
-test("an inactive conversion group needs no personal calculation", async ({ page }) => {
+test("exact conversion keeps a heading and keyboard focus across loading, unavailable states and retry", async ({ page }) => {
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const seLink = page.getByRole("link", { name: "se cukta", exact: true });
+  const exactUrl = (await seLink.getAttribute("href"))!;
+
+  // Loading state (held request) has a heading immediately.
+  let seenHeld!: () => void;
+  const heldSeen = new Promise<void>((r) => (seenHeld = r));
+  let releaseHeld!: () => void;
+  const held = new Promise<void>((r) => (releaseHeld = r));
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    seenHeld();
+    await held;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await seLink.focus();
+    await page.keyboard.press("Enter");
+    await heldSeen;
+    await expect(page.locator("main h1")).toHaveText("Place conversion");
+    releaseHeld();
+    await expect(page.locator("main h1")).toHaveText("se cukta");
+  } finally {
+    releaseHeld();
+    await page.unroute("**/api/v1/virtual-definitions/**");
+  }
+
+  // Invalid link has a heading.
+  await page.goto("/virtual-definition/jvv1:bad?base=bad&conversion=se&rule=place-conversion-v1");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+
+  // Conflicted base via keyboard Enter focuses the heading instead of document.body.
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.status.eligibility = "unavailable";
+    result.status.reasons = ["conflicted"];
+    result.score = result.calculation = null;
+    await route.fulfill({ json: result });
+  });
+  await page.getByRole("link", { name: "se cukta", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main")).toContainText("in conflict");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("H1");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+
+  // Failed read / offline and keyboard Enter on "Try again" keep focus on the heading.
+  await page.route("**/api/v1/virtual-definitions/**", (route) =>
+    route.abort("internetdisconnected"),
+  );
+  await page.goto(exactUrl);
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  const retryButton = page.getByRole("button", { name: "Try again" });
+  await retryButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main h1")).toHaveText("Place conversion unavailable");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("H1");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+});
+
+test("place conversions and converted cards isolate author glosses and text in bdi", async ({ page }) => {
+  await page.goto("/");
+  const rtlGloss = "\u0648\u062c\u0647\u0629\u202eRTL";
+  const senseText = "dir\u0007bell";
+  const record = await build(page, definitionRecord, make => make(76, 3,
+    { language: "jbo", spelling: "klama" }, "en", {
+      text: [[1, " goes to ", 2, "."]],
+      frame: {
+        role: "predicate",
+        arity: { mode: "variadic", minimum: 2 },
+        tail: { from: 3, description: [["extra\u202etail"]], type_hints: [] },
+        places: [
+          { index: 1, glosses: [{ language: "en", text: "goer", sense: null }] },
+          {
+            index: 2,
+            glosses: [{ language: "ar", text: "\u0648\u062c\u0647\u0629\u202eRTL", sense: "dir\u0007bell" }],
+            defaults: [{ kind: "suggested", value: { format: "prose", language: "ar", text: "def\u202eRTL" }, condition: [], explanation: [] }],
+          },
+        ],
+      },
+    }));
+  await openConversion(page, record, "se");
+  // Check card glosses, place strip, and Places in detail on the exact conversion page.
+  await expect(page.locator(".glosses bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+  await expect(page.locator(".place-strip bdi[lang='ar']")).toHaveText(rtlGloss);
+  await expect(page.locator(".place-strip bdi[lang='en']")).toHaveText(["goer", "extra\u202etail"]);
+  await page.getByText("Places in detail", { exact: true }).click();
+  await expect(page.locator(".places-table bdi[lang='ar']")).toHaveText([rtlGloss, senseText, "def\u202eRTL"]);
+
+  // Return to base definition and check "Place conversions" disclosure uses the same isolation.
+  await page.getByRole("link", { name: "klama", exact: true }).click();
+  await page.getByText("Place conversions", { exact: true }).click();
+  const convRow = page.locator(".word-head details .body p").first();
+  await expect(convRow.locator("bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+});
+
+test("the repeated-place note reads as running text on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const record = await build(page, definitionRecord, (make) =>
+    make(77, 4, { language: "jbo", spelling: "simxu" }, "en", {
+      text: [[1, " and ", 2, " act together."]],
+      frame: {
+        role: "predicate",
+        arity: { mode: "variadic", minimum: 2 },
+        places: [{ index: 1 }, { index: 2 }],
+        tail: {
+          from: 3,
+          description: [["further members who take part in each round of the shared group activity"]],
+          type_hints: [],
+        },
+      },
+    }),
+  );
+  await openConversion(page, record, "se");
+  const note = page.locator(".place-strip > .meta");
+  const expected =
+    "places 3 and on: further members who take part in each round of the shared group activity";
+  await expect(note).toBeVisible();
+  expect(await note.textContent()).toBe(expected);
+  const { copied, lineOffset } = await note.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+
+    const prefix = element.firstElementChild!.firstChild!;
+    const description = element.querySelector("bdi")!.firstChild!;
+    const colon = prefix.textContent!.indexOf(":");
+    range.setStart(prefix, colon);
+    range.setEnd(prefix, colon + 1);
+    const colonTop = range.getBoundingClientRect().top;
+    range.setStart(description, 0);
+    range.setEnd(description, "further".length);
+    return { copied, lineOffset: Math.abs(range.getBoundingClientRect().top - colonTop) };
+  });
+  expect.soft(copied).toBe(expected);
+  expect(lineOffset).toBeLessThan(1);
+});
+
+test("exact conversion aligns site omission notice and personal failure details and retry with definition page", async ({ page }) => {
+  await page.goto("/definition/" + fixture().definitions.cukta1);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const exactUrl = (await page.getByRole("link", { name: "se cukta", exact: true }).getAttribute("href"))!;
+
+  // 1. Site view: calculation null without ranking_failure does not claim Ranking was not calculated.
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.calculation = null;
+    result.score = null;
+    delete result.ranking_failure;
+    await route.fulfill({ json: result });
+  });
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).not.toContainText("Ranking was not calculated.");
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("Score unavailable. No numeric score is assumed.");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+
+  // 2. Site view: ranking_failure on an outdated snapshot says Ranking was not calculated and offers Update this page.
+  await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.calculation = null;
+    result.score = null;
+    result.ranking_failure = "resource_unavailable";
+    await route.fulfill({ json: result });
+  });
+  await page.route("**/api/v1/manifest", async (route) => {
+    const result = await (await route.fetch()).json();
+    result.snapshot = "sha256:" + "a".repeat(64);
+    await route.fulfill({ json: result });
+  });
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).toContainText("Ranking was not calculated.");
+  await expect(page.locator(".shell-notices")).toContainText("Update this page");
+  await page.unroute("**/api/v1/virtual-definitions/**");
+  await page.unroute("**/api/v1/manifest");
+
+  // 3. Personal view: failed word read shows reason and keeps Score details, and Try again asks again.
   await page.goto("/trust");
   await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
   await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
-  await page.route("**/api/v1/words/**", async route => {
-    const word = await (await route.fetch()).json();
-    for (const status of word.virtual_statuses) status.eligibility = "inactive";
-    await route.fulfill({ json: { ...word, scores: [], layers: [], ranking_inputs: null } });
+  let wordCalls = 0;
+  await page.route("**/api/v1/words/**", async (route) => {
+    wordCalls++;
+    if (wordCalls === 1) {
+      await route.fulfill({ status: 503, json: { code: "resource_unavailable", message: "Busy" } });
+      return;
+    }
+    await route.continue();
   });
-  await page.goto("/word/se%20cukta");
-  const details = page.locator(".judgment-details").first();
-  await details.locator("summary").click();
-  await expect(details).toContainText("The base definition is retired.");
-  await expect(page.locator("main")).not.toContainText("Personal scores are unavailable");
+  await page.goto(exactUrl);
+  await expect(page.locator("main")).toContainText("The word did not load.");
+  await expect(page.locator(".judgment-details")).toHaveCount(1);
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("The word did not load.");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("article .score:not(.unavailable)")).toBeVisible();
+  expect(wordCalls).toBe(2);
+  await page.unroute("**/api/v1/words/**");
+});
+
+test("incomplete definitions say they have no rank in this view and snapshot", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const built = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const hex = () =>
+      [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const word = { language: "jbo", spelling: "dunda" };
+    const action = {
+      kind: "definition.publish",
+      word: core.wordId(word),
+      language: "en",
+      parents: [],
+      origin: "native",
+    };
+    const makeBody = (text: string) => ({
+      word,
+      language: "en",
+      text: [[text]],
+      frame: null,
+      operands: [],
+      glosses: [],
+      notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [],
+      classification: { kind: "gismu", selmaho: [] },
+      labels: [],
+      sources: [],
+      license: {
+        expression: "CC0-1.0",
+        url: null,
+        attribution: "Disposable fixture",
+      },
+      legacy: null,
+    });
+    const key1 = crypto.getRandomValues(new Uint8Array(32));
+    const key2 = crypto.getRandomValues(new Uint8Array(32));
+    const missingBody = core.createEvent(
+      key1,
+      [],
+      hex(),
+      action,
+      makeBody(`Missing body ${hex()}`),
+    );
+    const prior = core.createEvent(
+      key2,
+      [],
+      hex(),
+      action,
+      makeBody(`Missing predecessor prior ${hex()}`),
+    );
+    const missingPrevious = core.createEvent(
+      key2,
+      [prior.envelope.id],
+      hex(),
+      action,
+      makeBody(`Missing predecessor child ${hex()}`),
+    );
+    return {
+      missingBody: { envelope: missingBody.envelope, body: null },
+      missingPrevious,
+    };
+  }, corePath);
+
+  const cases = [
+    { record: built.missingBody, reason: "body_unavailable" },
+    { record: built.missingPrevious, reason: "own_history_pending" },
+  ];
+  for (const { record, reason } of cases) {
+    const posted = await page.request.post("/api/v1/events", { data: record });
+    expect(posted.ok()).toBe(true);
+    await expect
+      .poll(async () => {
+        const res = await page.request.get(
+          `/api/v1/receipts/${encodeURIComponent(record.envelope.id)}`,
+        );
+        if (!res.ok()) return null;
+        const r = await res.json();
+        return typeof r.snapshot === "string" &&
+          Array.isArray(r.reasons) &&
+          !r.reasons.includes("index_lag") &&
+          !r.reasons.includes("evaluation_pending")
+          ? r.reasons
+          : null;
+      })
+      .toContain(reason);
+  }
+
+  let baseRequests = 0;
+  let releaseBase!: () => void;
+  const heldBase = new Promise<void>((resolve) => (releaseBase = resolve));
+  await page.route("**/api/v1/ranking-base*", async (route) => {
+    baseRequests++;
+    await heldBase;
+    await route.continue().catch(() => {});
+  });
+
+  try {
+    for (const mode of ["site", "personal"] as const) {
+      if (mode === "personal") {
+        await page.goto("/trust");
+        await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+        await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+      }
+      for (const { record } of cases) {
+        await page.goto(`/definition/${encodeURIComponent(record.envelope.id)}`);
+        const details = page.locator(".judgment-details").first();
+        await details.locator("summary").click();
+        await expect(details).toContainText(
+          "This definition has no rank in this view and snapshot.",
+        );
+        await expect(details).not.toContainText("This view did not select");
+        await expect(
+          page
+            .locator("main")
+            .getByText(
+              /Personal scores are not ready|Ranking was not calculated|Retry/,
+            ),
+        ).toHaveCount(0);
+      }
+    }
+    expect(baseRequests).toBe(0);
+  } finally {
+    releaseBase();
+  }
+});
+
+test("a pinned reviewer read that comes back empty after a newer snapshot explains the omission", async ({
+  page,
+}) => {
+  let oldSnapshot = "";
+  const reviewerUrls: string[] = [];
+  let seenPinned!: () => void;
+  const pinnedSeen = new Promise<void>((resolve) => (seenPinned = resolve));
+  let releasePinned!: () => void;
+  const pinnedHeld = new Promise<void>((resolve) => (releasePinned = resolve));
+  let pinnedResponse: { status: number; scores: unknown[]; failure: unknown } | null = null;
+
+  await page.route("**/api/v1/words/**", async (route) => {
+    const url = route.request().url();
+    if (url.includes("reviewers=1")) {
+      reviewerUrls.push(url);
+      if (reviewerUrls.length === 1) {
+        seenPinned();
+        await pinnedHeld;
+        const response = await route.fetch();
+        const json = await response.json();
+        pinnedResponse = {
+          status: response.status(),
+          scores: json.scores,
+          failure: json.ranking_failure,
+        };
+        await route.fulfill({ response, json });
+        return;
+      }
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    if (!oldSnapshot && typeof json.snapshot === "string")
+      oldSnapshot = json.snapshot;
+    await route.fulfill({ response, json });
+  });
+
+  try {
+    await page.goto("/word/cukta?lang=en");
+    await settledWord(page);
+    expect(oldSnapshot).toMatch(/^sha256:/);
+    const card = page.locator(
+      `article.definition[data-key="${fixture().definitions.cukta1}"]`,
+    );
+    const details = card.locator(".judgment-details");
+    const summary = details.locator("summary");
+    const beforeSummary = await summary.innerText();
+    expect(beforeSummary).toMatch(/^\d+ reviewers?$/);
+
+    await summary.click();
+    await pinnedSeen;
+    expect(reviewerUrls).toHaveLength(1);
+    expect(new URL(reviewerUrls[0]).searchParams.get("snapshot")).toBe(
+      oldSnapshot,
+    );
+
+    const advance = await page.evaluate(async (path) => {
+      const core = await import(path);
+      await core.initializeCore();
+      const hex = (bytes: number) =>
+        [...crypto.getRandomValues(new Uint8Array(bytes))]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+      return core.createEvent(
+        crypto.getRandomValues(new Uint8Array(32)),
+        [],
+        hex(16),
+        { kind: "judgment.set", target: `jve1:${hex(32)}`, value: "bless" },
+        null,
+      );
+    }, corePath);
+    const posted = await page.request.post("/api/v1/events", { data: advance });
+    expect(posted.ok()).toBe(true);
+    await expect
+      .poll(async () => {
+        const res = await page.request.get("/api/v1/manifest");
+        if (!res.ok()) return "";
+        return (await res.json()).snapshot ?? "";
+      })
+      .not.toBe(oldSnapshot);
+
+    releasePinned();
+    await expect(details).toContainText(
+      "Reviewer details are unavailable for this result.",
+    );
+    expect(pinnedResponse).toEqual({ status: 200, scores: [], failure: undefined });
+    await expect(details).not.toContainText(
+      "This server does not supply reviewer details.",
+    );
+    await expect(details).not.toContainText(omission);
+    await expect(summary).toHaveText(beforeSummary);
+    await expect(details.locator("dl")).toBeVisible();
+    expect(reviewerUrls).toHaveLength(1);
+  } finally {
+    releasePinned();
+  }
 });

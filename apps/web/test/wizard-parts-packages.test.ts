@@ -135,6 +135,7 @@ test("P5 [F]: fixture package with case-distinct pair cukta and Cukta adds each 
     const { newDraft } = await import(String("/src/model/draft.ts"));
     const store = new LocalStore();
     const mkRow = (ev: string, spelling: string, rafsi: string) => ({
+      search_status: "active",
       event: "jve1:" + ev.repeat(64),
       word: { language: "jbo", spelling },
       language: "en",
@@ -153,7 +154,8 @@ test("P5 [F]: fixture package with case-distinct pair cukta and Cukta adds each 
       searchMode: "local",
     });
     await store.put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [mkRow("1", "cukta", "cku"), mkRow("2", "Cukta", "cuk")],
     });
@@ -735,6 +737,7 @@ test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without st
             ? ["zba", ...pool.filter((r) => r !== "zba").slice(0, 63)]
             : pool.slice(0, 64);
       return {
+        search_status: "active",
         event: "jve1:" + (idx + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling },
         language: "en",
@@ -755,7 +758,8 @@ test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without st
       searchMode: "local",
     });
     await store.put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "c".repeat(64),
       entries,
     });
@@ -1225,7 +1229,8 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     await tab2.evaluate(async (ch) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       await new LocalStore().put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + ch.repeat(64),
         entries: [],
       });

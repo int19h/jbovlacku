@@ -656,7 +656,7 @@ test("SQL proposals load into the service and serve French and Russian definitio
         entries.some(
           (entry) =>
             entry.event === definition.envelope.id &&
-            entry.language === language,
+            entry.spelling === word.spelling,
         ),
       );
     }

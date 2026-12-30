@@ -37,6 +37,7 @@ import type {
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
+import type { PersonalScoresNote, ViewScores } from "./localview.ts";
 import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
@@ -83,6 +84,14 @@ export interface DefinitionBlockOptions {
    */
   resolveAuthor?: boolean;
 }
+export function glossNodes(gloss: Place["glosses"][number]): Node[] {
+  const nodes: Node[] = [el("bdi", { lang: gloss.language, text: shownValue(gloss.text) })];
+  if (gloss.sense !== null)
+    nodes.push(...(gloss.sense.trim()
+      ? [text(" ("), el("bdi", { lang: gloss.language, text: gloss.sense }), text(")")]
+      : [text(` ${shownValue(gloss.sense)}`)]));
+  return nodes;
+}
 export function placeGloss(place: Place, language: string): string | null {
   const gloss =
     place.glosses.find((g) => g.language === language) ?? place.glosses[0];
@@ -101,7 +110,8 @@ export function placeStrip(
   const strip = el("div", { class: "place-strip", id: `${prefix}strip` });
   let missing = false;
   for (const place of frame.places) {
-    const label = placeGloss(place, body.language);
+    const gloss = place.glosses.find((g) => g.language === body.language) ?? place.glosses[0];
+    const label = gloss ? shownValue(gloss.text) : plainText(place.description).trim() || null;
     if (!label) missing = true;
     const item = el("span", { id: `${prefix}${place.index}` });
     const marker = el("span", {
@@ -112,17 +122,17 @@ export function placeStrip(
     item.append(
       marker,
       el("span", { class: "sr", text: `place ${place.index}: ` }),
-      text(label ?? "no description", label ? "" : "meta"),
+      label ? el("bdi", { lang: gloss?.language ?? body.language, text: label }) : text("no description", "meta"),
     );
     strip.append(item);
   }
-  if (frame.arity.mode === "variadic" && frame.tail)
-    strip.append(
-      el("span", {
-        class: "meta",
-        text: `places ${frame.tail.from} and on: ${plainText(frame.tail.description) || "repeated"}`,
-      }),
-    );
+  if (frame.arity.mode === "variadic" && frame.tail) {
+    const tail = plainText(frame.tail.description);
+    strip.append(el("p", { class: "meta" },
+      text(`places ${frame.tail.from} and on: `),
+      tail ? el("bdi", { lang: body.language, text: tail }) : text("repeated"),
+    ));
+  }
   if (!frame.places.length && frame.arity.mode === "context")
     strip.append(text("places depend on context", "meta"));
   if (
@@ -202,12 +212,10 @@ export function sourceDisclosureBody(
     );
   }
   if (body) {
-    nodes.push(
-      p(
-        `Rights: ${body.license.expression}${body.license.attribution ? ` · ${body.license.attribution}` : ""}`,
-        "small",
-      ),
-    );
+    const rights = el("p", { class: "small" }, text(`Rights: ${body.license.expression}`));
+    if (body.license.attribution)
+      rights.append(text(" · "), el("bdi", { text: shownValue(body.license.attribution) }));
+    nodes.push(rights);
     if (body.license.url)
       nodes.push(
         el(
@@ -257,7 +265,7 @@ function sourceNodes(source: SourceReference): Node[] {
       }),
     );
   if (source.locator !== null)
-    nodes.push(text(` · ${shownValue(source.locator)}`));
+    nodes.push(text(" · "), el("bdi", { text: shownValue(source.locator) }));
   return nodes;
 }
 export function historyBody(
@@ -438,6 +446,20 @@ export function updateDefinitionScore(
 ) {
   slots.get(block)?.update(patch);
 }
+export function applyPersonalScore(
+  block: HTMLElement,
+  id: string,
+  settled: ViewScores,
+  note: PersonalScoresNote,
+  setReason: (reason: string | undefined) => void,
+) {
+  const score = settled.scores.find((s) => s.target === id) ?? null;
+  const unavailable = settled.calculation === null || settled.unavailable_scores.includes(id) || !score;
+  setReason(settled.reason ?? undefined);
+  updateDefinitionScore(block, { score, unavailable, calculation: settled.calculation });
+  if (settled.reason !== null) note.showUnavailable(settled.reason, settled.retry);
+  else note.settle(!unavailable);
+}
 export function definitionBlock(
   app: App,
   record: LoadedRecord<DefinitionBody>,
@@ -478,12 +500,7 @@ export function definitionBlock(
       const glosses = el("p", { class: "glosses" });
       for (const [index, gloss] of body.glosses.entries()) {
         if (index) glosses.append(text(", "));
-        glosses.append(
-          el("bdi", {
-            text: shownValue(gloss.text) + senseSuffix(gloss.sense),
-            lang: gloss.language,
-          }),
-        );
+        glosses.append(...glossNodes(gloss));
         if (options.preview && gloss.language !== body.language)
           glosses.append(text(` · ${gloss.language}`, "meta"));
       }
@@ -636,8 +653,10 @@ export function definitionBlock(
               "p",
               { class: "small" },
               el("code", { text: operand.id }),
+              text(" "),
+              el("bdi", { text: shownValue(operand.category) }),
               text(
-                ` ${shownValue(operand.category)}, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
+                `, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
               ),
               renderRichText(operand.description, {
                 paragraph: "span",
@@ -785,8 +804,7 @@ export function placeTable(body: ConvertedContent, prefix: string, swapped?: num
         el(
           "p",
           { style: "margin:0" },
-          el("bdi", { lang: gloss.language, text: shownValue(gloss.text) }),
-          text(senseSuffix(gloss.sense)),
+          ...glossNodes(gloss),
           text(` · ${gloss.language}`),
         ),
       );
@@ -809,12 +827,11 @@ export function placeTable(body: ConvertedContent, prefix: string, swapped?: num
         third.append(rich(derivation.explanation, false));
     }
     for (const d of place.defaults) {
-      third.append(
-        p(
-          `${d.kind} default: ${shownValue(d.value.text)}${d.value.format === "prose" ? ` (${d.value.language})` : ""}`,
-          "small",
-        ),
-      );
+      third.append(el("p", { class: "small" },
+        text(`${d.kind} default: `),
+        el("bdi", { lang: d.value.format === "prose" ? d.value.language : "jbo", text: shownValue(d.value.text) }),
+        d.value.format === "prose" ? text(` (${d.value.language})`) : null,
+      ));
       if (countNodes(d.condition)) third.append(rich(d.condition));
       if (countNodes(d.explanation)) third.append(rich(d.explanation));
     }

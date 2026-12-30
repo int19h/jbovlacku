@@ -107,7 +107,7 @@ const definition = "jve1:" + "b".repeat(64);
 // Deliberately compete with the author's cku choice. Cache order cannot replace it.
 const cached = {
   snapshot: "sha256:" + "a".repeat(64),
-  version: 2,
+  version: 3, search_view:"jve1:"+"9".repeat(64),
   entries: [
     "cukte",
     "cukta",
@@ -142,6 +142,7 @@ const cached = {
           )[spelling],
     ],
     rafsi_complete: true,
+          search_status:"active",
     attribution: null,
   })),
 } as CachedPackage;

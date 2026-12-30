@@ -2551,3 +2551,39 @@ test("an open score for missing text keeps Clear focused when the ranking arrive
   await expect(details).not.toContainText("Personal scores are not ready yet.");
   await expect(clear).toBeFocused();
 });
+
+test("an open score redraw moves focus from a removed Trust link to the summary without scrolling", async ({
+  page,
+  request,
+}) => {
+  const id = fixture().definitions.cukta1;
+  await page.setViewportSize({ width: 390, height: 700 });
+  const release = await heldPersonal(page);
+  const envelope = await (
+    await request.get(`/api/v1/events/${encodeURIComponent(id)}`)
+  ).json();
+  await page.route(
+    `**/api/v1/bodies/${encodeURIComponent(envelope.header.content.hash)}*`,
+    (route) =>
+      route.fulfill({
+        status: 404,
+        json: { code: "missing", message: "Missing body" },
+      }),
+  );
+  await page.goto(`/definition/${encodeURIComponent(id)}`);
+  const details = page.locator(".judgment-details");
+  const summary = details.locator("summary");
+  await summary.click({ timeout: 10000 });
+  const trustLink = details.getByRole("link", {
+    name: "Open the Trust page",
+    exact: true,
+  });
+  await expect(trustLink).toBeVisible();
+  await trustLink.focus();
+  await expect(trustLink).toBeFocused();
+  const before = await page.evaluate(() => window.scrollY);
+  release();
+  await expect(details.locator("dl")).toBeVisible();
+  await expect(summary).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});
