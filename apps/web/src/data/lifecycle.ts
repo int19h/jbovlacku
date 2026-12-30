@@ -35,6 +35,7 @@ import {
 import {
   describeTransport,
   bumpOwnLoad,
+  ownLoadConflict,
   ownLoadKey,
   type KeyBackup,
   type LocalStore,
@@ -632,8 +633,8 @@ export async function queueHandover(
         if (--remaining) return;
         if (discarded.some((request) => request.result))
           return stop(DISCARDED_PREDECESSOR);
-        const conflict = store.ownSigningConflict(old.identity, oldLoad.result, options.expectedRevision) ??
-          store.ownSigningConflict(successor.identity, successorLoad.result);
+        const conflict = ownLoadConflict(oldLoad.result, options.expectedRevision) ??
+          ownLoadConflict(successorLoad.result);
         if (conflict) return stop(conflict);
         const [
           selected,
@@ -762,8 +763,8 @@ export async function queueRecoveryAcceptance(
     for (const read of reads)
       read.onsuccess = () => {
         if (--remaining) return;
-        const conflict = store.ownSigningConflict(old.identity, oldLoad.result, expectedRevision) ??
-          store.ownSigningConflict(successor.identity, successorLoad.result, successorRevision);
+        const conflict = ownLoadConflict(oldLoad.result, expectedRevision) ??
+          ownLoadConflict(successorLoad.result, successorRevision);
         if (
           conflict ||
           (reads[0].result as KeyBackup | undefined)?.identity !==
@@ -847,7 +848,7 @@ export async function queueCompromise(
     let remaining = 3 + discarded.length;
     const proceed = () => {
       if (--remaining) return;
-      const conflict = store.ownSigningConflict(item.identity, load.result, expectedRevision);
+      const conflict = ownLoadConflict(load.result, expectedRevision);
       if (conflict) {
         failure = new LifecycleConflictError(conflict);
         return abort();

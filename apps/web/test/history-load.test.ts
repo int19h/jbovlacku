@@ -887,7 +887,8 @@ test("a resumed load checks fresh heads even when its saved pages close the prev
   expect(heads).toBe(2);
 });
 
-for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap"]) {
+for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap",
+  "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record"]) {
   test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
     await openHarness(page);
     const result = await page.evaluate(async ({ corePath, scenario }) => {
@@ -911,10 +912,17 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       });
       let notice: any;
       const own = new OwnState(store, session(store), () => false, (status: unknown) => { notice = status; });
+      let fallback = false;
       const sign = (store: any, offline: boolean) =>
         new Signer(session(store), {
           holdAutomatic() { return { saved() {}, release() {} }; },
-        }, () => offline, offline ? undefined : own)
+        }, () => offline, offline ? undefined : {
+          invalidate: () => own.invalidate(),
+          load: (identity: string, options: { offline?: boolean; registers?: boolean }) => {
+            fallback ||= !!options.offline;
+            return own.load(identity, options);
+          },
+        })
           .sign([{ action: action("3"), body: null }], [])
           .then(() => true, () => false);
       const pin = (n: string) => "sha256:" + n.repeat(64);
@@ -925,13 +933,16 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       let down = false;
       let hold: ((signal: AbortSignal) => Promise<Response>) | undefined;
       let heads: string[] = [];
+      let requests = 0;
       window.fetch = async (input, options) => {
+        requests++;
         const url = new URL(String(input), location.origin);
         const snapshot = url.searchParams.get("snapshot") ?? latest;
         const rows = versions.get(snapshot)!;
         if (down) return fault();
         if (url.pathname.includes("/identity-heads/")) {
           heads.push(snapshot);
+          if (scenario.startsWith("first read") && heads.length > 1) return fault();
           return Response.json({ identity, snapshot, next: null, heads: [rows.at(-1).id] });
         }
         if (hold) return hold(options!.signal!);
@@ -953,8 +964,45 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         set("3", scenario.endsWith("found") ? [a, b] : [b]);
         return { before, after: await read(), heads, notice };
       }
+      if (scenario.startsWith("first read")) {
+        if (scenario.endsWith("with subscriber"))
+          own.subscribe(() => { void own.registers(); });
+        const registers = await own.registers();
+        return { requests, absent: !!registers?.complete && !registers.judgments.has(action("2").target) };
+      }
       await own.registers();
       set("2", [a, b]);
+      if (scenario === "saved page record") {
+        const c = core.createEvent(seed, [b.id], "3".repeat(32), action("3"), null).envelope;
+        set("3", [a, b, c]);
+        const save = store.saveOwnLoad.bind(store);
+        let rewrites = 0;
+        store.saveOwnLoad = async (...args: any[]) => {
+          rewrites += args[3].filter((record: any) => record.id === a.id).length;
+          return save(...args);
+        };
+        return { success: await read(), rewrites };
+      }
+      if (scenario === "complete elsewhere" || scenario === "cancel after commit") {
+        const controller = new AbortController();
+        if (scenario === "cancel after commit") {
+          const save = store.saveOwnLoad.bind(store);
+          store.saveOwnLoad = async (...args: any[]) => {
+            const committed = await save(...args);
+            if (args[4]?.includes(b.id)) controller.abort();
+            return committed;
+          };
+        } else hold = async () => fault();
+        const completed = await read(controller.signal);
+        if (scenario === "complete elsewhere") {
+          hold = undefined;
+          const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+          await loadOwnHistory(new LocalStore(scenario), identity);
+        }
+        down = true;
+        const saved = await store.get("heads", identity);
+        return { completed, saved, expected: [b.id], signed: await sign(store, true) };
+      }
       if (scenario === "conflict" || scenario === "quota") {
         const save = store.saveOwnLoad.bind(store);
         const put = IDBObjectStore.prototype.put;
@@ -974,7 +1022,13 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         const signed = await sign(store, false);
         IDBObjectStore.prototype.put = put;
         store.saveOwnLoad = save;
-        return { competing, signed, later: await sign(store, false) };
+        if (scenario !== "quota") return { competing, signed, fallback };
+        const later = await sign(store, true);
+        const [item] = await store.list("outbox");
+        down = false;
+        const history = await own.load(identity, { signal: new AbortController().signal });
+        return { signed, fallback, later, joined: history.frontier,
+          expected: [b.id, item?.id].sort() };
       }
       if (scenario.startsWith("cached")) {
         let updates = 0;
@@ -1009,8 +1063,16 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       await readSecond;
       return { calls, whileSecond, notice };
     }, { corePath, scenario });
-    if (scenario === "conflict" || scenario === "quota")
-      expect(result).toMatchObject({ competing: true, signed: false, later: false });
+    if (scenario === "conflict")
+      expect(result).toMatchObject({ competing: true, signed: false, fallback: false });
+    else if (scenario === "quota")
+      expect(result).toMatchObject({ signed: false, fallback: false, later: true, joined: result.expected });
+    else if (scenario.startsWith("first read"))
+      expect(result).toMatchObject({ requests: 2, absent: true });
+    else if (scenario === "complete elsewhere" || scenario === "cancel after commit")
+      expect(result).toMatchObject({ completed: false, saved: result.expected, signed: true });
+    else if (scenario === "saved page record")
+      expect(result).toMatchObject({ success: true, rewrites: 0 });
     else if (scenario.startsWith("missing"))
       expect(result).toMatchObject({ before: false, after: scenario.endsWith("found"), heads: ["sha256:" + "3".repeat(64)] });
     else if (scenario.startsWith("cached")) {

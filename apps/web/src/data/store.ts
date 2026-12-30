@@ -14,14 +14,6 @@ import type { Draft } from "../model/draft.ts";
 
 export const ownCheckVersion = 1;
 export type CheckedOwn = Envelope & { ownCheck?: { version: number; valid: boolean } };
-const learnedHeads = new WeakMap<LocalStore, Map<string, Set<string>>>();
-export function learnedOwnHeads(store: LocalStore, identity: string): Set<string> {
-  let keys = learnedHeads.get(store);
-  if (!keys) learnedHeads.set(store, keys = new Map());
-  let heads = keys.get(identity);
-  if (!heads) keys.set(identity, heads = new Set());
-  return heads;
-}
 export interface OwnCapture {
   peer: string;
   snapshot: string | null;
@@ -38,7 +30,7 @@ export interface OwnLoad {
 export const ownLoadKey = (identity: string) => `own-load:${identity}`;
 export const OWN_WAIT = "Finish loading your signing history before signing. Retry the history read.";
 export class OwnHistoryChanged extends Error {}
-function ownLoadConflict(state: OwnLoad | undefined, revision?: string | null) {
+export function ownLoadConflict(state: OwnLoad | undefined, revision?: string | null) {
   if (state?.pending) return OWN_WAIT;
   if (revision !== undefined && (state?.revision ?? null) !== revision)
     return "Your signing history changed in this browser. Nothing was saved or sent.";
@@ -1230,7 +1222,7 @@ export class LocalStore {
         }
         const current: string[] = request.result ?? [];
         const load: OwnLoad = ownLoad.result ?? {};
-        const conflict = this.ownSigningConflict(identity, load, expectedRevision);
+        const conflict = ownLoadConflict(load, expectedRevision);
         if (conflict) {
           failure = new Error(conflict);
           return abort();
@@ -1317,13 +1309,9 @@ export class LocalStore {
   /** Called after verified server evidence restores a discarded own record. */
   onOwnRediscovery: ((identity: string) => void) | null = null;
 
-  ownSigningConflict(identity: string, state: OwnLoad | undefined, revision?: string | null) {
-    return learnedOwnHeads(this, identity).size ? OWN_WAIT : ownLoadConflict(state, revision);
-  }
-
   async requireOwnRevision(identity: string, revision?: string | null) {
     const state = await this.get<OwnLoad>("keys", ownLoadKey(identity));
-    const conflict = this.ownSigningConflict(identity, state, revision);
+    const conflict = ownLoadConflict(state, revision);
     if (conflict) throw new OwnHistoryChanged(conflict);
   }
 

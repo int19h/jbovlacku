@@ -10,6 +10,7 @@ import {
   loadOwnHistory,
   trustRows,
   trustSubjects,
+  OwnHistoryInterrupted,
   type OwnHistory,
   type OwnRegisters,
   type TrustRow,
@@ -125,16 +126,16 @@ export class OwnState {
   }
   private read(identity: string, offline = this.offline()): OwnRead {
     const load = (offline: boolean) =>
-      this.load(identity, { offline, registers: true });
+      this.load(identity, { offline, registers: true }, read);
     const read: OwnRead = {
-      history: load(offline).then(
+      history: Promise.resolve().then(() => load(offline)).then(
         (history) => {
           read.onePage = !offline && !history.complete;
           return history;
         },
-        () => {
+        (error) => {
           read.onePage = true;
-          return offline ? null : load(true).catch(() => null);
+          return offline || error instanceof OwnHistoryInterrupted ? null : load(true).catch(() => null);
         },
       ),
       onePage: false,
@@ -145,13 +146,13 @@ export class OwnState {
   private loadStatus: OwnProgress | null = null;
   private loaded = 0;
   private loading: { registers?: boolean; result: Promise<OwnHistory> } | null = null;
-  private showProgress(status: OwnProgress | null) {
+  private showProgress(status: OwnProgress | null, owner?: OwnRead) {
     const wasBlocked = this.loadStatus?.saved !== undefined;
     this.loadStatus = status;
     this.progress?.(status);
-    if (wasBlocked !== (status?.saved !== undefined)) this.invalidate();
+    if (wasBlocked !== (status?.saved !== undefined)) this.invalidate({}, owner);
   }
-  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }) {
+  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }, owner?: OwnRead) {
     const current = identity === this.session.identity;
     const reads = this.reads;
     const visible = () => current && reads === this.reads;
@@ -164,12 +165,12 @@ export class OwnState {
       progress: (saved) => {
         if (!visible()) return;
         if (share) this.loading = { registers: options.registers, result };
-        this.showProgress({ saved });
+        this.showProgress({ saved }, owner);
       },
     }).then((history) => {
       if (visible() && !options.offline) {
         this.loaded++;
-        this.showProgress(null);
+        this.showProgress(null, owner);
       } else if (visible() && history.pending && this.offline() && !reads.size)
         this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });
       return history;
@@ -250,8 +251,8 @@ export class OwnState {
     if (this.cache?.onePage) this.cache = null;
   }
   /** Reads the history again, for a change of the saved records. */
-  invalidate(change: OwnChange = {}) {
-    this.cache = null;
+  invalidate(change: OwnChange = {}, keep?: OwnRead) {
+    if (this.cache !== keep) this.cache = null;
     for (const listener of [...this.listeners])
       notifyListener(listener, change);
   }

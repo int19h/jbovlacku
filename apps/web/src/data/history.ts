@@ -18,7 +18,6 @@ import {
 } from "./api.ts";
 import {
   checkOwnRecord,
-  learnedOwnHeads,
   ownCheckVersion,
   ownLoadKey,
   OwnHistoryChanged,
@@ -102,17 +101,26 @@ function timed<T>(read: Promise<T>, signal = storageSignal()): Promise<T> {
   });
 }
 
+/** This read learned something new, so its caller cannot use an offline fallback. */
+export class OwnHistoryInterrupted extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    if (cause instanceof Error) this.name = cause.name;
+  }
+}
+
 export async function loadOwnHistory(
   store: LocalStore,
   identity: string,
   options: HistoryOptions = {},
 ): Promise<OwnHistory> {
   const seen = new Set<string>();
+  const learned = new Set<string>();
   for (;;) {
     try {
-      return await readOwnHistory(store, identity, options, seen);
+      return await readOwnHistory(store, identity, options, seen, learned);
     } catch (error) {
-      if (!(error instanceof OwnHistoryChanged)) throw error;
+      if (!(error instanceof OwnHistoryChanged)) throw learned.size ? new OwnHistoryInterrupted(error) : error;
       options.signal?.throwIfAborted();
     }
   }
@@ -122,6 +130,7 @@ async function readOwnHistory(
   identity: string,
   options: HistoryOptions,
   seen: Set<string>,
+  learned: Set<string>,
 ): Promise<OwnHistory> {
   const readState = () => timed(store.get<OwnLoad>("keys", ownLoadKey(identity)), storageSignal(options.signal));
   let state = (await readState()) ?? {};
@@ -143,7 +152,6 @@ async function readOwnHistory(
   const verified = new Map<string, Envelope>();
   const invalidActions = new Set<string>();
   const unmarked = new Map<string, CheckedOwn>();
-  const learned = learnedOwnHeads(store, identity);
   const add = ({ ownCheck, ...envelope }: CheckedOwn) => {
     track(envelope.id);
     verified.set(envelope.id, envelope);
@@ -185,11 +193,10 @@ async function readOwnHistory(
   const request = { signal: options.signal, timeoutMs: REQUEST_MS };
   let { missing, frontier } = walk(state.pending?.observed ?? []);
   let snapshot: string | null = null;
-  let complete = !state.pending && !learned.size && missing.length === 0 &&
+  let complete = !state.pending && missing.length === 0 &&
     (!options.offline || !!state.complete || remembered.length > 0);
   if (!options.offline) {
     const fresh = !state.pending;
-    if (!fresh || learned.size) options.progress?.(verified.size);
     let capture: OwnCapture = state.pending ?? {
       peer: home, snapshot: null, after: null, observed: [], capturedAt: Date.now(),
     };
@@ -201,6 +208,7 @@ async function readOwnHistory(
     let lastCaptureSize = verified.size;
     let resumed = !fresh && capture.snapshot !== null;
     if ([...learned].some((id) => !capture.observed.includes(id))) await save(capture);
+    if (state.pending) options.progress?.(verified.size);
     const saveRecords = async (records: CheckedOwn[], after = capture.after) => {
       capture = { ...capture, after };
       await save(capture, records);
@@ -250,12 +258,13 @@ async function readOwnHistory(
           }
           if (page.next !== null && (!page.heads.length || page.next !== last))
             throw new Error("Own-history pagination did not advance to its last returned head.");
-          const unknown = page.heads.filter((id) => !verified.has(id));
-          for (const id of unknown) learned.add(id);
+          for (const id of page.heads) if (!verified.has(id)) learned.add(id);
           capture = { ...capture, snapshot: page.snapshot, headAfter: page.next };
-          if (unknown.length) options.progress?.(verified.size);
           for (const id of page.heads) track(id);
-          if (state.pending || learned.size || missing.length) await save(capture);
+          if (state.pending || learned.size || missing.length) {
+            await save(capture);
+            options.progress?.(verified.size);
+          }
         }
         ({ missing, frontier } = walk(capture.observed));
         if (mayUseWarmHead && missing.length === 1) {
@@ -275,7 +284,7 @@ async function readOwnHistory(
           for (const record of page.envelopes) {
             track(record.id);
             const old = verified.get(record.id);
-            if (old && JSON.stringify(old) === JSON.stringify(record)) continue;
+            if (old && old.signature === record.signature) continue;
             records.push(checkOwnRecord(identity, record));
           }
           await saveRecords(records, page.next ?? page.envelopes.at(-1)?.id ?? after);
@@ -312,7 +321,7 @@ async function readOwnHistory(
   }
   if (frontier.length > 64)
     throw new Error("Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.");
-  const pending = !!state.pending || (!!options.offline && learned.size > 0);
+  const pending = !!state.pending;
   const currentComplete = complete;
   const inherited = new Map<string, string>();
   if (options.registers && !pending) {
@@ -460,9 +469,7 @@ async function readOwnHistory(
         await timed(store.put("meta", key, proved));
     }
   }
-  if ((await readState())?.revision !== state.revision ||
-      (!pending && [...learned].some((id) => !verified.has(id)))) throw new OwnHistoryChanged();
-  if (!options.offline) learned.clear();
+  if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
   return {
     identity, snapshot, frontier, storedHeads,
     events: verified, inherited, invalidActions, complete, currentComplete, pending,
