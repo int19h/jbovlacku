@@ -1066,6 +1066,7 @@ test("only a retained parent hint gives the reassurance for repeated places", ()
 
 test("source stems stay private through draft reload, export, publication, and Revise", () => {
   const row = {
+    id: "english",
     language: "en",
     name: "English",
     word: "running",
@@ -1074,6 +1075,7 @@ test("source stems stay private through draft reload, export, publication, and R
     ipa: "rʌn",
     input: "ran",
     weight: null,
+    aiNoteGroup: [],
   };
   const formation = manualFormation([row], "A manual root.")!;
   assert.deepEqual(formation.sources[0], {
@@ -1093,11 +1095,7 @@ test("source stems stay private through draft reload, export, publication, and R
     gismu: { ...newGismuState(), rows: [row] },
   });
   const restored = normalizeDraft(JSON.parse(JSON.stringify(draft)));
-  assert.equal(typeof restored.gismu!.rows[0].id, "string");
-  assert.deepEqual(restored.gismu!.rows[0], {
-    ...row,
-    id: restored.gismu!.rows[0].id,
-  });
+  assert.deepEqual(restored.gismu!.rows[0], row);
   const before = structuredClone(restored);
 
   const built = draftToBody(restored);
@@ -2942,8 +2940,6 @@ test("accepted sources keep supplementary note bytes and private stems through p
   assert.equal(row.word_ipa, "ˈrʌnɪŋ");
   assert.equal(row.stem, "run");
   assert.equal(row.ipa, "rʌn");
-  assert.equal(row.sense, " sense line 1\n\nNote: part of the sense  ");
-  assert.equal(row.note, " note line 1\n\nSense: part of the note  ");
   const expected = [["Manual evidence."], ...notes];
   assert.deepEqual(row.notes, expected);
   assert.deepEqual(
@@ -2975,8 +2971,6 @@ test("accepted sources keep supplementary note bytes and private stems through p
   applySource(draft, "english", {
     proposals: [{ path: "/formation/sources", value: [{ notes: [] }] }],
   } as Suggestion);
-  assert.equal(row.sense, "");
-  assert.equal(row.note, "");
   assert.deepEqual(row.notes, [["Manual evidence."]]);
   for (const kind of ["direct", "merged", "distributed", "functional"])
     assert.equal(mappingKind([[`${kind}: A reason.`]]), kind);

@@ -101,7 +101,6 @@ function presetRows(
     return kept.map((row) => ({
       ...row,
       typed: undefined,
-      id: row.id ?? sourceRowId(),
       name: language.name,
       weight: {
         numerator: String(language.numerator),
@@ -846,8 +845,6 @@ export async function gismuPage(
         );
         notes.input.addEventListener("input", () => {
           editSourceNotes(row, notes.input.value);
-          row.sense = "";
-          row.note = "";
           row.notesStale = false;
           staleNotes.hidden = true;
           saveSources();
@@ -859,8 +856,6 @@ export async function gismuPage(
             "Drop source notes",
             () => {
               editSourceNotes(row, []);
-              row.sense = "";
-              row.note = "";
               row.notesStale = false;
               notesEditing.delete(sourceKey);
               saveSources();

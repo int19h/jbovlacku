@@ -165,83 +165,58 @@ async function suggest(page: Page, name = "Suggest source for English") {
   ).toBeVisible();
 }
 
-for (const earlierAi of [false, true])
-  test(`preset changes use the live row for preview and ${earlierAi ? "selected" : "empty"} earlier AI ownership`, async ({
-    page,
-  }) => {
-    await mock(page);
-    const legacy: Record<string, unknown> = row();
-    delete legacy.aiNoteGroup;
-    await seed(page, { gismu: builder([legacy], "cll-1995") });
-    await page.getByLabel("Weights", { exact: true }).selectOption("cll-1987");
-    await page
-      .getByLabel("Native word for English", { exact: true })
-      .fill("volume");
-    await typeRichText(
-      page.getByLabel("Source notes for English", { exact: true }),
-      "Current author note",
-    );
-    await suggest(page);
-    const panel = page.getByRole("region", {
-      name: "Suggest source for English suggestion",
-    });
-    await expect(
-      panel
-        .locator(".ai-source-preview tr")
-        .filter({
-          has: page.getByRole("rowheader", { name: "Word", exact: true }),
-        })
-        .locator("td")
-        .first(),
-    ).toHaveText("volume");
-    await expect(
-      panel.getByRole("checkbox", {
-        name: "Earlier AI paragraph 1: Current author note",
-      }),
-    ).toBeVisible();
-    if (earlierAi) {
-      await panel
-        .getByRole("checkbox", {
-          name: "Earlier AI paragraph 1: Current author note",
-        })
-        .check();
-      await panel
-        .getByRole("button", {
-          name: "Use the selected earlier AI notes",
-          exact: true,
-        })
-        .click();
-    } else {
-      await panel
-        .getByRole("button", { name: "No earlier AI notes", exact: true })
-        .click();
-    }
-    await expect(panel).not.toContainText(
-      "The draft changed while this suggestion was made.",
-    );
-    await expect(
-      panel.getByRole("checkbox", {
-        name: "I reviewed the newer fields and want to replace them",
-      }),
-    ).toHaveCount(0);
-    await expect(
-      panel.getByRole("button", { name: "Use this", exact: true }),
-    ).toBeEnabled();
-    await panel.getByRole("button", { name: "Use this", exact: true }).click();
-    await expect
-      .poll(
-        async () =>
-          (await stored(page)).gismu.rows.find(
-            (r: any) => r.id === "retained-english",
-          ).word,
-      )
-      .toBe("tome");
-    const accepted = (await stored(page)).gismu.rows.find(
-      (r: any) => r.id === "retained-english",
-    );
-    expect(accepted.aiNoteGroup).toEqual([]);
-    expect(accepted.notes).toEqual(earlierAi ? [] : [["Current author note"]]);
+test("preset changes use the live row for preview and keep authored notes", async ({
+  page,
+}) => {
+  await mock(page);
+  await seed(page, { gismu: builder([row()], "cll-1995") });
+  await page.getByLabel("Weights", { exact: true }).selectOption("cll-1987");
+  await page
+    .getByLabel("Native word for English", { exact: true })
+    .fill("volume");
+  await typeRichText(
+    page.getByLabel("Source notes for English", { exact: true }),
+    "Current author note",
+  );
+  await suggest(page);
+  const panel = page.getByRole("region", {
+    name: "Suggest source for English suggestion",
   });
+  await expect(
+    panel
+      .locator(".ai-source-preview tr")
+      .filter({
+        has: page.getByRole("rowheader", { name: "Word", exact: true }),
+      })
+      .locator("td")
+      .first(),
+  ).toHaveText("volume");
+  await expect(panel).not.toContainText(
+    "The draft changed while this suggestion was made.",
+  );
+  await expect(
+    panel.getByRole("checkbox", {
+      name: "I reviewed the newer fields and want to replace them",
+    }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Use this", exact: true }),
+  ).toBeEnabled();
+  await panel.getByRole("button", { name: "Use this", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        (await stored(page)).gismu.rows.find(
+          (r: any) => r.id === "retained-english",
+        ).word,
+    )
+    .toBe("tome");
+  const accepted = (await stored(page)).gismu.rows.find(
+    (r: any) => r.id === "retained-english",
+  );
+  expect(accepted.aiNoteGroup).toEqual([]);
+  expect(accepted.notes).toEqual([["Current author note"]]);
+});
 
 test("retained fields wait for Keep or Clear and Letters report review before missing input", async ({
   page,

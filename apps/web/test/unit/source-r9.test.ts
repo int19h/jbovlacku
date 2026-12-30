@@ -14,7 +14,6 @@ import {
   manualFormation,
   newGismuState,
   resolveSourceReview,
-  setSourceAiNoteGroup,
   sourceReviewMarks,
   type GismuRowState,
   type SourceReview,
@@ -189,7 +188,7 @@ test("partial undo drops moved stale note marks and Keep cannot overwrite Tail",
   const draft = example();
   const row = draft.gismu!.rows[0];
   row.notes = [["Note: AI0"], ["Author note"], ["Tail"]];
-  setSourceAiNoteGroup(row, [0]);
+  row.aiNoteGroup = [{ index: 0, paragraph: row.notes![0] }];
   const record = accept(draft, {
     word: "tome",
     notes: [["Sense: AI1"], ["Note: AI2"]],
@@ -318,7 +317,7 @@ for (const action of ["keep", "clear"] as const) {
     const draft = example();
     const row = draft.gismu!.rows[0];
     row.notes = [["Note: AI0"], ["Same"], ["Same"], ["Tail"]];
-    setSourceAiNoteGroup(row, [0]);
+    row.aiNoteGroup = [{ index: 0, paragraph: row.notes![0] }];
     accept(draft, { word: "tome", notes: [["Note: AI0"]] });
     const record = accept(draft, { notes: [["Sense: AI1"], ["Note: AI2"]] });
     const index = row.sourceReview!.findIndex(

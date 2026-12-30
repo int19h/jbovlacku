@@ -187,10 +187,13 @@ test("body and request reads preserve the draft and its fingerprint without clon
   draft.gismu!.rows[0].notes = [["An edited note."]];
   const before = structuredClone(draft);
   const fingerprint = draftFingerprint(draft);
-  const deep = JSON.parse(
-    `{"unknown":${"[".repeat(10000)}0${"]".repeat(10000)}}`,
-  );
-  draft.ai = { records: [{ log: deep } as never] };
+  draft.ai = {
+    records: [{
+      get log_json() {
+        throw new Error("Private exchanges were read.");
+      },
+    } as never],
+  };
   assert.doesNotThrow(() => currentDraft(draft));
   assert.equal(draftFingerprint(draft), fingerprint);
   delete draft.ai;

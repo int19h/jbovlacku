@@ -1,3 +1,4 @@
+import { compactJson } from "../../../../packages/service/src/json.ts";
 import { placeSuggestionProblem } from "../../../../packages/core/src/place-assistance.ts";
 import { kindLabel } from "../model/types.ts";
 import {
@@ -33,7 +34,6 @@ import {
   assistanceLogRows,
   assistanceLogMarkdown,
   applyMapping,
-  mappingRecordMatches,
   retainAssistance,
   storeAssistanceRecord,
   currentDraft,
@@ -50,6 +50,7 @@ import {
   type SourceTarget,
   type AssistanceRecord,
   type Current,
+  type Mapping,
   type Operation,
   type Suggestion,
 } from "../model/assistance.ts";
@@ -61,7 +62,6 @@ import {
   type Draft,
 } from "../model/draft.ts";
 import {
-  setSourceAiNoteGroup,
   sourceNotes,
   type GismuRowState,
 } from "../model/builders.ts";
@@ -552,22 +552,19 @@ export function assistanceAction(
   context.signal.addEventListener("abort", abortRun, { once: true });
   box.addEventListener("assist-cancel", () => void cancel());
 
+  const mappingKey = (index: number, derivation: Mapping) =>
+    `${options.key}:mapping:${index}:${derivation.word.spelling}:${derivation.place}:${derivation.definition ?? ""}`;
   function mappingControl(
     index: number,
     canApply: () => boolean,
-    derivation: NonNullable<
-      Current["frame"]
-    >["places"][number]["derivation"][number],
+    derivation: Mapping,
   ): HTMLElement {
-    const legacyKey = `${options.key}:mapping:${index}:${derivation.word.spelling}:${derivation.place}`;
-    const key = `${legacyKey}:${derivation.definition ?? ""}`;
+    const key = mappingKey(index, derivation);
     const definitionLabel = derivation.definition
       ? ` from ${derivation.definition}`
       : "";
     const prior = draft.ai?.records.findLast(
-      (r) =>
-        mappingRecordMatches(r, key, legacyKey, derivation) &&
-        r.state === "accepted",
+      (r) => r.key === key && r.state === "accepted",
     );
     if (prior)
       return button(
@@ -613,7 +610,6 @@ export function assistanceAction(
           label: `Add ${derivation.word.spelling} ${derivation.place} to place ${index}${definitionLabel}`,
           state: "accepted",
           result: null,
-          log: null,
           log_json: undefined,
           log_id: record.log_id ?? record.id,
           patches: undoPatches(before, after),
@@ -973,15 +969,9 @@ export function assistanceAction(
       )
         continue;
       const rendered = frame?.places.some((place) =>
-        place.derivation.some((mapping) => {
-          const legacy = `${options.key}:mapping:${place.index}:${mapping.word.spelling}:${mapping.place}`;
-          return mappingRecordMatches(
-            prior,
-            `${legacy}:${mapping.definition ?? ""}`,
-            legacy,
-            mapping,
-          );
-        }),
+        place.derivation.some(
+          (mapping) => prior.key === mappingKey(place.index, mapping),
+        ),
       );
       if (rendered) continue;
       content.append(
@@ -1133,49 +1123,9 @@ export function assistanceAction(
         ),
       );
     }
-    const sourceRow = options.sourceRow?.();
-    const needsNoteChoice =
-      result.operation === "gismu-sources" &&
-      sourceRow &&
-      !Object.hasOwn(sourceRow, "aiNoteGroup");
-    if (needsNoteChoice) {
-      const chosen = new Set<number>();
-      panel.append(
-        p(
-          "Identify the earlier AI notes before accepting this source. Edited and authored notes stay with the row.",
-          "notice",
-        ),
-      );
-      sourceNotes(sourceRow).forEach((paragraph, index) =>
-        panel.append(
-          checkbox(
-            `Earlier AI paragraph ${index + 1}: ${richTextToText([paragraph])}`,
-            false,
-            (checked) => (checked ? chosen.add(index) : chosen.delete(index)),
-          ),
-        ),
-      );
-      const establish = (indexes: number[]) => {
-        const current = options.sourceRow?.();
-        if (!current) return;
-        setSourceAiNoteGroup(current, indexes);
-        save();
-        render();
-      };
-      panel.append(
-        button(
-          "Use the selected earlier AI notes",
-          () => establish([...chosen]),
-          { class: "btn btn-quiet" },
-        ),
-        button("No earlier AI notes", () => establish([]), {
-          class: "btn btn-quiet",
-        }),
-      );
-    }
     let invalid = "";
     try {
-      if (!needsNoteChoice && hasProposal)
+      if (hasProposal)
         apply(structuredClone(draft), result, r.sourceTarget);
     } catch (error) {
       invalid = describe(error);
@@ -1195,7 +1145,7 @@ export function assistanceAction(
     const accept = button(
       "Use this",
       async () => {
-        if (!reviewed || needsNoteChoice) return;
+        if (!reviewed) return;
         // Recheck at the time of the click. A late edit cannot bypass the stale comparison.
         if (!sameAsPaint()) {
           forceReview = true;
@@ -1236,7 +1186,7 @@ export function assistanceAction(
       },
       { class: "btn btn-primary" },
     );
-    accept.disabled = !reviewed || !!invalid || !!needsNoteChoice;
+    accept.disabled = !reviewed || !!invalid;
     if (mustReview)
       panel.append(
         checkbox(
@@ -1249,7 +1199,7 @@ export function assistanceAction(
               return;
             }
             reviewed = value;
-            accept.disabled = !reviewed || !!invalid || !!needsNoteChoice;
+            accept.disabled = !reviewed || !!invalid;
             for (const add of panel.querySelectorAll<HTMLButtonElement>(
               'button[aria-label^="Add "]',
             ))
@@ -1505,12 +1455,12 @@ export function assistanceAction(
         if (!isCurrent()) return false;
         result = answer.value;
       }
-      let checked: Suggestion;
+      let checked: ReturnType<typeof validateSuggestion>;
       try {
         checked = validateSuggestion(result, options.operation, revision);
       } catch (error) {
         throw Object.assign(error as Error, {
-          log: (result as Suggestion)?.log,
+          log: (result as { log?: unknown })?.log,
         });
       }
       if (
@@ -1528,9 +1478,7 @@ export function assistanceAction(
         fingerprint,
         requested,
         sourceTarget,
-        result: checked,
-        log: null,
-        log_json: checked.log_json,
+        ...checked,
         error: null,
         state: "done",
       });
@@ -1546,6 +1494,7 @@ export function assistanceAction(
         !requested
       )
         return false;
+      const log = (error as { log?: Record<string, unknown> }).log;
       storeRecord({
         id: crypto.randomUUID(),
         key: options.key,
@@ -1555,7 +1504,7 @@ export function assistanceAction(
         requested,
         sourceTarget,
         result: null,
-        log: (error as { log?: Record<string, unknown> }).log ?? null,
+        log_json: log ? compactJson(log) : undefined,
         error: failureMessage(
           describe(error),
           options.operation,
