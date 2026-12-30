@@ -882,8 +882,8 @@ export async function searchPage(
       ? (["lojban"] as const)
       : (["lojban", "definitions"] as const)) {
       try {
-        const depth = Math.min(RESULT_LIMIT, Math.max(PAGE_SIZE, context.update?.depth?.[key] ?? 0));
-        await loadNext(key, !!cached, depth);
+        const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
+        await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
         while (context.live() && groups[key].next && groups[key].hits.length < depth)
           await loadNext(key, false, depth);
       } catch (error) {
