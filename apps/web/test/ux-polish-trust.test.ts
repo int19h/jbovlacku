@@ -4,6 +4,7 @@ import {
   createIdentity,
   fixture,
   openWord,
+  settledPerson,
   transferFixture,
 } from "./helpers.ts";
 
@@ -470,6 +471,7 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
   await expect(page.getByRole("status")).toContainText(
     "Signed. Others can build on it.",
   );
+  await settledPerson(page);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   const cleared = new Set<string>();

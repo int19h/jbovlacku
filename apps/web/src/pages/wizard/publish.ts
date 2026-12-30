@@ -187,11 +187,12 @@ export async function publishPage(
   const imported = parentOrigin === "import";
   const verifiedNotice = importsWithNotice(parent?.body ?? null, parentOrigin);
   const previewBody = () => {
-    const sources = parent ? draft.sources.filter((source) => !isLensiskuNotice(source)) : draft.sources;
-    if (imported && !sources.some((source) => source.event === parentId))
-      sources.unshift(importCitation(parentId));
-    if (verifiedNotice) sources.push({ ...LENSISKU_NOTICE });
-    return draftToBody({ ...draft, sources });
+    const rows = draft.sources.map((source, i) => ({ source, n: i + 1 }))
+      .filter(({ source }) => !parent || !isLensiskuNotice(source));
+    if (imported && !rows.some(({ source }) => source.event === parentId))
+      rows.unshift({ source: importCitation(parentId), n: 0 });
+    if (verifiedNotice) rows.push({ source: { ...LENSISKU_NOTICE }, n: 0 });
+    return draftToBody({ ...draft, sources: rows.map((r) => r.source) }, rows.map((r) => r.n));
   };
   let { body, problems, wordId, claims: prepared } = previewBody();
   let blocking = problems.filter((pr) => pr.blocking);
