@@ -1260,7 +1260,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       composition.append(
         text(
           described
-            ? "No structured composition is recorded for this lujvo. See Etymology in its definitions."
+            ? "No structured composition is recorded for this lujvo. At least one definition has etymology information. Check all languages."
             : "No structured composition is recorded for this lujvo.",
           "meta",
         ),

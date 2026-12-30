@@ -45,7 +45,7 @@ import {
   PackageValidationError,
   savedPackage,
 } from "../../data/saved-package.ts";
-import { getWord, loadRecord, remoteDraftSearch } from "../../data/api.ts";
+import { getPreferredView, getWord, loadRecord, remoteDraftSearch } from "../../data/api.ts";
 import { placeholderCount, type Draft } from "../../model/draft.ts";
 import { countNodes, placeMarker } from "../../model/richtext.ts";
 import {
@@ -299,29 +299,29 @@ export async function meaningPage(
     // Further rows render in the app's usual 50-row batches.
     const MAX_SHOWN_DEFINITIONS = 100;
     const SHOW_BATCH = 50;
+    const entryRetired = (e: PackageEntry, pkg: CachedPackage, view: string | null) =>
+      typeof e.search_status === "string"
+        ? !!pkg.search_view && (!view || pkg.search_view === view) && e.search_status === "retired"
+        : (!view || e.search_status?.view === view) && e.search_status?.status === "retired";
     const showExisting = (
       entries: readonly PackageEntry[],
       coverage: string,
+      active = entries.length,
+      retired = 0,
+      retiredEntry?: (entry: PackageEntry) => boolean,
     ) => {
-      typedStatus.append(
-        el(
-          "p",
-          { class: "small" },
-          text("Already exists: "),
-          link(spelling, routes.word(spelling, draft.language)),
-          text(`. ${coverage}`),
-        ),
-      );
+      const counts = retired ? (active ? ` (${active} active, ${retired} retired)` : ` (${retired} retired)`) : "";
+      typedStatus.append(el("p", { class: "small" },
+        text(retired && !active ? "Only retired definitions exist: " : "Already exists: "),
+        link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
       const toRow = (entry: PackageEntry) =>
         el(
           "li",
           { tabindex: "-1" },
-          link(
-            entry.plain_text || "Open this definition",
-            routes.definition(entry.event),
-          ),
+          link(entry.plain_text || "Open this definition", routes.definition(entry.event)),
+          retiredEntry?.(entry) ? text(" · Retired", "meta") : null,
         );
       const definitionsList = el("ul", {
         class: "small",
@@ -417,12 +417,18 @@ export async function meaningPage(
     if (packageInvalid)
       typedStatus.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
     if (packageData) {
-      if (entries.length)
+      if (entries.length) {
+        const view = getPreferredView();
+        const isRet = (e: PackageEntry) => entryRetired(e, packageData!, view);
+        const retiredCount = entries.reduce((n, e) => n + (isRet(e) ? 1 : 0), 0);
         showExisting(
           entries,
           `Local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}.`,
+          entries.length - retiredCount,
+          retiredCount,
+          isRet,
         );
-      else
+      } else
         typedStatus.append(
           p(
             `No definition of this word is in the local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}. Other languages and servers are unknown.`,
@@ -476,9 +482,12 @@ export async function meaningPage(
         );
         return;
       }
+      const retiredIds = new Set(result.statuses.filter((s) => s.state === "deprecated").map((s) => s.event));
       const definitionList = showExisting(
         [],
         `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
+        result.definitions.length - retiredIds.size,
+        retiredIds.size,
       );
       const records = await Promise.all(
         result.definitions.slice(0, 100).map(async (event) => {
@@ -520,6 +529,7 @@ export async function meaningPage(
               definition.text || "Open this definition",
               routes.definition(definition.event),
             ),
+            retiredIds.has(definition.event) ? text(" · Retired", "meta") : null,
           ),
         );
     } catch (error) {

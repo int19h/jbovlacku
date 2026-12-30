@@ -1,0 +1,632 @@
+import { test, expect, type Page } from "@playwright/test";
+import { corePath, fixture } from "./helpers.ts";
+import { meaningService } from "./meaning-fixture.ts";
+
+const SNAPSHOT = `sha256:${"a".repeat(64)}`;
+const VIEW = `jve1:${"b".repeat(64)}`;
+
+function remoteHit(index: number, withPreview = true) {
+  const hex = index.toString(16).padStart(64, "0");
+  return {
+    word: { language: "jbo", spelling: `zbr${String(index).padStart(3, "0")}` },
+    word_id: `jvw1:${hex}`,
+    definitions: [`jve1:${hex}`],
+    definition_count: 1,
+    match: "token",
+    ...(withPreview
+      ? {
+          preview: {
+            event: `jve1:${hex}`,
+            word_kind: "gismu",
+            plain_text: `Synthetic definition ${index}.`,
+            status: "active",
+          },
+        }
+      : {}),
+  };
+}
+
+test("comparison uses one relationship for other definitions, imported records, later batches, self, and non-definitions", async ({
+  page,
+}) => {
+  const f = fixture();
+
+  // 1. Other definition (cuktaRev vs cukta2): every label says Compared revision, never Parent.
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.definitions.cukta2)}`,
+  );
+  const cmp = page.locator("section[aria-labelledby='cmp-h']");
+  await expect(cmp.getByRole("heading", { name: "Compare with another revision" })).toBeVisible();
+  await expect(cmp.locator(".comparison-pair h4").first()).toHaveText("Compared revision");
+  await expect(cmp.locator(".comparison-pair h4").nth(1)).toHaveText("This revision");
+  await expect(cmp.getByText(/^Parent\b/)).toHaveCount(0);
+  await cmp.getByText("Show exact values", { exact: true }).first().click();
+  await expect(cmp.locator(".comparison-exact h4").first()).toHaveText("Compared revision");
+  await expect(cmp.locator("p.meta").last()).toContainText(`Compared revision ${f.definitions.cukta2}`);
+
+  // 2. Imported record (not parent): import evidence uses "in the compared revision".
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.definitions.imported)}`,
+  );
+  await expect(
+    cmp.getByText("Import evidence is present in the compared revision and absent in this revision."),
+  ).toBeVisible();
+  await cmp.locator("[data-field='Import evidence']").getByText("Show exact values").click();
+  await expect(
+    cmp.locator("[data-field='Import evidence'] .comparison-exact h4").first(),
+  ).toHaveText("Compared revision");
+
+  // 3. Same ID: heading "Compare revisions", only self message, no second fetch or diff.
+  let fetches = 0;
+  const selfUrl = `/api/v1/events/${encodeURIComponent(f.definitions.cuktaRev)}`;
+  await page.route(`**${selfUrl}*`, async (route) => {
+    fetches += 1;
+    await route.fallback();
+  });
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.definitions.cuktaRev)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare revisions", exact: true })).toBeVisible();
+  await expect(cmp.getByText("You selected this revision itself.", { exact: true })).toBeVisible();
+  await expect(cmp.locator(".comparison-fields")).toHaveCount(0);
+  expect(fetches).toBe(1);
+  await page.unroute(`**${selfUrl}*`);
+
+  // 4. Judgment record: heading "Compare revisions", exact judgment message, no diff.
+  const activity = await page.request.get(
+    `/api/v1/identities/${encodeURIComponent(f.identities.curator)}/activity?limit=50`,
+  );
+  const judgmentId = (await activity.json()).items.find(
+    (item: any) => item.action?.kind === "judgment.set",
+  )?.id as string;
+  expect(judgmentId).toMatch(/^jve1:/);
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(judgmentId)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare revisions", exact: true })).toBeVisible();
+  await expect(
+    cmp.getByText("The selected record is a judgment (judgment.set). Only definitions can be compared."),
+  ).toBeVisible();
+  await expect(cmp.locator(".comparison-fields")).toHaveCount(0);
+
+  // 5. Rafsi claim record: heading "Compare revisions", type message, no diff.
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.claim)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare revisions", exact: true })).toBeVisible();
+  await expect(
+    cmp.getByText("The selected record has type rafsi.publish. Only definitions can be compared."),
+  ).toBeVisible();
+  await expect(cmp.locator(".comparison-fields")).toHaveCount(0);
+
+  // 6. Second batch (>50 changed glosses) on another definition keeps "Compared revision".
+  await page.goto("/");
+  const synthetic = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const seed = new Uint8Array(32).fill(71);
+    const word = { language: "jbo", spelling: "broda" };
+    const mk = (nonce: string, glosses: { language: string; text: string; sense: null }[]) =>
+      core.createEvent(
+        seed,
+        [],
+        nonce,
+        {
+          kind: "definition.publish",
+          word: core.wordId(word),
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        {
+          word,
+          language: "en",
+          text: [["Synthetic comparison definition."]],
+          glosses,
+          classification: { kind: "gismu" },
+          license: { expression: "CC0-1.0" },
+        },
+      );
+    const a = mk("1".repeat(32), Array.from({ length: 55 }, (_, i) => ({ language: "en", text: `old${i}`, sense: null })));
+    const b = mk("2".repeat(32), Array.from({ length: 55 }, (_, i) => ({ language: "en", text: `new${i}`, sense: null })));
+    return { a, b };
+  }, corePath);
+  const byId = new Map<string, any>([
+    [synthetic.a.envelope.id, synthetic.a],
+    [synthetic.b.envelope.id, synthetic.b],
+  ]);
+  const byHash = new Map<string, any>([
+    [synthetic.a.envelope.header.content.hash, synthetic.a.body],
+    [synthetic.b.envelope.header.content.hash, synthetic.b.body],
+  ]);
+  await page.route("**/api/v1/events/*", async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    const rec = byId.get(id);
+    if (!rec) return route.fallback();
+    return route.fulfill({ json: rec.envelope });
+  });
+  await page.route("**/api/v1/bodies/*", async (route) => {
+    const hash = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    const body = byHash.get(hash);
+    if (!body) return route.fallback();
+    return route.fulfill({ json: body });
+  });
+  await page.goto(
+    `/definition/${encodeURIComponent(synthetic.b.envelope.id)}?compare=${encodeURIComponent(synthetic.a.envelope.id)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare with another revision" })).toBeVisible();
+  await cmp.getByRole("button", { name: /Show the next 50/ }).click();
+  await expect(cmp.locator(".comparison-pair")).toHaveCount(55);
+  await expect(cmp.locator(".comparison-pair").nth(54).locator("h4").first()).toHaveText("Compared revision");
+  await expect(cmp.getByText(/^Parent\b/)).toHaveCount(0);
+
+  // 7. Control: signed parent keeps Parent labels, and missing parent body keeps unavailable notice.
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.definitions.cukta1)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare with the parent revision" })).toBeVisible();
+  await expect(cmp.locator(".comparison-pair h4").first()).toHaveText("Parent");
+  await expect(cmp.locator("p.meta").last()).toContainText(`Parent ${f.definitions.cukta1}`);
+
+  const parentEnv = await (await page.request.get(`/api/v1/events/${encodeURIComponent(f.definitions.cukta1)}`)).json();
+  const parentBodyUrl = `**/api/v1/bodies/${encodeURIComponent(parentEnv.header.content.hash)}*`;
+  await page.route(parentBodyUrl, (route) =>
+    route.fulfill({ status: 404, json: { code: "not_found", message: "Missing body" } }),
+  );
+  await page.goto(
+    `/definition/${encodeURIComponent(f.definitions.cuktaRev)}?compare=${encodeURIComponent(f.definitions.cukta1)}`,
+  );
+  await expect(cmp.getByRole("heading", { name: "Compare with the parent revision" })).toBeVisible();
+  await expect(
+    cmp.getByText("One of the two bodies is unavailable, so the comparison cannot show changed fields."),
+  ).toBeVisible();
+  await page.unroute(parentBodyUrl);
+});
+
+test("lujvo etymology hint covers all languages and Settings matches the guide", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const built = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const seed = new Uint8Array(32).fill(73);
+    const word = { language: "jbo", spelling: "vlacku" };
+    const mk = (nonce: string, language: string, ety: string[][] ) =>
+      core.createEvent(
+        seed,
+        [],
+        nonce,
+        {
+          kind: "definition.publish",
+          word: core.wordId(word),
+          language,
+          parents: [],
+          origin: "native",
+        },
+        {
+          word,
+          language,
+          text: [[language === "en" ? "Dictionary." : "Dictionnaire."]],
+          classification: { kind: "lujvo" },
+          etymology: { text: ety, formation: null, compound: null },
+          license: { expression: "CC0-1.0" },
+        },
+      );
+    return {
+      wordId: core.wordId(word),
+      en: mk("3".repeat(32), "en", []),
+      fr: mk("4".repeat(32), "fr", [["De valsi et cukta."]]),
+    };
+  }, corePath);
+  const byId = new Map<string, any>([
+    [built.en.envelope.id, built.en],
+    [built.fr.envelope.id, built.fr],
+  ]);
+  const byHash = new Map<string, any>([
+    [built.en.envelope.header.content.hash, built.en.body],
+    [built.fr.envelope.header.content.hash, built.fr.body],
+  ]);
+  await page.route(`**/api/v1/words/${encodeURIComponent(built.wordId)}*`, async (route) => {
+    const real = await (
+      await route.fetch({
+        url: new URL(`/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`, page.url()).href,
+      })
+    ).json();
+    const ids = [built.en.envelope.id, built.fr.envelope.id].sort();
+    await route.fulfill({
+      json: {
+        ...real,
+        word: { language: "jbo", spelling: "vlacku" },
+        definitions: ids,
+        rafsi: [],
+        assignments: [],
+        layers: [ids],
+        statuses: ids.map((event) => ({ ...real.statuses[0], event, state: "active" })),
+        unavailable_scores: ids,
+        scores: [],
+      },
+    });
+  });
+  let failFrenchBody = false;
+  await page.route("**/api/v1/events/*", async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    const rec = byId.get(id);
+    return rec ? route.fulfill({ json: rec.envelope }) : route.fallback();
+  });
+  await page.route("**/api/v1/bodies/*", async (route) => {
+    const hash = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    if (failFrenchBody && hash === built.fr.envelope.header.content.hash)
+      return route.fulfill({ status: 404, json: { code: "not_found", message: "Missing" } });
+    const body = byHash.get(hash);
+    return body ? route.fulfill({ json: body }) : route.fallback();
+  });
+  const expectedLine =
+    "No structured composition is recorded for this lujvo. At least one definition has etymology information. Check all languages.";
+  // On the English tab, the French body is not fetched yet so no composition claim appears.
+  await page.goto("/word/vlacku?lang=en");
+  await expect(page.locator("article.definition")).toHaveCount(1);
+  await expect(page.locator(".composition-line")).toBeHidden();
+  // On All, both bodies load and the hint names etymology across all languages.
+  await page.goto("/word/vlacku?lang=all");
+  await expect(page.locator("article.definition")).toHaveCount(2);
+  await expect(page.locator(".composition-line")).toHaveText(expectedLine);
+  // Control: if a definition body fails to load, stay silent about unknown composition.
+  failFrenchBody = true;
+  await page.goto("/word/vlacku?lang=all");
+  await expect(page.locator("article.definition")).toHaveCount(1);
+  await expect(page.locator(".composition-line")).toBeHidden();
+  failFrenchBody = false;
+
+  await page.goto("/preferences");
+  await expect(page.locator("main h2")).toHaveText([
+    "Languages",
+    "Assistance",
+    "Search",
+    "Delivery",
+    "Storage",
+    "Export",
+    "Appearance",
+    "Optional services",
+  ]);
+  await expect(
+    page.getByRole("checkbox", { name: "Show my judgments first on word pages" }),
+  ).toBeVisible();
+});
+
+test("overlong search queries ask nobody and show only the length error", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Type a word or a meaning to search.")).toBeVisible();
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
+  const calls: string[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    calls.push(new URL(route.request().url()).pathname);
+    return route.abort("failed");
+  });
+  for (const query of ["z".repeat(4097), "a".repeat(4096) + "*", "w".repeat(9000)]) {
+    calls.length = 0;
+    await page.goto(`/search?${new URLSearchParams({ q: query, lang: "en" })}`);
+    await expect(
+      page.getByText("The search query is too long. Queries accept at most 4096 characters."),
+    ).toBeVisible();
+    expect(calls).toEqual([]);
+    await expect(page.getByRole("searchbox", { name: "Search words and meanings" })).toHaveValue(query);
+    await expect(page.getByLabel("Definition language")).toBeVisible();
+    await expect(page.getByText("Pattern results match headwords first")).toHaveCount(0);
+    await expect(page.getByText("No matches in this group.")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Add it" })).toHaveCount(0);
+  }
+  // Control: 4,096 UTF-16 units is accepted and sends a search request.
+  calls.length = 0;
+  await page.goto(`/search?${new URLSearchParams({ q: "z".repeat(4096), lang: "en" })}`);
+  await expect.poll(() => calls.filter((p) => p === "/api/v1/search").length).toBeGreaterThan(0);
+  await expect(page.getByText("The search query is too long.")).toHaveCount(0);
+});
+
+test("search collapses all-failed initial groups into one Retry search block and keeps partial or later errors separate", async ({
+  page,
+}) => {
+  const meaning = await meaningService(page, 1);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+
+  type Mode = "same503" | "twoErrors" | "offline" | "ok" | "partial";
+  let mode: Mode = "same503";
+  let hold = false;
+  let held = Promise.resolve();
+  let release = () => {};
+  let searchCalls = 0;
+  const arm = () => {
+    hold = true;
+    held = new Promise<void>((r) => {
+      release = r;
+    });
+  };
+  await page.route("**/api/v1/words/**", (route) => route.abort());
+  await page.route("**/api/v1/events/*", async (route) => route.fallback());
+  await page.route("**/api/v1/search?*", async (route) => {
+    const url = new URL(route.request().url());
+    const grp = url.searchParams.get("group");
+    const q = url.searchParams.get("q");
+    searchCalls += 1;
+    if (hold && q === "retryme") await held;
+    if (mode === "same503") {
+      return route.fulfill({
+        status: 503,
+        json: { code: "resource_unavailable", message: "Search index busy.", event: null, field: null },
+      });
+    }
+    if (mode === "twoErrors") {
+      return grp === "lojban"
+        ? route.fulfill({
+            status: 503,
+            json: { code: "resource_unavailable", message: "Word index busy.", event: null, field: null },
+          })
+        : route.fulfill({
+            status: 500,
+            json: { code: "internal_error", message: "Definition store failed.", event: null, field: null },
+          });
+    }
+    if (mode === "offline") return route.abort("failed");
+    if (mode === "partial" && grp === "definitions") {
+      return route.fulfill({
+        status: 503,
+        json: { code: "resource_unavailable", message: "Definitions temporarily down.", event: null, field: null },
+      });
+    }
+    return route.fulfill({
+      json: {
+        snapshot: SNAPSHOT,
+        view: VIEW,
+        all_lojban: false,
+        hits: grp === "definitions" ? [remoteHit(1)] : [],
+        next: null,
+      },
+    });
+  });
+
+  // 1. Two identical 503s collapse to one block with one reason and one Retry search; retry does not restart consented AI.
+  await page.goto("/search?q=retryme&lang=en");
+  const results = page.getByRole("region", { name: "Search results" });
+  await expect(results.getByText("Results are unavailable.")).toHaveCount(1);
+  await expect(results.getByText("Search index busy.")).toHaveCount(1);
+  const retry = results.getByRole("button", { name: "Retry search", exact: true });
+  await expect(retry).toHaveCount(1);
+  // Consent to meaning search once, then retry lexical search and verify semantic calls stay 1.
+  await page.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect.poll(() => meaning.calls.length).toBe(1);
+  arm();
+  mode = "ok";
+  await retry.click();
+  await expect(retry).toBeDisabled();
+  release();
+  hold = false;
+  const defs = page.getByRole("region", { name: "Definitions", exact: true });
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(results.getByText("Results are unavailable.")).toHaveCount(0);
+  expect(meaning.calls).toHaveLength(1);
+
+  // 2. Two distinct errors keep both reasons once each under one Retry search.
+  mode = "twoErrors";
+  await page.goto("/search?q=twoerr&lang=en");
+  await expect(results.getByText("Results are unavailable.")).toHaveCount(1);
+  await expect(results.getByText("Word index busy.")).toHaveCount(1);
+  await expect(results.getByText("Definition store failed.")).toHaveCount(1);
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(1);
+
+  // 3. Single pattern failure uses the same block and Retry search.
+  mode = "same503";
+  await page.goto("/search?q=c*&lang=en");
+  await expect(results.getByText("Results are unavailable.")).toHaveCount(1);
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(1);
+
+  // 4. Offline failure keeps the Settings link once and recovers on Retry search.
+  mode = "offline";
+  await page.goto("/search?q=offq&lang=en");
+  await expect(results.getByText("Results are unavailable.")).toHaveCount(1);
+  await expect(results.getByRole("link", { name: "Settings", exact: true })).toHaveCount(1);
+  const offRetry = results.getByRole("button", { name: "Retry search", exact: true });
+  await expect(offRetry).toHaveCount(1);
+  mode = "ok";
+  await offRetry.click();
+  await expect(defs.locator("article")).toHaveCount(1);
+
+  // 5. A new query submitted during a held Retry search wins over the late retry.
+  mode = "same503";
+  await page.goto("/search?q=retryme&lang=en");
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toBeVisible();
+  arm();
+  mode = "ok";
+  await results.getByRole("button", { name: "Retry search", exact: true }).click();
+  const searchBox = page.getByRole("searchbox", { name: "Search words and meanings" });
+  await searchBox.fill("freshquery");
+  await searchBox.press("Enter");
+  await expect(page).toHaveURL(/q=freshquery/);
+  await expect(defs.locator("article")).toHaveCount(1);
+  release();
+  hold = false;
+  await expect(page).toHaveURL(/q=freshquery/);
+  await expect(defs.locator("article")).toHaveCount(1);
+
+  // 6. Control: one working group (even empty) keeps that group and the failed group's own retry.
+  mode = "partial";
+  await page.goto("/search?q=partq&lang=en");
+  await expect(results.getByText("No matches in this group.")).toHaveCount(1);
+  await expect(results.getByText("Definitions temporarily down.")).toHaveCount(1);
+  await expect(results.getByRole("button", { name: "Retry reading", exact: true })).toHaveCount(1);
+
+  // 7. Control: later-page failure keeps page 1 hits and never collapses into initial failure.
+  await page.unroute("**/api/v1/search?*");
+  await page.route("**/api/v1/search?*", (route) => {
+    const url = new URL(route.request().url());
+    const grp = url.searchParams.get("group");
+    if (url.searchParams.get("after"))
+      return route.fulfill({
+        status: 503,
+        json: { code: "resource_unavailable", message: "Page two failed.", event: null, field: null },
+      });
+    return route.fulfill({
+      json: {
+        snapshot: SNAPSHOT,
+        view: VIEW,
+        all_lojban: false,
+        hits: grp === "definitions" ? [remoteHit(1)] : [],
+        next: grp === "definitions" ? "cur-page-2" : null,
+      },
+    });
+  });
+  await page.goto("/search?q=paging&lang=en");
+  await expect(defs.locator("article")).toHaveCount(1);
+  await defs.getByRole("button", { name: "Show more" }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(defs.getByText("Page two failed.")).toBeVisible();
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(0);
+});
+
+test("search hit without definition text shows no judgment arrows and keeps Score details", async ({
+  page,
+}) => {
+  const f = fixture();
+  const hit = {
+    word: { language: "jbo", spelling: "cukta" },
+    word_id: f.words.cukta,
+    definitions: [f.definitions.cukta1],
+    definition_count: 1,
+    match: "token",
+  };
+  await page.route("**/api/v1/search?*", (route) => {
+    const grp = new URL(route.request().url()).searchParams.get("group");
+    return route.fulfill({
+      json: {
+        snapshot: SNAPSHOT,
+        view: f.view,
+        all_lojban: false,
+        hits: grp === "definitions" ? [hit] : [],
+        next: null,
+      },
+    });
+  });
+  await page.route("**/api/v1/bodies/*", (route) =>
+    route.fulfill({ status: 404, json: { code: "missing", message: "Missing body" } }),
+  );
+  await page.goto("/search?q=cukta&lang=en");
+  const row = page.getByRole("region", { name: "Definitions", exact: true }).locator("article.hit").first();
+  await expect(row).toContainText("Preview unavailable.");
+  const details = row.locator("details.judgment-details");
+  await expect(details).toBeVisible();
+  await expect(row.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+  await details.locator("summary").click();
+  await expect(details).toHaveAttribute("open", "");
+});
+
+test("wizard first step marks retired definitions and does not count them as active", async ({
+  page,
+}) => {
+  const f = fixture();
+  await page.goto("/");
+  await page.evaluate(
+    async ({ view }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore();
+      await store.put("packages", "en", {
+        version: 2,
+        snapshot: "sha256:" + "a".repeat(64),
+        search_view: view,
+        entries: [
+          {
+            event: "jve1:" + "a".repeat(64),
+            word: { language: "jbo", spelling: "blanu" },
+            language: "en",
+            glosses: [],
+            plain_text: "A retired meaning.",
+            classification: { kind: "gismu", selmaho: [] },
+            body: null,
+            issuer: "ed25519:" + "1".repeat(64),
+            notes: false,
+            rafsi: [],
+            rafsi_complete: true,
+            attribution: null,
+            search_status: "retired",
+          },
+          {
+            event: "jve1:" + "b".repeat(64),
+            word: { language: "jbo", spelling: "klama" },
+            language: "en",
+            glosses: [],
+            plain_text: "An active meaning.",
+            classification: { kind: "gismu", selmaho: [] },
+            body: null,
+            issuer: "ed25519:" + "1".repeat(64),
+            notes: false,
+            rafsi: [],
+            rafsi_complete: true,
+            attribution: null,
+            search_status: "active",
+          },
+          {
+            event: "jve1:" + "c".repeat(64),
+            word: { language: "jbo", spelling: "klama" },
+            language: "en",
+            glosses: [],
+            plain_text: "An older retired meaning.",
+            classification: { kind: "gismu", selmaho: [] },
+            body: null,
+            issuer: "ed25519:" + "1".repeat(64),
+            notes: false,
+            rafsi: [],
+            rafsi_complete: true,
+            attribution: null,
+            search_status: "retired",
+          },
+        ],
+      });
+    },
+    { view: f.view },
+  );
+
+  // 1. Only retired definition in local package.
+  await page.goto("/new/meaning?word=blanu");
+  const typed = page.locator('div[aria-label="Typed word"]');
+  await expect(typed).toContainText("Only retired definitions exist: blanu (1 retired).");
+  await expect(typed).not.toContainText("Already exists:");
+  await expect(typed.locator("li").first()).toContainText("Retired");
+
+  // 2. Mix of 1 active and 1 retired in local package.
+  await page.goto("/new/meaning?word=klama");
+  await expect(typed).toContainText("Already exists: klama (1 active, 1 retired).");
+  await expect(typed.locator("li").filter({ hasText: "An active meaning." })).not.toContainText("Retired");
+  await expect(typed.locator("li").filter({ hasText: "An older retired meaning." })).toContainText("Retired");
+
+  // 3. Server check with only retired definitions marks them and does not count them as active.
+  await page.route(`**/api/v1/words/${encodeURIComponent(f.words.cukta)}*`, async (route) => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({
+      json: {
+        ...real,
+        definitions: [f.definitions.cukta1],
+        statuses: [{ ...real.statuses[0], event: f.definitions.cukta1, state: "deprecated" }],
+      },
+    });
+  });
+  await page.goto("/new/meaning?word=cukta");
+  await typed.getByRole("button", { name: "Check this word on the server" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Check", exact: true }).click();
+  await expect(typed).toContainText("Only retired definitions exist: cukta (1 retired).");
+  await expect(typed.locator("li").first()).toContainText("Retired");
+});

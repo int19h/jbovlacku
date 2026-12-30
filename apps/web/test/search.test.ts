@@ -2088,12 +2088,9 @@ for (const [label, saved] of [
     { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
   ],
 ] as const)
-  test(`${label} keeps the server fallback past the local product cap`, async ({
+  test(`${label} refuses an over-long query before falling back to the server`, async ({
     page,
   }) => {
-    // Local mode with an unusable saved package falls back to server search
-    // as on main. The length refusal belongs to local search on a usable
-    // package, so both group requests go out and no too-long notice shows.
     await page.goto("/");
     await page.evaluate(async (saved) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -2108,19 +2105,17 @@ for (const [label, saved] of [
     });
     const query = " ".repeat(4093) + "book";
     await page.goto(`/search?${new URLSearchParams({ q: query, lang: "en" })}`);
-    await expect.poll(() => requested.length, { timeout: 10000 }).toBe(2);
-    expect(requested.some((url) => url.includes("group=lojban"))).toBe(true);
-    expect(requested.some((url) => url.includes("group=definitions"))).toBe(
-      true,
-    );
-    await expect(page.getByText("The search query is too long.")).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByText(
+        "The search query is too long. Queries accept at most 4096 characters.",
+      ),
+    ).toBeVisible();
+    expect(requested).toEqual([]);
   });
 
-test("a remote search skips the local product cap", async ({ page }) => {
-  // Remote search keeps the server policy: a 4,097-unit query is sent to
-  // the server for both groups, not refused with the local notice.
+test("a remote search refuses an over-long query before asking the server", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -2132,14 +2127,12 @@ test("a remote search skips the local product cap", async ({ page }) => {
     return route.abort();
   });
   await page.goto(`/search?q=${"z".repeat(4097)}&lang=en`);
-  await expect.poll(() => requested.length, { timeout: 10000 }).toBe(2);
-  expect(requested.some((url) => url.includes("group=lojban"))).toBe(true);
-  expect(requested.some((url) => url.includes("group=definitions"))).toBe(
-    true,
-  );
   await expect(
-    page.getByText("The search query is too long."),
-  ).toHaveCount(0);
+    page.getByText(
+      "The search query is too long. Queries accept at most 4096 characters.",
+    ),
+  ).toBeVisible();
+  expect(requested).toEqual([]);
 });
 
 const LINKED_CARRIER = "zdcarrier";
