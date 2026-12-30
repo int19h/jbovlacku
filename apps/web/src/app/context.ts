@@ -11,6 +11,7 @@ import {
   trustRows,
   trustSubjects,
   OwnHistoryInterrupted,
+  type HistoryOptions,
   type OwnHistory,
   type OwnRegisters,
   type TrustRow,
@@ -18,7 +19,8 @@ import {
 import { getIdentity, getManifest } from "../data/api.ts";
 import { describe } from "../lib/dom.ts";
 
-export type OwnProgress = { saved?: number; cause?: string };
+export type OwnProgress = { saved?: number; cause?: string; earlier?: boolean; stop?: () => void };
+const historyBlocked = (status: OwnProgress | null) => !status?.earlier && status?.saved !== undefined;
 
 /** The reader's public trust choices, one row for each person and scope. */
 export interface TrustView {
@@ -118,7 +120,7 @@ export class OwnState {
     result: (read: OwnRead) => Promise<T | null>,
   ): Promise<T | null> {
     const identity = this.session.identity;
-    if (!identity || !this.session.storageAvailable || this.loadStatus?.saved !== undefined) return null;
+    if (!identity || !this.session.storageAvailable || historyBlocked(this.loadStatus)) return null;
     const read = this.cache ??= this.read(identity);
     const value = await result(read);
     if (identity !== this.session.identity) return null;
@@ -147,30 +149,37 @@ export class OwnState {
   private loaded = 0;
   private loading: { registers?: boolean; result: Promise<OwnHistory> } | null = null;
   private showProgress(status: OwnProgress | null, owner?: OwnRead) {
-    const wasBlocked = this.loadStatus?.saved !== undefined;
+    const wasBlocked = historyBlocked(this.loadStatus);
     this.loadStatus = status;
     this.progress?.(status);
-    if (wasBlocked !== (status?.saved !== undefined)) this.invalidate({}, owner);
+    if (wasBlocked !== historyBlocked(status)) this.invalidate({}, owner);
   }
-  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }, owner?: OwnRead) {
+  load(identity: string, options: HistoryOptions, owner?: OwnRead) {
     const current = identity === this.session.identity;
     const reads = this.reads;
     const visible = () => current && reads === this.reads;
-    const share = current && !options.offline && !options.signal;
+    const share = current && !options.offline && !options.signal && !options.judgments;
     const loading = this.loading;
-    if (share && loading && (loading.registers || !options.registers)) return loading.result;
+    if (share && loading && !!loading.registers === !!options.registers) return loading.result;
+    const controller = options.registers && !options.signal && !options.offline ? new AbortController() : undefined;
+    const stop = controller ? () => controller.abort(new Error("You stopped the history load.")) : undefined;
     const loaded = this.loaded;
     const result = loadOwnHistory(this.store, identity, {
       ...options,
-      progress: (saved) => {
+      signal: options.signal ?? controller?.signal,
+      progress: (saved, earlier) => {
+        options.progress?.(saved, earlier);
         if (!visible()) return;
         if (share) this.loading = { registers: options.registers, result };
-        this.showProgress({ saved }, owner);
+        this.showProgress({ saved, earlier, stop }, owner);
       },
     }).then((history) => {
-      if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
+      if (visible() && history.earlier) {
+        this.showProgress({ ...history.earlier, earlier: true }, owner);
+      } else if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
         this.loaded++;
-        this.showProgress(null, owner);
+        if (!this.loadStatus?.earlier || (options.registers && !options.judgments))
+          this.showProgress(null, owner);
       } else if (visible() && history.pending && this.offline() && !reads.size)
         this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });
       return history;
@@ -178,8 +187,8 @@ export class OwnState {
       reads.delete(result);
       if (visible() && !options.offline && !reads.size && (this.loadStatus || loaded === this.loaded))
         this.showProgress({
-          saved: this.loadStatus?.saved,
-          cause: options.signal?.aborted ? "You left before the read finished."
+          saved: this.loadStatus?.earlier ? undefined : this.loadStatus?.saved,
+          cause: controller?.signal.aborted ? describe(controller.signal.reason) : options.signal?.aborted ? "You left before the read finished."
             : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space."
             : describe(error),
         });

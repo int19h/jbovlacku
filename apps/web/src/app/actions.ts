@@ -110,10 +110,13 @@ export class Signer {
     // the key there and a parent list that is not empty. Otherwise the
     // record would be a new first event for a key that may already have
     // history on a server. Both offline paths use this rule.
-    const checked = items.some((item) => item.checkHistory);
-    const load = (offline: boolean) =>
-      this.own?.load?.(identity, { offline, registers: checked }) ??
-      loadOwnHistory(session.store, identity, { offline, registers: checked });
+    const checked = items.filter((item) => item.checkHistory);
+    const judgments = checked.length && checked.every(({ action }) => action.kind === "judgment.set")
+      ? checked.map(({ action }) => String(action.target)) : undefined;
+    const load = (offline: boolean) => {
+      const options = { offline, registers: checked.length > 0, judgments };
+      return this.own?.load?.(identity, options) ?? loadOwnHistory(session.store, identity, options);
+    };
     const localParents = async () => {
       const history = await load(true);
       if (history.pending || !history.frontier.length || !history.storedHeads.length) {
@@ -149,7 +152,9 @@ export class Signer {
     };
     requireKey();
     try {
-      for (const item of items) await item.checkHistory?.(history);
+      if (checked.length && history.earlier)
+        throw new Error("Finish loading history from your earlier key before changing this choice. Nothing was signed.");
+      for (const item of checked) await item.checkHistory!(history);
       if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {
       this.own?.invalidate();

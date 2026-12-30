@@ -36,15 +36,14 @@ import { unlockKey } from "../data/keys.ts";
 import type { OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
-  askPeers,
-  fetchBranches,
+  readLifecycleHistory,
   cutoffPreview,
   LifecycleConflictError,
   outboxItem,
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
   type KeyBackup,
@@ -204,6 +203,7 @@ export async function compromisePage(
   });
   historyBox.append(historyTitle);
   const listBox = el("div", { class: "stack", "aria-live": "polite" });
+  const checkHistory = lifecycleProgress(context.signal, historyBox);
   historyBox.append(listBox);
   main.append(historyBox);
   const previewBox = el("section", { "aria-labelledby": "h-preview" });
@@ -276,7 +276,7 @@ export async function compromisePage(
       listBox.append(
         p(failure, "notice"),
         button(
-          "Try again",
+          "Retry",
           async () => {
             await load();
             focusIfBody(listBox, actionBox, keyField.input);
@@ -620,31 +620,16 @@ export async function compromisePage(
       ),
     );
   };
-  const gather = async (identity: string) => {
+  const gather = (identity: string) => checkHistory(async (signal, progress) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const current = await app.own.load(identity, {
-      offline,
-      probe: identity !== app.session.identity,
-      signal: context.signal,
-    });
-    if (!current.complete)
-      throw new Error(
-        MISSING_HISTORY,
-      );
-    if (!offline) {
-      const knowledge = await askPeers(peers, identity, null, context.signal);
-      for (const peer of knowledge)
-        if (
-          peer.outcome !== "complete" ||
-          !peer.complete ||
-          peer.unverified.length
-        )
-          throw new Error(
-            `${peer.peer.label}: ${peer.status}. A compromise notice needs a complete scan of every configured peer.`,
-          );
-      await fetchBranches(app.store, current, knowledge, context.signal);
-    }
+    const { history: current, knowledge, homeFailure } = await readLifecycleHistory(
+      app.store, identity, offline ? [] : peers, offline ? null : app.own.load.bind(app.own), signal, progress,
+    );
+    const stopped = knowledge.find((peer) => peer.outcome !== "complete");
+    if (stopped || homeFailure)
+      throw new Error(`${stopped ? stopped.peer.label + ": " + stopped.status : homeFailure}. A compromise notice needs a complete scan of every configured peer.`);
+    if (!current.complete) throw new Error(MISSING_HISTORY);
     const heads = current.storedHeads;
     return {
       history: current,
@@ -658,7 +643,7 @@ export async function compromisePage(
         frontier: current.frontier,
       }),
     };
-  };
+  });
   const resetPreview = () => {
     lastPreview = null;
     retainedCount = 0;

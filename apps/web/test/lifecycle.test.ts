@@ -294,7 +294,7 @@ test("a handover fetches a branch that only a second peer holds, blocks while th
   mode.supply = false;
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    /mirror reports record .* but could not supply it as a valid signed record/,
+    "mirror: incomplete: Event is unavailable.",
   );
   await createSuccessor(page);
   await expect(
@@ -548,19 +548,14 @@ async function mirrorBranchSetup(page: Page) {
       /^\/mirror\/api\/v1/,
       "",
     );
-    const manifest = await (
-      await route.fetch({ url: new URL("/api/v1/manifest", page.url()).href })
-    ).json();
-    if (path === "/manifest") return route.fulfill({ json: manifest });
-    // A scan names the snapshot that it started with, and a server answers for it.
-    manifest.snapshot = url.searchParams.get("snapshot") ?? manifest.snapshot;
+    const snapshot = url.searchParams.get("snapshot") ?? "sha256:" + "a".repeat(64);
     if (path.startsWith("/identity-heads/")) {
       if (mode.heads === "endless") {
         headPage++;
         const head = "jve1:" + headPage.toString(16).padStart(64, "0");
         return route.fulfill({
           json: {
-            snapshot: manifest.snapshot,
+            snapshot: snapshot,
             identity: old.identity,
             heads: [head],
             next: head,
@@ -569,9 +564,10 @@ async function mirrorBranchSetup(page: Page) {
       }
       return route.fulfill({
         json: {
-          snapshot: manifest.snapshot,
+          snapshot: snapshot,
           identity: old.identity,
-          heads: [branch.id],
+          heads: mode.activity === "ok" ? [branch.id] :
+            [branch.id, "jve1:" + "f".repeat(64)].sort(),
           next: null,
         },
       });
@@ -579,16 +575,14 @@ async function mirrorBranchSetup(page: Page) {
     if (path.endsWith("/activity")) {
       // Real transport failures after the heads arrived.
       if (mode.activity === "abort") return route.abort("connectionreset");
-      if (mode.activity === "hang") {
-        await new Promise((resolve) => setTimeout(resolve, 4000));
-        return route.abort("timedout");
-      }
+      if (mode.heads === "endless")
+        return route.fulfill({ status: 410, json: { code: "snapshot_expired", message: "Expired." } });
       if (mode.activity === "bad-shape")
         return route.fulfill({
           json: {
-            snapshot: manifest.snapshot,
+            snapshot: snapshot,
             identity: old.identity,
-            items: "not an array",
+            envelopes: "not an array",
             next: null,
           },
         });
@@ -596,14 +590,14 @@ async function mirrorBranchSetup(page: Page) {
         history: "accepted",
         view: "jve1:" + "0".repeat(64),
         identity: old.identity,
-        items: [],
+        envelopes: mode.supply ? [branch] : [],
         next: null,
       };
       if (mode.activity === "repeat")
         return route.fulfill({
           json: {
             ...base,
-            snapshot: manifest.snapshot,
+            snapshot: snapshot,
             next: "jve1:" + "f".repeat(64),
           },
         });
@@ -611,7 +605,7 @@ async function mirrorBranchSetup(page: Page) {
         return route.fulfill({
           json: { ...base, snapshot: "sha256:" + "b".repeat(64) },
         });
-      return route.fulfill({ json: { ...base, snapshot: manifest.snapshot } });
+      return route.fulfill({ json: { ...base, snapshot: snapshot } });
     }
     if (path === `/events/${branch.id}`)
       return mode.supply
@@ -676,7 +670,7 @@ test("a repeated cursor, another snapshot, or a partial head scan from a peer bl
   mode.activity = "repeat";
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "mirror: malformed answer: the activity scan repeated or malformed a cursor",
+    "mirror: incomplete: The server sent an invalid page of your signed records.",
   );
   await expect(knownHistory(page)).toContainText(
     "needs a complete scan of every configured peer",
@@ -691,19 +685,15 @@ test("a repeated cursor, another snapshot, or a partial head scan from a peer bl
   mode.activity = "wrong-snapshot";
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "mirror: malformed answer: the activity scan answered for another snapshot",
+    "mirror: incomplete: The server sent an invalid page of your signed records.",
   );
   await expect(knownHistory(page)).toContainText("needs a complete scan");
   mode.activity = "ok";
   mode.heads = "endless";
   await page.goto("/identity");
-  await page.evaluate(async () => {
-    const { SCAN_LIMITS } = await import(String("/src/data/lifecycle.ts"));
-    SCAN_LIMITS.pages = 2;
-  });
   await page.getByRole("link", { name: "Start" }).click();
   await expect(knownHistory(page)).toContainText(
-    "mirror: incomplete: the head scan did not end within 2 pages",
+    "mirror: incomplete: Own history exceeds the browser work limit",
   );
   await expect(knownHistory(page)).toContainText("needs a complete scan");
   expect(
@@ -826,26 +816,27 @@ test("a lost connection, a timeout, or a malformed activity shape after the head
   mode.activity = "abort";
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "mirror: incomplete: the activity scan stopped (No connection to the server.)",
+    "mirror: incomplete: No connection to the server.",
   );
   await expect(knownHistory(page)).toContainText("needs a complete scan");
   // Malformed shape: the shared activity reader rejects the page.
   mode.activity = "bad-shape";
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "mirror: malformed answer: The server returned an invalid activity page.",
+    "mirror: incomplete: The server sent an invalid page of your signed records.",
   );
   await expect(knownHistory(page)).toContainText("needs a complete scan");
   // Timeout: the scan deadline aborts the pending request, which the HTTP layer reports as a timeout.
   mode.activity = "hang";
-  await page.goto("/identity");
-  await page.evaluate(async () => {
-    const { SCAN_LIMITS } = await import(String("/src/data/lifecycle.ts"));
-    SCAN_LIMITS.millis = 1500;
+  await page.addInitScript(() => {
+    const fetchPage = window.fetch.bind(window);
+    window.fetch = (input, options) => String(input).includes("/mirror/api/v1/identities/")
+      ? Promise.reject(new DOMException("Timed out.", "TimeoutError"))
+      : fetchPage(input, options);
   });
-  await page.getByRole("link", { name: "Start" }).click();
+  await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "mirror: incomplete: the activity scan stopped (The server did not answer in time.)",
+    "mirror: incomplete: The server did not answer in time.",
   );
   await expect(knownHistory(page)).toContainText("needs a complete scan");
   await createSuccessor(page);

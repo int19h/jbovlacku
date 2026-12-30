@@ -102,13 +102,13 @@ function home(reader: Author) {
       manifest: {},
       packages: [],
     })),
-    "/api/v1/identity-heads/": logged(() =>
+    "/api/v1/identity-heads/": logged((url) =>
       state.historyDown
         ? down()
         : {
             snapshot: state.snapshot,
-            identity: reader.identity,
-            heads: frontier(state.events, reader.identity),
+            identity: key(url),
+            heads: frontier(state.events, key(url)),
             next: null,
           },
     ),
@@ -161,7 +161,7 @@ function browser(reader: Author, saved: Envelope[] = []) {
   const own = () => [...outbox, ...fetched.values()];
   const store = {
     get: async (name: string, key: string) =>
-      name === "heads" ? frontier(own(), reader.identity) : meta.get(key),
+      name === "heads" ? frontier(own(), key) : meta.get(key),
     put: async (_name: string, key: string, value: unknown) => {
       writes++;
       meta.set(key, value);
@@ -480,7 +480,7 @@ test("a partial online read lasts for one page", async () => {
   server.successors.set(old.identity, current.identity);
   own.navigated();
   const second = await own.trust();
-  assert.equal(server.count("identity-heads/"), 2);
+  assert.equal(server.count("identity-heads/"), 3);
   assert.equal(second?.complete, true);
   assert.equal(second?.rows[0].heads[0].subject, subject(31));
 });
@@ -739,15 +739,15 @@ test("a read keeps the records of an earlier key that it fetched before it ended
   t.after(() => (globalThis.fetch = send));
   let seen = 0;
   globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
-    if (String(args[0]).includes("/events/") && ++seen === 200)
+    if (String(args[0]).includes(`/identities/${encodeURIComponent(old.identity)}/activity`) && ++seen === 3)
       stop.abort(new DOMException("The deadline passed.", "TimeoutError"));
     return send(...args);
   }) as typeof fetch;
-  await assert.rejects(read(stop.signal));
+  assert.equal((await read(stop.signal)).complete, false);
   globalThis.fetch = send;
-  assert.equal(server.count("events/"), 200);
-  // Saved records of an earlier key prove no link to it.
-  assert.equal(local.meta.has(`own-continuity:${current.identity}`), false);
+  assert.equal(seen, 3);
+  // The signed link was confirmed before loading the earlier records.
+  assert.equal(local.meta.has(`own-continuity:${current.identity}`), true);
   const saved = await loadOwnHistory(local.store, current.identity, {
     offline: true,
     registers: true,
@@ -758,7 +758,7 @@ test("a read keeps the records of an earlier key that it fetched before it ended
   const second = await read();
   assert.equal(second.complete, true);
   assert.equal(second.events.size, old.events.length + current.events.length);
-  assert(server.count("events/") <= 205, `${server.count("events/")} requests`);
+  assert(server.count("events/") <= 2, `${server.count("events/")} requests`);
   const writes = local.writes();
   assert.equal((await read()).complete, true);
   assert(server.count("events/") <= 1);
