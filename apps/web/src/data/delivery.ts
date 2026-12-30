@@ -12,6 +12,7 @@ import {
 import {
   getReceipt,
   transientReceiptFailure,
+  stopMaterializationRetry,
   forgetMaterializedReceipt,
   MaterializationPendingError,
   receiptBindingMatches,
@@ -842,6 +843,7 @@ export class DeliveryEngine {
               );
               signal.throwIfAborted();
               if (!variantError) break;
+              stopMaterializationRetry(variantError);
               if (!transientReceiptFailure(variantError)) break;
               await abortable(
                 new Promise<void>((resolve) => setTimeout(resolve, 200)),
@@ -868,6 +870,7 @@ export class DeliveryEngine {
                 continue;
               }
               rememberAcceptedReceipt(receipt, target);
+              stopMaterializationRetry(error);
               current = true;
               continue;
             }
@@ -906,6 +909,7 @@ export class DeliveryEngine {
       return await abortable(restore(), signal);
     } catch (error) {
       if (options.signal?.aborted) throw error;
+      if (error instanceof MaterializationPendingError) throw error;
       if (signal.aborted || transientReceiptFailure(error))
         throw new MaterializationPendingError();
       return current;

@@ -613,11 +613,8 @@ The reservation is address space. The operating system supplies real memory only
 If the host refuses the reservation, or if a dictionary needs more, the memory grows on demand as before. Results do not change.
 The browser makes no reservation.
 
-To see whether the number became too small, start a server under `node --trace-gc` with a checkpoint that the same build saved.
-Each line names its isolate, which is one JavaScript heap. The evaluation thread has its own isolate.
-Frequent `Mark-Compact` lines from that isolate during the restore are a reason to look, not a proof. A refused reservation shows the same picture.
-Confirm that `reserve_memory` returned true. Then compare `memory.buffer.byteLength` before and after the restore in that thread.
-If it grew, the number is too small.
+If a worker grows beyond its reservation, it logs one `evaluation_memory_grew` event.
+The event gives the worker number and both sizes in bytes.
 
 ## Browser development
 
@@ -1061,7 +1058,7 @@ If another AI task from this network is running, a second task that passes the o
 If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
 IPv6 requests count against both their /64 and /48 allowances. One IPv4 address has one allowance.
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.
-A private random key remains stable across restarts. Legacy records with no network identity count against every network until their windows end.
+A private random key remains stable across restarts.
 
 The initial provider request is bounded at 2,097,152 bytes before any generated-frame allowance.
 Generated-frame follow-up tasks add at most `G` bytes to that bound.
@@ -1096,7 +1093,7 @@ The log leaves unknown provider usage unknown. A provider error with a valid rep
 If a cancellation, timeout, provider error or transport failure leaves the cost unknown, the turn counts its worst case.
 While a job runs, admission counts the larger of its complete reservation and accumulated charges.
 Every sent answer has one settlement. When a job ends for any reason, its reservation ends. An answer that the server never asked for counts nothing.
-A job that was open when the process stopped counts its complete reservation.
+An ordered stop settles sent answers before storage closes. A job that remains open after a crash counts its complete reservation.
 The last paid answer sets the spending window for all charges in that job.
 Every turn sends `usage: { include: true }`, including correction turns.
 [OpenRouter's usage guide](https://openrouter.ai/docs/cookbook/administration/usage-accounting) says that this field is deprecated because usage is automatic.

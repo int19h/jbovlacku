@@ -1581,6 +1581,8 @@ export class AssistanceService {
   private network = new Map<string, { expires: number; count: number }>();
   /** AI tasks only. Embedding requests have places of their own in embeddingSlots. */
   private running = 0;
+  private stopping = new AbortController();
+  private taskWork = new Set<Promise<void>>();
   private embeddingWork = new Map<string, EmbeddingOperation>();
   private embeddingSlots = new Map<string, number>();
   private embeddingLifetimes = new Set<Promise<void>>();
@@ -1652,6 +1654,7 @@ export class AssistanceService {
     callerSignal?: AbortSignal,
     beforeSend?: (operation: string) => Promise<void>,
   ): Promise<EmbeddingResult & { operation: string }> {
+    this.stopping.signal.throwIfAborted();
     callerSignal?.throwIfAborted();
     const configured = this.options.provider;
     if (!configured)
@@ -1733,7 +1736,7 @@ export class AssistanceService {
         ),
       Math.max(1, deadline - this.now()),
     );
-    const signal = controller.signal;
+    const signal = AbortSignal.any([controller.signal, this.stopping.signal]);
     const admission = this.budgetLock(async () => {
       callerSignal?.throwIfAborted();
       signal.throwIfAborted();
@@ -1777,14 +1780,6 @@ export class AssistanceService {
         throw busy;
       }
       if (operator) {
-        this.rollExpiredEntries(now);
-        this.compactEmbeddingCosts();
-        if (this.budgetEntries.size >= 16384)
-          throw new AssistanceError(
-            429,
-            "billing_history_limit",
-            "The spending ledger is full. Retain its charges and wait for older entries to expire.",
-          );
         const total = [...this.operatorCharges.values()].reduce(
           (sum, value) => sum + value,
           0,
@@ -1798,20 +1793,13 @@ export class AssistanceService {
             "billing_operator_limit",
             "This run reached its operator cost ceiling. Raise --max-cost-usd to admit another batch.",
           );
-        const monthlyFailure = this.operatorMonthlyLimit(
-          prepared.estimatedUsd,
-          config,
-          now,
-        );
-        if (monthlyFailure) throw monthlyFailure;
       }
-      const limit = operator
-        ? null
-        : this.spendingLimit(
-            prepared.estimatedUsd,
-            config,
-            caller.kind === "query" ? hashes : [],
-          );
+      const limit = this.spendingLimit(
+        prepared.estimatedUsd,
+        config,
+        caller.kind === "query" ? hashes : [],
+        !!operator,
+      );
       if (limit) {
         const failure = (await limit.json()) as {
           code: string;
@@ -1920,6 +1908,15 @@ export class AssistanceService {
       error.retryAfterMs = metadata.retryAfterMs;
       throw error;
     }
+  }
+
+  async stopAssistance(): Promise<void> {
+    this.stopping.abort(
+      new AssistanceError(503, "stopping", "The server is stopping."),
+    );
+    await this.budgetTail;
+    await Promise.all(this.taskWork);
+    await this.drainEmbeddingTransports();
   }
 
   /** Stop new host calls first. Keep storage and its lock until admitted transport and settlement end. */
@@ -2342,39 +2339,6 @@ export class AssistanceService {
     });
     return { total, afterDeadlineTotal, events, hasActive };
   }
-  private operatorMonthlyLimit(
-    estimate: number,
-    config: ProviderConfig,
-    now: number,
-  ): AssistanceError | null {
-    const monthlyBudget = config.monthlyBudgetUsd ?? 100;
-    if (estimate > monthlyBudget)
-      return new AssistanceError(
-        429,
-        "billing_monthly_limit",
-        `This batch exceeds the server 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD).`,
-      );
-    const monthly = this.monthlyState(now);
-    if (monthly.total + estimate <= monthlyBudget) return null;
-    let remaining = monthly.total;
-    let releaseAt = (Math.floor(now / 86400000) + 31) * 86400000;
-    for (const event of monthly.events) {
-      remaining -= event.release;
-      if (remaining + estimate <= monthlyBudget + 1e-12) {
-        releaseAt = event.at;
-        break;
-      }
-    }
-    this.recordServerLimitReached("monthly", releaseAt, estimate, now);
-    const error = new AssistanceError(
-      429,
-      "billing_monthly_limit",
-      `This server reached its 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD) until ${utcDateText(releaseAt)}.`,
-    );
-    error.retryAfterMs =
-      Math.max(1, Math.ceil((releaseAt - now) / 1000)) * 1000;
-    return error;
-  }
   private networkUnits(network: string): string[] {
     const normalized =
       normalizeClientNetwork(network.replace(/\/64$/, "")) || network;
@@ -2418,11 +2382,30 @@ export class AssistanceService {
     estimate: number,
     config: ProviderConfig,
     networkHashes: string[],
+    operator = false,
   ): Response | null {
     const now = this.now();
     this.rollExpiredEntries(now);
     this.compactEmbeddingCosts();
-    if (!fitsEmptyAllowance(config, estimate))
+    const historyFull = this.budgetEntries.size >= 16384;
+    if (operator && historyFull)
+      return json(
+        errorShape(
+          "billing_history_limit",
+          "The spending ledger is full. Retain its charges and wait for older entries to expire.",
+        ),
+        429,
+      );
+    const monthlyBudget = config.monthlyBudgetUsd ?? 100;
+    if (operator && estimate > monthlyBudget)
+      return json(
+        errorShape(
+          "billing_monthly_limit",
+          `This batch exceeds the server 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD).`,
+        ),
+        429,
+      );
+    if (!operator && !fitsEmptyAllowance(config, estimate))
       return json(
         errorShape(
           "billing_request_too_large",
@@ -2437,10 +2420,11 @@ export class AssistanceService {
     };
     const failures: Failure[] = [];
     let monthUsedUp = false;
-    for (const [limitName, window, limit] of [
+    const serverWindows = [
       ["hourly", 3600000, config.hourlyBudgetUsd],
       ["daily", 86400000, config.dailyBudgetUsd],
-    ] as const) {
+    ] as const;
+    for (const [limitName, window, limit] of operator ? [] : serverWindows) {
       let total = this.held(now, window);
       if (total + estimate <= limit) continue;
       const entries = [...this.budgetEntries.values()].filter(
@@ -2481,7 +2465,6 @@ export class AssistanceService {
         hasActive,
       });
     }
-    const monthlyBudget = config.monthlyBudgetUsd ?? 100;
     const monthly = this.monthlyState(now);
     if (monthly.total + estimate > monthlyBudget) {
       let remaining = monthly.total;
@@ -2493,7 +2476,8 @@ export class AssistanceService {
           break;
         }
       }
-      monthUsedUp = monthly.afterDeadlineTotal + estimate > monthlyBudget;
+      monthUsedUp =
+        operator || monthly.afterDeadlineTotal + estimate > monthlyBudget;
       this.recordServerLimitReached("monthly", releaseAt, estimate, now);
       failures.push({
         kind: "monthly",
@@ -2509,7 +2493,7 @@ export class AssistanceService {
         const entries = [...this.budgetEntries.values()].filter(
           (entry) =>
             (entry.active || entry.at + window > now) &&
-            (!entry.networkHashes.length || entry.networkHashes.includes(hash)),
+            entry.networkHashes.includes(hash),
         );
         // A network limit counts what the network already spent. A running request counts
         // its settled answers here, and its full reservation only against the server.
@@ -2545,7 +2529,7 @@ export class AssistanceService {
         });
       }
     }
-    if (this.budgetEntries.size >= 16384)
+    if (historyFull)
       failures.push({
         kind: "history",
         releaseAt: Math.min(
@@ -2564,7 +2548,9 @@ export class AssistanceService {
       return json(
         errorShape(
           "billing_monthly_limit",
-          `AI help is used up for this month on this server until ${utcDateText(finalReleaseAt)}.`,
+          operator
+            ? `This server reached its 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD) until ${utcDateText(finalReleaseAt)}.`
+            : `AI help is used up for this month on this server until ${utcDateText(finalReleaseAt)}.`,
         ),
         429,
         { "retry-after": String(seconds) },
@@ -2573,12 +2559,12 @@ export class AssistanceService {
     const [code, message] = failures.every((item) => item.kind === "network")
       ? [
           "billing_network_limit",
-          `AI help is not available for you until ${time}.`,
+          `AI help is used up for your network until ${time}.`,
         ]
       : failures.some((item) => item.hasActive)
         ? [
             "billing_pending",
-            `AI help is busy for now on this server. Try again by ${time} or sooner.`,
+            `AI help is busy for now on this server. Try again at ${time}, or sooner.`,
           ]
         : [
             "billing_limit",
@@ -2868,7 +2854,7 @@ export class AssistanceService {
     if (until === -Infinity) return null;
     if (used.length)
       return this.retry(
-        `AI help is not available for you until ${utcTimeText(until, now)}.`,
+        `AI help is used up for your network until ${utcTimeText(until, now)}.`,
         [until],
         "billing_network_limit",
       );
@@ -2882,7 +2868,7 @@ export class AssistanceService {
         [until],
       );
     return this.retry(
-      `AI help is busy for now on this server. Try again by ${utcTimeText(until, now)} or sooner.`,
+      `AI help is busy for now on this server. Try again at ${utcTimeText(until, now)}, or sooner.`,
       [until],
       "billing_pending",
     );
@@ -3083,6 +3069,7 @@ export class AssistanceService {
         checkComponentContext(input, context);
         const estimate = estimateAssistanceCost(input, context, config);
         return await this.budgetLock(async () => {
+          this.stopping.signal.throwIfAborted();
           this.sweep();
           this.session(request, true);
           if (this.budgetUnavailable) await this.saveBudget();
@@ -3194,7 +3181,8 @@ export class AssistanceService {
             },
             context,
           );
-          void work;
+          this.taskWork.add(work);
+          void work.finally(() => this.taskWork.delete(work));
           return json(
             {
               job: id,
@@ -3280,7 +3268,11 @@ export class AssistanceService {
     const timeout = AbortSignal.timeout(
       Math.max(1, Math.floor(job.deadline - this.now())),
     );
-    const signal = AbortSignal.any([job.controller.signal, timeout]);
+    const signal = AbortSignal.any([
+      job.controller.signal,
+      timeout,
+      this.stopping.signal,
+    ]);
     try {
       log = newLog(request.operation, config, await this.version);
       signal.throwIfAborted();
@@ -3305,7 +3297,7 @@ export class AssistanceService {
       job.state = "completed";
     } catch (error) {
       job.result = null;
-      if (job.controller.signal.aborted) {
+      if (job.controller.signal.aborted || this.stopping.signal.aborted) {
         job.state = "canceled";
         job.error = null;
       } else {

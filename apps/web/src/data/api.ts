@@ -677,6 +677,11 @@ export function transientReceiptFailure(error: unknown) {
         (error.status >= 500 && error.status < 600)))
   );
 }
+/** End this wait when the server asks for a later retry. */
+export function stopMaterializationRetry(error: unknown) {
+  if ((retryAtOf(error) ?? 0) > Date.now())
+    throw new MaterializationPendingError();
+}
 /** Wait for local accepted records, without changing their delivery state. */
 export async function waitForMaterialization(
   options: RequestOptions,
@@ -696,12 +701,12 @@ export async function waitForMaterialization(
         ),
     );
   if (!localPeer(options.peer) || !selected().length) return;
-  const signal =
-    wait.signal ??
-    AbortSignal.any([
-      AbortSignal.timeout(15000),
-      ...(options.signal ? [options.signal] : []),
-    ]);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    controller.signal,
+    wait.signal ?? AbortSignal.timeout(15000),
+    ...(options.signal ? [options.signal] : []),
+  ]);
   try {
     while (selected().length) {
       signal.throwIfAborted();
@@ -724,6 +729,7 @@ export async function waitForMaterialization(
               });
             } catch (error) {
               signal.throwIfAborted();
+              stopMaterializationRetry(error);
               if (transientReceiptFailure(error)) continue;
               if (wait.unconfirmable) {
                 await wait.unconfirmable(accepted);
@@ -769,6 +775,8 @@ export async function waitForMaterialization(
   } catch (error) {
     if (options.signal?.aborted) throw error;
     throw new MaterializationPendingError();
+  } finally {
+    controller.abort();
   }
 }
 export function httpsUrl(value: unknown): value is string {

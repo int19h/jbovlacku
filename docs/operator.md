@@ -371,6 +371,9 @@ Paid calls of the server include editor AI assistance, query embeddings for mean
 An index run that you start with `semantic-cli.ts` while the server is stopped counts in the same ledger and stops at the 30-day limit.
 The limits for an hour and for 24 hours do not apply to that run. Set its own ceiling with `--max-cost-usd`.
 
+Without a trusted proxy setting, the server uses the address of the connection.
+If a proxy makes those connections, all visitors through it share one network allowance.
+
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
 When a network already runs an AI task, its second task starts only if the hourly server limit then still has room for ordinary help with places for another network (about 1.81 USD at the default prices).
@@ -398,9 +401,13 @@ If the configured prices are too low, the provider refuses every AI request, so 
 An empty model price, provider name, route, or model name stops startup while AI assistance is enabled.
 
 A running request holds its full worst case. When it ends, only the answers that the server sent still count.
-An answer counts its reported cost, or its own worst case if the cost stays unknown, for example after a cancel or a timeout.
+An answer counts its reported cost, or its own worst case if the cost stays unknown.
+If you use your own upstream key, the server adds the upstream charge when the answer includes it.
+If the answer omits that charge, the ledger can count only the fee from the provider that routes the call.
+Set a separate limit on the upstream key.
 A provider error with a valid reported cost counts that cost, including zero.
-A request that was running when the server process stopped counts its full worst case.
+An ordered stop cancels active requests and saves the charges for sent answers.
+After a crash, a request that was still open counts its full worst case.
 The server logs one `ai_budget` event with `"state":"reached"` when a server limit is reached and `"state":"resumed"` when calls resume.
 
 The server saves all charges in `assistance-spending.sqlite` inside `JVC_DATA_DIR`.

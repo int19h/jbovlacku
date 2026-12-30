@@ -39,6 +39,7 @@ import {
 import { DictionaryService } from "../src/service.ts";
 import { createQwenProfile, profileId } from "../src/semantic/profile.ts";
 import { SemanticIndexer } from "../src/semantic/indexer.ts";
+import { createLifecycleServer } from "../../../apps/server/src/lifecycle.ts";
 import { SqliteAssistanceBudgetStore } from "../../../apps/server/src/assistance.ts";
 import { SqliteVectorStore } from "../../../apps/server/src/semantic.ts";
 import { NodeVectorScanner } from "../../../apps/server/src/semantic-scanner.ts";
@@ -2185,7 +2186,7 @@ test("9.3: a person at a full server reads that AI help is busy, and only a pers
   assert.equal(stranger.code, "billing_pending");
   assert.equal(
     stranger.message,
-    "AI help is busy for now on this server. Try again by 09:02 UTC or sooner.",
+    "AI help is busy for now on this server. Try again at 09:02 UTC, or sooner.",
   );
   // A second session on the first network has no results of its own.
   const neighbor = await refusal(
@@ -2222,7 +2223,7 @@ test("9.3: the hourly number of tasks of one network names the time and no earli
   assert.equal(refused.headers.get("retry-after"), "3600");
   assert.deepEqual(await refused.json(), {
     code: "billing_network_limit",
-    message: "AI help is not available for you until 10:00 UTC.",
+    message: "AI help is used up for your network until 10:00 UTC.",
     event: null,
     field: null,
   });
@@ -2650,5 +2651,80 @@ test("9.2: the room for another network is exactly the price of ordinary help wi
     }
   } finally {
     gate.resolve();
+  }
+});
+
+test("both provider routes count charges paid with an upstream key", async () => {
+  const now = () => Date.UTC(2026, 11, 1);
+  const usage = {
+    cost: 0.01,
+    is_byok: true,
+    cost_details: { upstream_inference_cost: 0.6 },
+  };
+  const provider = {
+    ...providerConfig({ JVC_AI_ENABLED: "enabled" }, async () => "disposable-key")!,
+    fetch: async (url: RequestInfo | URL) =>
+      String(url).endsWith("/embeddings")
+        ? Response.json({ usage }, { status: 500 })
+        : Response.json({ ...definitionCompletion(usage.cost), usage }),
+  };
+  const ledger = new SqliteAssistanceBudgetStore(":memory:");
+  try {
+    const app = buildApp(provider, now, { budgetStore: ledger });
+    await app.runSettled(definitionRequest(), "198.51.100.1");
+    await assert.rejects(
+      app.service.embed([utf8("test")], {
+        kind: "query", network: "198.51.100.1", route: "nebius",
+      }),
+      { code: "embedding_provider" },
+    );
+    await app.service.drainEmbeddingTransports();
+    assert.deepEqual((await ledger.load())!.entries.map((row) => row.settledUsd), [0.61, 0.61]);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an ordered stop settles a sent turn before storage closes", async () => {
+  const now = () => Date.UTC(2026, 11, 1);
+  let sent!: () => void;
+  const started = new Promise<void>((resolve) => { sent = resolve; });
+  let canceled = false;
+  const provider = {
+    ...providerConfig({ JVC_AI_ENABLED: "enabled" }, async () => "disposable-key")!,
+    fetch: async (_url: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init!.signal!;
+        signal.addEventListener("abort", () => {
+          canceled = true;
+          reject(signal.reason);
+        }, { once: true });
+        sent();
+      }),
+  };
+  const ledger = new SqliteAssistanceBudgetStore(":memory:");
+  const app = buildApp(provider, now, { budgetStore: ledger });
+  const host = createLifecycleServer({
+    assetsDir: ".", acceptedHosts: [], clientIpHeader: "x-real-ip",
+    trustedProxies: [], corsOrigins: [], log: () => {},
+    servicePromise: Promise.resolve({
+      fetch: async () => new Response(),
+      service: app.service,
+    }),
+  });
+  try {
+    await host.settled;
+    const response = await app.route("/assist", await app.session(), definitionRequest());
+    assert.equal(response?.status, 202);
+    await started;
+    const reserved = (await ledger.load())!.entries[0].reservedUsd;
+    await host.stopAccepting();
+    assert.equal(canceled, true);
+    const [row] = (await ledger.load())!.entries;
+    assert.equal(row.active, false);
+    assert.equal(row.reservedUsd, 0);
+    assert.ok(row.settledUsd > 0 && row.settledUsd < reserved);
+  } finally {
+    ledger.close();
   }
 });

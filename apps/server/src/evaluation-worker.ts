@@ -2,7 +2,7 @@ import {
   STATE_EXPORT_VERSION,
   stateFrames,
 } from "../../../packages/core/src/state-export.ts";
-import { parentPort, workerData } from "node:worker_threads";
+import { parentPort, threadId, workerData } from "node:worker_threads";
 import { contentHash, initializeCore } from "../../../packages/core/src/index.ts";
 import {
   EvaluationSession,
@@ -24,11 +24,26 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
   let session: EvaluationSession | undefined;
   let faulted = false;
   const encoder = new TextEncoder();
+  let memory: WebAssembly.Memory;
+  let reservedBytes = 0;
+  const send = (message: unknown, transfer?: ArrayBuffer[]) => {
+    const bytes = memory.buffer.byteLength;
+    if (reservedBytes && bytes > reservedBytes) {
+      console.warn(JSON.stringify({
+        event: "evaluation_memory_grew",
+        worker: threadId,
+        reserved_bytes: reservedBytes,
+        bytes,
+      }));
+      reservedBytes = 0;
+    }
+    port.postMessage(message, transfer);
+  };
   const sendState = (id: number, allowDelta = false) => {
     const delta = allowDelta ? session!.state_delta() : "null";
     const kind = delta === "null" ? "state" : "delta";
     const bytes = encoder.encode(kind === "state" ? session!.state() : delta);
-    port.postMessage(
+    send(
       {
         id,
         value: {
@@ -43,9 +58,9 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
     );
   };
   try {
-    await initializeCore(workerData.wasm);
+    ({ memory } = await initializeCore(workerData.wasm));
     // A refusal is no error. Memory then grows on demand.
-    reserve_memory(RESERVED_BYTES);
+    if (reserve_memory(RESERVED_BYTES)) reservedBytes = memory.buffer.byteLength;
     port.postMessage({ id: 0 });
   } catch (error) {
     port.postMessage({ id: 0, error: String(error) });
@@ -129,7 +144,7 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
           if (!base && Buffer.byteLength(text) > 4 * 1024 * 1024)
             throw new Error("The ranking inputs exceed the transfer limit.");
           const bytes = encoder.encode(text);
-          port.postMessage({ id, value: bytes }, [bytes.buffer]);
+          send({ id, value: bytes }, [bytes.buffer]);
           return;
         }
         case "resultCheckpoint":
@@ -138,17 +153,17 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
             operation === "resultCheckpoint"
               ? session!.result_checkpoint(value)
               : session!.checkpoint(value);
-          port.postMessage({ id, value: bytes }, [bytes.buffer as ArrayBuffer]);
+          send({ id, value: bytes }, [bytes.buffer as ArrayBuffer]);
           return;
         }
         default:
           throw new Error("Unknown evaluation operation.");
       }
-      port.postMessage({ id, value: result });
+      send({ id, value: result });
     } catch (error) {
       const terminal = error instanceof WebAssembly.RuntimeError;
       faulted = terminal;
-      port.postMessage({ id, error: String(error), terminal });
+      send({ id, error: String(error), terminal });
       // A trap can leave Rust borrows and allocations unfinished. Never reuse it.
       if (terminal) port.close();
     }

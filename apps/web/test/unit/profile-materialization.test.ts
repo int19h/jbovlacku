@@ -548,3 +548,36 @@ test("a 404 with failed marker writes can repeat its notice in a new engine", as
     assert.equal(hasPendingMaterialization(), false);
   }
 });
+
+for (const phase of ["event", "first receipt", "receipt poll"] as const) {
+  test(`the ${phase} retry stops when the server asks the reader to wait`, async (t) => {
+    const { restore, receipt, completed, evidence } = profile(42);
+    if (phase === "event") receipt.envelope_hash = "sha256:" + "b".repeat(64);
+    const setTimer = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", (callback: () => void, ms: number) =>
+      setTimer(callback, ms === 200 ? 0 : ms),
+    );
+    let reads = 0;
+    const limitedRead = phase === "receipt poll" ? 2 : 1;
+    t.mock.method(globalThis, "fetch", async () => {
+      reads++;
+      if (reads === limitedRead)
+        return Response.json({ code: "temporary" }, {
+          status: phase === "first receipt" ? 429 : 503,
+          headers: {
+            "retry-after": phase === "receipt poll"
+              ? new Date(Date.now() + 30000).toUTCString()
+              : "30",
+          },
+        });
+      return Response.json(reads < limitedRead ? receipt : completed);
+    });
+    try {
+      await assert.rejects(restore(), /Its view is still updating/);
+      assert.equal(reads, limitedRead);
+      assert.equal(evidence.size, 0);
+    } finally {
+      forgetMaterializedReceipt(receipt);
+    }
+  });
+}

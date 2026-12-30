@@ -512,6 +512,9 @@ export class DictionaryService {
     });
     this.backgroundSemantic.start();
   }
+  stopAssistance() {
+    return this.assistance.stopAssistance();
+  }
   async stopSemanticIndexing() {
     await this.backgroundSemantic?.close();
   }

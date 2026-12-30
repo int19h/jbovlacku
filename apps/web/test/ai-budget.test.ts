@@ -372,18 +372,19 @@ test("9.6.5: meaning search at a reached budget limit shows word results and the
       [
         "embedding_busy",
         "90",
-        /Meaning search is busy\. Try again by .+ or sooner\./,
+        /Meaning search is busy\. Try again at .+, or sooner\./,
       ],
       [
         "billing_network_busy",
         "90",
-        /Meaning search is busy\. Try again by .+ or sooner\./,
+        /Meaning search is busy\. Try again at .+, or sooner\./,
       ],
       [
         "billing_pending",
         "90",
-        /Meaning search is busy\. Try again by .+ or sooner\./,
+        /Meaning search is busy\. Try again at .+, or sooner\./,
       ],
+      ["billing_network_limit", "3000", /Meaning search is used up for your network until /],
       ["billing_limit", "3000", /Meaning search is not available until /],
       ["embedding_rate_limited", "5", /Meaning search is not available until /],
     ] as const) {
@@ -464,7 +465,7 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
       message: "The server can word this in any way.",
       retryAfter: "1800",
       expected:
-        /AI help is not available for you until .+\. You can fill the fields in by hand\./,
+        /AI help is used up for your network until .+\. You can fill the fields in by hand\./,
     },
     {
       code: "billing_network_busy",
@@ -492,10 +493,10 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
     {
       code: "billing_pending",
       message:
-        "AI help is busy for now on this server. Try again by 14:02 UTC or sooner.",
+        "AI help is busy for now on this server. Try again at 14:02 UTC, or sooner.",
       retryAfter: "60",
       expected:
-        /AI help is busy for now on this server\. Try again by .+ or sooner\. You can fill the fields in by hand\./,
+        /AI help is busy for now on this server\. Try again at .+, or sooner\. You can fill the fields in by hand\./,
     },
     {
       code: "billing_monthly_limit",
