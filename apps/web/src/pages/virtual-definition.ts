@@ -18,6 +18,7 @@ import {
   personalScoresNote, viewScores, wantsRankingInputs, RANKING_OMITTED,
 } from "../components/localview.ts";
 
+export const retiredConversion = "The base definition is retired. Judgments on this conversion are inactive.";
 const places = { se: 2, te: 3, ve: 4, xe: 5 };
 
 function exactLink(descriptor: VirtualDescriptor) {
@@ -78,6 +79,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     if (status.eligibility === "unavailable")
       return unavailable(status.reasons.includes("conflicted")
         ? "The status of the base definition is in conflict."
+        : status.reasons.includes("not_selected") ? "This view did not select the base definition."
         : "This conversion is unavailable in this view.");
     if (source.envelope.header.action.kind !== "definition.publish" ||
         source.envelope.header.content?.hash !== exact.base_body ||
@@ -95,13 +97,14 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
         text(personal ? "Personal view" : "Site view")),
     );
     const retired = status.eligibility === "inactive";
-    if (retired)
-      main.append(p("The base definition is retired. Judgments on this conversion are inactive.", "notice"));
+    let noRank = retired ? retiredConversion : undefined;
+    if (noRank) main.append(p(noRank, "notice"));
     const score = personal ? null : exact.score;
-    let reason = !personal && !exact.calculation ? RANKING_OMITTED : undefined;
+    let reason = !noRank && !personal && !exact.calculation ? RANKING_OMITTED : undefined;
     if (reason) main.append(p(reason, "notice"));
     const block = definitionBlock(app, source, {
       context, personal, score, unavailable: !score,
+      get noRank() { return noRank; },
       get reason() { return reason; },
       status: retired ? "deprecated" : undefined,
       calculation: personal ? null : exact.calculation,
@@ -109,20 +112,22 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       converted: { id, content, word: key, view, place: places[conversion] },
     });
     main.append(block);
-    if (!personal) return;
+    if (!personal || noRank) return;
 
     const note = personalScoresNote(app, context, {
       insert: (node) => block.after(node), onRetry: retry,
     });
-    note.scheduleNotReady();
+
     try {
       const word = await getWord(key, { spelling, snapshot, view, inputs: true, signal });
       if (!context.live()) return;
       if (!word.virtuals?.some((v) => v.id === id)) {
-        note.settle(false);
-        block.after(p("Personal scores are unavailable for this spelling.", "small"));
+        noRank = "Personal scores are unavailable for this spelling.";
+        updateDefinitionScore(block, { score: null, unavailable: true, calculation: null });
+        block.after(p(noRank, "small"));
         return;
       }
+      note.scheduleNotReady();
       const result = await viewScores(app, key, word, { personal, signal });
       if (!context.live()) return;
       const found = result.scores.find((s) => s.target === id) ?? null;

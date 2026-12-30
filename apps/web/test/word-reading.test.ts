@@ -2686,7 +2686,7 @@ test("missing ranking offers a view switch without promising scores", async ({ p
   const details = page.locator(".definition-list .judgment-details").first();
   await details.locator("summary").click();
   await expect(details.getByRole("link", { name: "Open the Trust page" })).toHaveAttribute("href", "/trust");
-  expect.soft(await details.locator("[data-personal-reason]").innerText())
+  expect.soft(await details.innerText())
     .toContain("You can switch to the site view on the Trust page.");
   await site.click();
   await expect(page.getByText(omission, { exact: true })).toBeVisible();
@@ -2866,6 +2866,10 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await page.goto(url!);
     await expect(page.locator("main")).toContainText(retired ? "is retired" : "in conflict");
     await expect(page.locator("article.definition")).toHaveCount(retired ? 1 : 0);
+    if (retired) {
+      await page.locator(".judgment-details summary").click();
+      await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
+    }
     await expect(page.locator("article button")).toHaveCount(0);
     await page.unroute("**/api/v1/virtual-definitions/**");
   }
@@ -2893,6 +2897,8 @@ test("exact conversion stays readable without automatic spelling recognition", a
   });
   await page.goto(exact);
   await expect(page.locator("main")).toContainText("Personal scores are unavailable for this spelling.");
+  await page.locator(".judgment-details summary").click();
+  await expect(page.locator(".judgment-details")).toContainText("Personal scores are unavailable for this spelling.");
   await expect(page.locator("article .prose")).toContainText("and");
   await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);

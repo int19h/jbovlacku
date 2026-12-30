@@ -1,3 +1,4 @@
+import { definitionExclusion } from "../components/cutoff.ts";
 import { meaningPrivacy } from "../components/meaning-privacy.ts";
 import { meaningSearchGroup } from "../components/meaning-search.ts";
 import {
@@ -1136,9 +1137,10 @@ function hitRow(
         if (control) updateJudgmentControl(control, options);
         else controlSlot.replaceChildren(judgmentControl(app, target, options));
       };
-      if (!word) {
+      const noRank = definitionExclusion(word, previewId);
+      if (!word || noRank) {
         controlSlot.replaceChildren(
-          judgmentControl(app, target, { score: null, unavailable: true }),
+          judgmentControl(app, target, { score: null, unavailable: true, noRank }),
         );
       } else if (personal) {
         const control = judgmentControl(app, target, {

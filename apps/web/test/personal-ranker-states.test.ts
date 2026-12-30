@@ -1893,10 +1893,13 @@ for (const surface of ["word", "definition", "rafsi", "search"]) {
       await expect(reason).toBeVisible();
       expect(await counts()).toEqual({ sent: 1, stopped: 1 });
     }
+    const details = page.locator(".judgment-details").first();
+    if (surface === "rafsi") await details.locator("summary").click();
     await page.getByRole("button", { name: "Retry", exact: true }).first().click();
     await expect(reason).toHaveCount(0);
     if (surface === "search") await expect(scores).toHaveCount(20);
     else await expect(scores.first()).toBeVisible();
+    if (surface === "rafsi") await expect(details.locator("summary")).toContainText("reviewer");
     if (surface === "word") {
       await navigateInApp(page, "/word/vlacku?lang=en");
       await expect(page.locator(`[data-key="${fx.definitions.vlacku}"]`).locator(scores)).toBeVisible();
@@ -1951,5 +1954,31 @@ for (const change of ["identity", "choices"]) {
     });
     expect(first).toEqual(current);
     expect(await counts()).toEqual({ sent: 2, stopped: 0 });
+  });
+}
+for (const surface of ["definition", "rafsi", "word"]) {
+  test(`excluded ${surface} needs no personal calculation`, async ({ page }) => {
+    const counts = await holdFirstRanking(page);
+    const event = fixture().definitions.cukta1;
+    await page.route("**/api/v1/words/**", async (route) => {
+      const response = await route.fetch();
+      const word = await response.json();
+      Object.assign(word, { scores: [], layers: [], unavailable_scores: [] });
+      if (surface !== "rafsi") Object.assign(word, { definitions: [], statuses: [] });
+      if (surface !== "definition") {
+        for (const pair of word.assignments) pair.status = "inactive";
+      }
+      await route.fulfill({ response, json: word });
+    });
+    await navigateInApp(page, surface === "definition" ? "/definition/" + encodeURIComponent(event)
+      : surface === "rafsi" ? "/rafsi/cku" : "/word/cukta");
+    const details = page.locator(".judgment-details").first();
+    await details.locator("summary").click({ timeout: 5000 });
+    const why = surface === "definition" ? "This view did not select" : "This pair is inactive";
+    await expect(details).toContainText(why);
+    await expect(page.locator(".judgment .score").first()).toHaveAttribute("title", new RegExp(why));
+    await page.clock.fastForward(60_001);
+    expect((await counts()).sent).toBe(0);
+    await expect(page.getByText(/Ranking was not calculated|Personal scores are not ready/)).toHaveCount(0);
   });
 }
