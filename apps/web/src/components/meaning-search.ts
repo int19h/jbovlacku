@@ -1,4 +1,5 @@
 import type { App } from "../app/context.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   rememberState,
@@ -296,15 +297,15 @@ export async function meaningSearchGroup(
           controls.replaceChildren();
           if (offset < result.hits.length) {
             controls.append(
-              p(`${result.hits.length - offset} more meaning results.`, "meta"),
+              p(loading ? "Loading more meaning results…" : `${result.hits.length - offset} more meaning results.`, "meta"),
             );
             for (const [label, limit] of [
               ["Show more", 20],
               ["Show all", 100],
             ] as const)
               controls.append(
-                button(label, () => {
-                  const moveFocus = controls.contains(document.activeElement);
+                button(label, (event) => {
+                  const moveFocus = expandFocus(event.currentTarget, controls, context.focus);
                   void expansion.run(() => reveal(limit, moveFocus));
                 }),
               );
@@ -372,23 +373,22 @@ export async function meaningSearchGroup(
               `Meaning result unavailable: ${describe(error)}`,
               "notice",
             );
-            const retry = button("Retry reading", async () => {
+            const retry = button("Retry reading", async (event) => {
               if (loading || expansion.busy() || !live()) return;
+              const moveFocus = expandFocus(event.currentTarget, slot, context.focus);
               retry.disabled = true;
               await expansion.run(async () => {
                 await readRow(position, slot);
                 if (!live()) return;
                 remember();
                 refresh();
-                (
-                  slot.querySelector<HTMLElement>(".hw,button") ?? status
-                ).focus();
+                moveFocus(slot.querySelector<HTMLElement>(".hw,button"));
               });
             });
             slot.replaceChildren(notice, retry);
           }
         };
-        const reveal = async (limit: number, moveFocus = false) => {
+        const reveal = async (limit: number, moveFocus?: ReturnType<typeof expandFocus>) => {
           if (loading || !live()) return;
           const firstNew = offset;
           loading = true;
@@ -406,16 +406,7 @@ export async function meaningSearchGroup(
             if (live()) {
               remember();
               refresh();
-              if (moveFocus)
-                (
-                  rows.children[firstNew]?.querySelector<HTMLElement>(
-                    ".hw,button",
-                  ) ??
-                  controls.querySelector<HTMLElement>(
-                    "button:not(:disabled)",
-                  ) ??
-                  status
-                ).focus();
+              moveFocus?.(rows.children[firstNew]?.querySelector<HTMLElement>(".hw,button") ?? null);
               expansion.changed();
             }
           }
@@ -451,7 +442,7 @@ export async function meaningSearchGroup(
         if (live()) {
           expansion.changed();
           if (focusAfter && document.activeElement === document.body)
-            (body.querySelector<HTMLElement>(".hw,button") ?? status).focus();
+            context.focus(body.querySelector<HTMLElement>(".hw,button") ?? status, { preventScroll: true });
         }
       }
     };

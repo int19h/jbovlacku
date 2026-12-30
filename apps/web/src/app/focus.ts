@@ -146,3 +146,24 @@ export function watchReaderFocus(
     },
   };
 }
+
+/** Keeps footer height when no row arrives and moves focus without scrolling unless the reader moved elsewhere. */
+export function expandFocus(
+  control: EventTarget | null,
+  footer: HTMLElement,
+  focus: (target: HTMLElement, options?: FocusOptions) => boolean,
+): (target: HTMLElement | null, holdHeight?: boolean) => void {
+  const at = (el: HTMLElement) => {
+    const active = document.activeElement;
+    return active === el || !(active instanceof Element) || active === document.body;
+  };
+  let pressed = control instanceof HTMLElement && at(control) ? control : null;
+  const height = footer.offsetHeight;
+  return (target, holdHeight = false) => {
+    footer.style.setProperty("--pagination-height", holdHeight && height ? `${height}px` : "");
+    if (!pressed || !target) return;
+    const keep = at(pressed);
+    pressed = null;
+    if (keep) focus(target, { preventScroll: true });
+  };
+}

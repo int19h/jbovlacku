@@ -9,7 +9,6 @@ import { disclosure, el, link, p, text } from "../lib/dom.ts";
 import { languageName } from "../lib/format.ts";
 import { routes } from "../app/router.ts";
 import {
-  getPreferredView,
   loadEnvelope,
   loadRecord,
   RequestError,
@@ -58,7 +57,7 @@ export function receiptLines(
   receipt: Receipt,
   record: LoadedRecord,
   alone: boolean,
-  choice: string | null = getPreferredView(),
+  choice: string | null,
 ): HTMLElement[] {
   const { header } = record.envelope;
   const body = bodyOf(record);

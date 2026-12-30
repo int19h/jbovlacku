@@ -17,6 +17,7 @@ import {
   rafsiProblem,
   recordProblem,
 } from "../model/record-check.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   navigationCount,
@@ -491,32 +492,39 @@ export async function rafsiPage(
         ),
       );
   const cards = el("div");
-  const moreLine = el("p", { class: "meta" });
+  const moreLine = el("div", { class: "meta pagination-end" });
   let shown = 0;
-  const render = async (limit: number) => {
-    while (shown < Math.min(limit, words.length)) {
+  let loading = false;
+  const render = async (limit: number, control?: EventTarget | null) => {
+    if (loading || !context.live()) return;
+    loading = true;
+    const moveFocus = control ? expandFocus(control, moreLine, context.focus) : null;
+    if (control instanceof HTMLButtonElement) control.disabled = true;
+    const firstNew = cards.childElementCount;
+    try {
+      while (shown < Math.min(limit, words.length)) {
+        if (!context.live()) return;
+        const word = words[shown];
+        const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
+        if (!context.live()) return;
+        cards.append(card);
+        shown++;
+      }
+      moreLine.replaceChildren();
+      if (shown < words.length) {
+        const more = button("Show all", (event) => void render(words.length, event.currentTarget), {
+          class: "btn btn-quiet",
+        });
+        moreLine.append(text(`${words.length - shown} more… `), more);
+      }
+      moveFocus?.(cards.children[firstNew]?.querySelector<HTMLElement>("a,button") ?? null);
+    } catch (error) {
       if (!context.live()) return;
-      const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
-      if (!context.live()) return;
-      cards.append(card);
-      shown++;
-    }
-    moreLine.replaceChildren();
-    if (shown < words.length) {
-      const more = button(
-        "Show all",
-        async () => {
-          more.disabled = true;
-          try {
-            await render(words.length);
-          } catch (error) {
-            if (context.live()) main.append(p(describe(error), "notice"));
-          }
-        },
-        { class: "btn btn-quiet" },
-      );
-      moreLine.append(text(`${words.length - shown} more… `), more);
+      const notice = el("p", { class: "notice", tabindex: "-1", text: describe(error) });
+      moreLine.replaceChildren(notice);
+      moveFocus?.(notice, true);
+    } finally {
+      loading = false;
     }
   };
   main.append(cards, moreLine);

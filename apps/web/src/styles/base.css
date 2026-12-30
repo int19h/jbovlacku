@@ -85,6 +85,7 @@ th {
   font-size: 13px;
   font-weight: 500;
   color: var(--ink3);
+  overflow-wrap: normal;
 }
 .num {
   font-variant-numeric: tabular-nums;

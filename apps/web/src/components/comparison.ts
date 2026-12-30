@@ -178,7 +178,7 @@ export function changedValues(
       more.textContent = `${items.length - shown} more changes. Show the next 50`;
       container.append(more);
     }
-    if (focus) first?.focus();
+    if (focus) first?.focus({ preventScroll: true });
   };
   appendBatch();
   return container;
