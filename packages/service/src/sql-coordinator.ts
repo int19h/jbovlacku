@@ -24,8 +24,11 @@ import {
 import type { SqliteConnection } from "./sqlite.ts";
 import { eventLoopTurn, Slices } from "./event-loop.ts";
 import {
+  actionKind,
+  extractHostSemanticRecord,
   hostRecordVersion,
   semanticProjectionVersion,
+  utf8,
 } from "../../core/src/index.ts";
 import {
   RECENT_HEAD_SQL,
@@ -140,6 +143,52 @@ export class SqlRowsCoordinator {
       JSON.stringify(this.metadata(emptyState())),
     );
     this.requireSnapshotFormat();
+    this.prepareFirstDefinitions();
+  }
+  /** Build the index once for stores that already have accepted records. */
+  private prepareFirstDefinitions() {
+    const exists = () =>
+      this.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='first_definitions'",
+      ).length > 0;
+    if (exists()) return;
+    this.sql.transaction(() => {
+      if (exists()) return;
+      this.sql.exec(
+        "CREATE TABLE first_definitions (word TEXT PRIMARY KEY, event TEXT NOT NULL, position INTEGER NOT NULL)",
+      );
+      let last = 0;
+      for (;;) {
+        const rows = this.sql.exec(
+          "SELECT rowid, id, value FROM events WHERE rowid>? ORDER BY rowid LIMIT ?",
+          last,
+          READ_PAGE_ROWS,
+        );
+        if (!rows.length) break;
+        for (const row of rows)
+          this.indexFirstDefinition(String(row.id), JSON.parse(String(row.value)));
+        last = Number(rows[rows.length - 1].rowid);
+      }
+    });
+  }
+  private indexFirstDefinition(id: string, event: StoredEvent) {
+    const { header, position } = event;
+    if (actionKind(header) !== "definition.publish") return;
+    // The header names the word even if its body arrived late or was removed.
+    const record = extractHostSemanticRecord(
+      utf8(JSON.stringify({ id, header, signature: "" })),
+    );
+    if (!JSON.parse(record).action_valid) return;
+    this.sql.exec(
+      "INSERT INTO first_definitions VALUES(?,?,?) ON CONFLICT(word) DO UPDATE SET event=excluded.event, position=excluded.position WHERE excluded.position < first_definitions.position",
+      header.action.word as string,
+      id,
+      position,
+    );
+  }
+  async firstDefinition(word: string): Promise<string | undefined> {
+    const row = this.sql.exec("SELECT event FROM first_definitions WHERE word=?", word)[0];
+    return row ? String(row.event) : undefined;
   }
   /**
    * A new directory gets the number of the snapshot format. A directory with
@@ -417,6 +466,7 @@ export class SqlRowsCoordinator {
         id,
         value,
       );
+      if (old === undefined) this.indexFirstDefinition(id, event);
       // The version row is the event without its local journal position. The
       // same commit closes the prior open row and opens the new one, so the
       // open rows always equal the accepted events and no read reconciles them.

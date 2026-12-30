@@ -600,7 +600,7 @@ test("B11 a later page appends even when its snapshot field differs", async ({ p
   await page.getByRole("button", { name: "Show older submissions" }).click();
   await expect(page.getByText("The list changed. Refresh to see the latest submissions.")).toHaveCount(0);
   await expect(page.getByText("word1")).toBeVisible();
-  await expect(page.getByText("other")).toBeVisible();
+  await expect(page.getByRole("link", { name: "other", exact: true })).toBeVisible();
 });
 
 test("B11 lost connectivity keeps the rows", async ({ page }) => {
@@ -1283,4 +1283,45 @@ test("an empty part names the gap, the filter, or the end", async ({ page }) => 
     await expect(page.getByText("No matching submissions in this part of the list.")).toHaveCount(0);
   });
   expect(failures, failures.join("\n")).toEqual([]);
+});
+
+test("recent filters keep their choices across reload, Back and older pages", async ({ page }) => {
+  const requests: URLSearchParams[] = [];
+  await page.route("**/api/v1/recent*", async (route) => {
+    const { searchParams } = new URL(route.request().url());
+    requests.push(searchParams);
+    const older = searchParams.has("after");
+    await route.fulfill({
+      json: pageBody([item(older ? 1 : 2, { spelling: older ? "olderword" : "newerword" })],
+        older ? null : CURSOR(2)),
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/recent");
+  const boxes = ["Include retired results", "New words", "Not yet reviewed by others"]
+    .map((name) => page.getByRole("checkbox", { name, exact: true }));
+  for (const box of boxes) {
+    await expect(box).toBeVisible();
+    await expect(box).not.toBeChecked();
+    await box.check();
+  }
+  await page.goBack();
+  await expect(page).toHaveURL(/\/recent\?retired=1&new=1$/);
+  await expect(boxes[2]).not.toBeChecked();
+  await page.goForward();
+  await expect(page).toHaveURL(/\/recent\?retired=1&new=1&unreviewed=1$/);
+  for (const box of boxes) await expect(box).toBeChecked();
+  await page.reload();
+  for (const box of boxes) await expect(box).toBeChecked();
+  await expect(page.getByText("newerword")).toBeVisible();
+  await expect(page.getByText("A word is new if this server had no definition of it before.")).toBeVisible();
+  await expect.poll(() => fitsWidth(page)).toBe(true);
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(page.getByText("olderword")).toBeVisible();
+  expect(Object.fromEntries(requests.at(-1)!)).toEqual({
+    retired: "1", new: "1", unreviewed: "1", after: "2",
+  });
+  await shot(page, "filters-390");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shot(page, "filters-1280");
 });

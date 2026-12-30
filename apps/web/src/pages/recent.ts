@@ -187,11 +187,20 @@ function renderItem(item: Item) {
 
 export async function recentPage(route: Route, context: RenderContext, _app: App) {
   const { main } = context;
-  const retired = route.params.get("retired") === "1";
+  const filters = [
+    ["retired", "Include retired results"],
+    ["new", "New words"],
+    ["unreviewed", "Not yet reviewed by others"],
+  ] as const;
+  const enabled = filters.filter(([name]) => route.params.get(name) === "1");
   context.title("Recent submissions");
   main.className = "surface-search";
   const above = el("div", { class: "meta", role: "status", "aria-live": "polite" });
-  const below = el("div", { class: "meta", role: "status", "aria-live": "polite" });
+  const below = el("div", {
+    class: "meta recent-pagination",
+    role: "status",
+    "aria-live": "polite",
+  });
   const list = el("div");
   let generation = 0;
   let busyAppend = false;
@@ -203,7 +212,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
 
   const query = (after: string | null) => {
     const params = new URLSearchParams();
-    if (retired) params.set("retired", "1");
+    for (const [name] of enabled) params.set(name, "1");
     if (after) params.set("after", after);
     const text = params.toString();
     return text ? `?${text}` : "";
@@ -275,6 +284,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
     const append = mode === "append";
+    const priorBottomHeight = append ? below.offsetHeight : 0;
     busyAppend = append;
     flight?.abort();
     stopWaiting();
@@ -317,7 +327,10 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       }
       // Retired entries alone also give an empty list without the box.
       const all =
-        !retired && (!append || !shown.size) && !parsed.items.length && parsed.next === null
+        enabled.length === 0 &&
+        (!append || !shown.size) &&
+        !parsed.items.length &&
+        parsed.next === null
           ? await api<unknown>("/recent?retired=1", { signal }, LIMIT)
               .then(parseAnswer)
               .catch(() => null)
@@ -332,6 +345,13 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         list.replaceChildren(...nodes);
       }
       for (const row of parsed.items) shown.add(row.event);
+      // Keep the reading place when the last page replaces the older button.
+      below.style.setProperty(
+        "--recent-pagination-height",
+        append && shown.size && !nodes.length && parsed.next === null
+          ? `${priorBottomHeight}px`
+          : "",
+      );
       finish(parsed.next, parsed.items.length, nodes[0] ?? null, none);
     } catch (error) {
       if (!context.live() || token !== generation) return;
@@ -355,12 +375,19 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       text: "Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.",
     }),
     el("p", { text: "New submissions can take time to appear." }),
+    el("p", { text: "A word is new if this server had no definition of it before." }),
     el(
       "div",
       { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:center" },
-      checkbox("Include retired results", retired, (on) => {
-        navigate(on ? "/recent?retired=1" : "/recent");
-      }),
+      ...filters.map(([name, label]) =>
+        checkbox(label, route.params.get(name) === "1", (on) => {
+          const params = new URLSearchParams(route.params);
+          if (on) params.set(name, "1");
+          else params.delete(name);
+          const query = params.toString();
+          navigate(query ? `/recent?${query}` : "/recent");
+        }),
+      ),
       button("Refresh", () => {
         void load(null, "replace");
       }),

@@ -10,6 +10,7 @@ import {
   collectRecent,
   isSubmissionAction,
   recentItem,
+  reviewedByOthers,
   recentRequest,
   SERVER_NAME,
   submissionVisible,
@@ -3276,7 +3277,10 @@ export class DictionaryService {
     const parsed = recentRequest(url.searchParams);
     if (!parsed.ok)
       throw new ApiError(parsed.status, parsed.code, parsed.message);
-    if (!this.coordinator.readSubmissions)
+    if (
+      !this.coordinator.readSubmissions ||
+      (parsed.newWords && !this.coordinator.firstDefinition)
+    )
       throw new ApiError(
         503,
         "resource_unavailable",
@@ -3299,13 +3303,31 @@ export class DictionaryService {
       collected = await collectRecent(
         read,
         parsed.after,
-        (row) => {
+        async (row) => {
           const event = snapshot.events.get(row.event);
-          return submissionVisible(
-            event,
-            evaluation.receipts[row.event],
-            evaluation.publications[row.event],
-            parsed.retired,
+          const publication = evaluation.publications[row.event];
+          if (
+            !event ||
+            !submissionVisible(
+              event,
+              evaluation.receipts[row.event],
+              publication,
+              parsed.retired,
+            )
+          )
+            return false;
+          if (
+            (parsed.newWords || parsed.unreviewed) &&
+            publication.kind !== "definition.publish"
+          )
+            return false;
+          if (parsed.unreviewed && reviewedByOthers(evaluation, row.event, publication.issuer))
+            return false;
+          if (!parsed.newWords) return true;
+          const parents = event.header.action.parents as unknown[];
+          return (
+            parents.length === 0 &&
+            (await this.coordinator.firstDefinition!(publication.word)) === row.event
           );
         },
         async (row) => {
