@@ -723,20 +723,20 @@ A word-scoped block on the base alone does not silently become a block on the co
 Matching shuns and blocks remove actor influence and routes. They do not erase the virtual merely because that actor authored the base.
 Base eligibility, lifecycle authority, status, and content-retention rules still determine whether its content can appear.
 
-For unjudged exact-zero candidates, apply the format's deterministic starting order within each editorial layer.
-Native definitions and virtuals with reviewed base frames precede unjudged imports. Imports precede virtuals with unreviewed frames.
-Within each category, full target ID decides presentation order. Other candidates keep the positions that ordinary layer ordering gives them.
+Apply the format's starting order within each active layer to candidates known to have no judgment from a person with influence.
+Order stored imports first, then stored native definitions and reviewed-frame virtuals, then unreviewed-frame virtuals.
+Within each group, full target ID decides presentation order.
+Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
 A native published predicate frame is its author's review claim. An imported frame requires `legacy.conversion.review: "reviewed"` for this preference.
 Those claims establish no expertise guarantee. This order adds no numerical score or reviewer.
 Without a computable virtual, an ordinary imported definition stays in the candidate list and keeps its category.
-Unknown scores or reviewer evidence never count as unjudged zero.
 
 A new base revision creates a new virtual target. Judgments stay with the old base revision and never move automatically.
 When a known revision exists, the old block says “A newer base revision is available” and links to it separately.
 The page retains the exact old content, score, and target. An unavailable child does not replace that content or establish a new preferred revision.
 Deprecating or retracting the base deactivates its virtual's judgments. Restoring eligibility reactivates those same judgments.
 The format's [base-state table](format.md#identity-eligibility-and-authorship) defines score status, layers, virtual eligibility, and package status for every base state.
-An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and never enters the zero-reviewer sublist.
+An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and stays out of the starting order.
 Deactivated judgments supply no score or effective direct-reviewer count. They remain inspectable as history and resolve normally after restoration.
 Withheld or missing base bytes make the virtual unavailable. A cached converted copy never bypasses a content refusal.
 Virtuals have no separate Retire or Restore control. Those actions apply to the controlled base publication.
@@ -2894,7 +2894,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 36. Refuse `ve` and `xe` beyond a fixed frame, preserve a variadic tail, and retain sparse context and unspecified-frame limits.
     Refuse `se` with `minimum: 1` and explicit places 1 and 2. Permit it with `minimum: 2` without changing the minimum or which places are required.
 37. Find `te vecnu` through `buyer`, `te vecnu`, and `tervecnu` with local and remote conversion coverage. Expose absent package coverage without a query upload.
-38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified unjudged starting order without numerical author weight.
+38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified starting order without numerical author weight.
 39. Route typed forms and `existing.conversion` through the same virtual target. Judge that target independently and edit the base in its original order.
 40. Read mappings, compare ordinary and virtual candidates, judge a virtual, and edit base places with keyboard and screen-reader controls at narrow widths.
 41. Keep virtual judgments on their exact old base after a revision. Show a newer-base notice without changing the old target or copying its judgments.

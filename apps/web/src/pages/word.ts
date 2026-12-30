@@ -862,7 +862,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         ? "Definitions with your judgments appear first within each ranking layer and within the unranked group. Scores and ranking layers stay the same."
         : "Definitions with your judgments appear first, followed by event order."
       : ranked
-        ? "Definitions follow ranking layers, then event order."
+        ? "Definitions follow ranking layers. Unranked definitions follow event order."
         : "Definitions appear in event order.";
     if (orderText.data !== sentence) orderText.data = sentence;
   };
@@ -978,7 +978,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const why = deprecated
       ? "Retired definitions are not ranked against each other."
       : `The pairwise comparisons do not put the definitions in this group in one order.${allZero ? " Every score in this group is zero." : ""}`;
-    const sentence = `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "Presentation order follows event IDs."}`;
+    const sentence = `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "The order within this group does not indicate a preference."}`;
     let node = layerNotes.get(layer);
     if (!node) {
       node = p(sentence, "meta layer-note");

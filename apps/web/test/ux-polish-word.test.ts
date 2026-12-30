@@ -344,7 +344,7 @@ test("a tied layer gives a reason that holds for every kind of layer", async ({
   await page.goto("/word/brodatest");
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. The order within this group does not indicate a preference.",
     ),
   ).toBeVisible();
   // The layer may come from a comparison cycle, which this client cannot
@@ -414,7 +414,7 @@ test("the deprecated layer says that its definitions are not ranked against each
   await expect(page.locator("article.definition")).toHaveCount(3);
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. Retired definitions are not ranked against each other. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. Retired definitions are not ranked against each other. The order within this group does not indicate a preference.",
     ),
   ).toBeVisible();
 });
@@ -2171,7 +2171,7 @@ for (const key of ["no key", "a key"] as const)
     expect(await order(page)).not.toEqual(before);
     await expect(note).toContainText(
       key === "no key"
-        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers, then event order."
+        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers. Unranked definitions follow event order."
         : "Definitions with your judgments appear first within each ranking layer and within the unranked group.",
     );
   });
@@ -2213,7 +2213,7 @@ test("a selection in the judgments-first explanation survives the scores", async
   release();
   await scored(page);
   await expect(note).toContainText(
-    "Definitions follow ranking layers, then event order.",
+    "Definitions follow ranking layers. Unranked definitions follow event order.",
   );
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("browser");
 });

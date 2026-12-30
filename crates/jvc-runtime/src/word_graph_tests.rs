@@ -47,7 +47,7 @@ fn evaluation(calculation: &str, languages: &[&str]) -> Evaluation {
             publications.push(json!({
                 "id": definition(n), "kind": "definition.publish", "language": language,
                 "assignment": null, "eligible": "eligible", "content_available": true,
-                "status": "active", "effective": true, "imported": n % 2 == 1,
+                "status": "active", "effective": true, "imported": n % 2 == 0,
             }));
             if *language != "eo" {
                 judgments[definition(n)] = json!({"ann": "bless"});
@@ -140,7 +140,7 @@ fn a_failed_rafsi_graph_keeps_the_starting_order_of_definitions() {
         assert_eq!(attempts, 2);
         let result: Value = serde_json::from_str(&bytes).unwrap();
         assert_eq!(result["unavailable_scores"], json!([rafsi()]));
-        // The native definition comes before the imported one.
+        // The import has the later ID but comes first.
         assert_eq!(result["layers"], json!([[definition(2), definition(1)]]));
     }
 }

@@ -782,22 +782,21 @@ fn extended_virtual_evaluation_json(
     let canon_w = canonical_converted_word();
     let alias_w = alias_converted_word();
 
-    // Stored unjudged imported definition FIRST (smaller ID), then unjudged native definition
-    // (larger ID), so zero-order category sorting puts native BEFORE import and fails if
-    // `imported` were restored as `false`!
-    let d_canon_import_unjudged = all.add(
-        &canon_w,
-        Some("en"),
-        None,
-        json!({"imported": true, "judgments": []}),
-    );
+    // Give the native definition the earlier ID so the import must move ahead of it.
+    // If the ranking inputs lose the import flag, the order is wrong.
     let d_canon_native_unjudged = all.add(
         &canon_w,
         Some("en"),
         None,
         json!({"imported": false, "frame_reviewed": true, "judgments": []}),
     );
-    assert!(d_canon_import_unjudged < d_canon_native_unjudged);
+    let d_canon_import_unjudged = all.add(
+        &canon_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "judgments": []}),
+    );
+    assert!(d_canon_native_unjudged < d_canon_import_unjudged);
 
     // Stored judged definition on canonical_word so its judge CANON_JUDGE enters the
     // `(definition, canonical_word, "en")` context even when ranking `alias_word`!
@@ -809,19 +808,19 @@ fn extended_virtual_evaluation_json(
     );
 
     // Stored unjudged imported and native definitions on alias_word too, plus a judged one.
-    let d_alias_import_unjudged = all.add(
-        &alias_w,
-        Some("en"),
-        None,
-        json!({"imported": true, "judgments": []}),
-    );
     let d_alias_native_unjudged = all.add(
         &alias_w,
         Some("en"),
         None,
         json!({"imported": false, "frame_reviewed": true, "judgments": []}),
     );
-    assert!(d_alias_import_unjudged < d_alias_native_unjudged);
+    let d_alias_import_unjudged = all.add(
+        &alias_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "judgments": []}),
+    );
+    assert!(d_alias_native_unjudged < d_alias_import_unjudged);
     all.add(
         &alias_w,
         Some("en"),
@@ -849,7 +848,7 @@ fn extended_virtual_evaluation_json(
         "te",
         &[(VIRTUAL_JUDGE, "bless"), (CID, "curse"), (READER, "bless")],
     );
-    // 3. Native active base (unjudged virtual -> category 1).
+    // 3. Native active base (unjudged virtual -> category 2).
     all.add(
         &base_w,
         Some("en"),
@@ -1033,7 +1032,7 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
                             .flat_map(|layer| layer.as_array().unwrap())
                             .map(|v| v.as_str().unwrap())
                             .collect();
-                        // Verify native unjudged precedes imported unjudged despite larger event ID.
+                        // The import comes first despite its later ID.
                         let (imp_id, nat_id) = if word == &canon_w {
                             (&canon_imp_id, &canon_nat_id)
                         } else {
@@ -1042,8 +1041,8 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
                         let pos_nat = flat_layers.iter().position(|id| id == nat_id).unwrap();
                         let pos_imp = flat_layers.iter().position(|id| id == imp_id).unwrap();
                         assert!(
-                            pos_nat < pos_imp,
-                            "{calculation}, {label}: native {nat_id} must precede imported {imp_id}"
+                            pos_imp < pos_nat,
+                            "{calculation}, {label}: imported {imp_id} must precede native {nat_id}"
                         );
                     }
                     if !refused && groups.len() == 2 {

@@ -312,14 +312,14 @@ It rejects ineligible entries. Callers must filter them before constructing rank
 Known deprecated entries form a retired layer without a context or numerical estimate.
 The layer builder collapses comparison cycles before it computes successive layers, then orders IDs stably inside each layer.
 `layers_from_comparisons` accepts a complete bounded set of validated pair decisions from different contexts.
-`order_unjudged` changes only active, known unjudged structural-zero slots in complete layers.
+`order_unjudged` reorders only active definitions whose reviewers are all known to have zero influence.
 Presentation data retains deprecation from its matching score, so retired positions keep their ID order.
 An incomplete layer list is invalid input to this helper, rather than a resource-ceiling failure.
-A zero-influence reviewer still occupies its position, and missing reviewer information grants no preference.
+A reviewer with zero influence still counts as a reviewer. Their judgment does not change the starting order.
 
 The existing native/Wasm kernel script also executes the decision vectors.
 They cover margin crossings, tiny residues, counted allowances, structural potential, selection gates, cycles, and presentation permutations.
-The exact module remains the fraction-based reference and stays unchanged.
+Both modules use the same graph reachability rule for presentation order.
 
 ## Owned numerical tasks
 
