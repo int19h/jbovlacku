@@ -2622,6 +2622,7 @@ test("an omitted site ranking leaves the short cache immediately", async ({ page
 test("an omitted site ranking on a reviewer request explains the missing details", async ({ page }) => {
   await omitSiteRanking(page, (url) => url.includes("reviewers=1"));
   await page.goto("/word/cukta?lang=en");
+  await settledWord(page);
   const card = page.locator("article.definition").first();
   await card.getByText(/^\d+ reviewers?$/).click();
   await expect(card.getByText(omission)).toBeVisible();
@@ -2684,6 +2685,7 @@ test("missing ranking offers a view switch without promising scores", async ({ p
     calculation: null, scores: [], layers: [], unavailable_scores: [],
   });
   await page.goto("/word/cukta?lang=en");
+  await settledWord(page);
   const site = page.getByRole("button", { name: "Use the site view" });
   await expect(site).toBeVisible();
   const details = page.locator(".definition-list .judgment-details").first();
