@@ -190,6 +190,7 @@ function spawnServerProcess(
   };
   for (const key of [
     "JVC_PUBLIC_ORIGIN",
+    "JVC_ALLOW_EMPTY",
     "JVC_ALLOWED_HOSTS",
     "JVC_CORS_ORIGINS",
     "JVC_VIEW",
@@ -290,6 +291,38 @@ async function waitUntilReadyHttp(port: number, timeoutMs = 15000) {
   throw new Error(`Port ${port} did not answer 200 on /api/health/ready.`);
 }
 
+test("a public start requires a record or explicit permission for an empty dictionary", async (t) => {
+  const work = await mkdtemp(join(testRoot, "public-start-"));
+  const assets = await createAssetsFixture(work);
+  const data = join(work, "data");
+  const start = (allow?: string) => {
+    const proc = spawnServerProcess(data, assets, {
+      JVC_PUBLIC_ORIGIN: "https://dict.example",
+      JVC_ALLOW_EMPTY: allow,
+    });
+    t.after(async () => { await proc.killAndWait("SIGTERM"); });
+    return proc;
+  };
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const refuse = async (allow?: string) => {
+    const proc = start(allow);
+    await assert.rejects(proc.waitForJsonEvent("listening"), /exited \(1/);
+    assert.ok(proc.stderr().includes(data));
+    assert.match(proc.stderr(), /JVC_DATA_DIR.*JVC_ALLOW_EMPTY=enabled/);
+  };
+  await refuse();
+  // A crash can leave the file before SQLite has created the tables.
+  await writeFile(join(data, "coordinator.sqlite"), "");
+  await refuse("false");
+  const fresh = start("enabled");
+  await fresh.waitForJsonEvent("ready");
+  await fresh.killAndWait("SIGKILL");
+  await refuse();
+  const retry = start("enabled");
+  await retry.waitForJsonEvent("ready");
+  await retry.killAndWait("SIGTERM");
+});
+
 test("4.6.1 SIGKILL of a child lock holder releases the lock immediately with no manual step", async () => {
   const work = await mkdtemp(join(testRoot, "lock-sigkill-"));
   const dataDir = join(work, "data");
@@ -369,6 +402,7 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
     const second = track(
       spawnServerProcess(dataDir, assetsDir, {
         JVC_PUBLIC_ORIGIN: "https://dict.example",
+        JVC_ALLOW_EMPTY: "enabled",
         JVC_ALLOWED_HOSTS: "10.0.2.2",
       }),
     );
@@ -810,6 +844,9 @@ test("a stop signal in a recorded step of a start ends the process before the ne
     assert.equal(accepted.status, 201, accepted.body);
     // An orderly stop saves the evaluation for the next start.
     assert.equal((await first.killAndWait("SIGTERM")).code, 0, first.stderr());
+    const published = start(source, { JVC_PUBLIC_ORIGIN: "https://dict.example" });
+    await published.waitForJsonEvent("ready");
+    await published.killAndWait("SIGTERM");
     const cache = join(source, "evaluation-cache");
     assert.equal((await readdir(cache)).length, 1);
 

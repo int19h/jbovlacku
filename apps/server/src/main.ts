@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -350,6 +352,18 @@ async function initializeService(
   }
 }
 
+// A first start can leave a file or a schema without any accepted records.
+function hasRecords(path: string) {
+  if (!existsSync(path)) return false;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='events'").get() &&
+      db.prepare("SELECT 1 FROM events LIMIT 1").get();
+  } finally {
+    db.close();
+  }
+}
+
 // Step 2: Take the data directory lock.
 await durableDirectory(directory);
 // SQLite reads this once, at the first open. A rewrite of a database then needs
@@ -378,6 +392,11 @@ const lifecycle = createLifecycleServer({
 lifecycleState = () => lifecycle.state();
 
 try {
+  if (publicOrigin && process.env.JVC_ALLOW_EMPTY !== "enabled" &&
+      !hasRecords(join(directory, "coordinator.sqlite")))
+    throw new Error(
+      `No dictionary records in ${directory}. Correct JVC_DATA_DIR or set JVC_ALLOW_EMPTY=enabled to start a new empty dictionary.`,
+    );
   await lifecycle.listen(listenPort, listenHost, directory);
 } catch (error) {
   for (const signal of ["SIGTERM", "SIGINT"] as const)

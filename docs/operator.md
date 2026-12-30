@@ -12,6 +12,51 @@ The choice applies to new definitions and their notes, glosses, and etymology. R
 Keep the archive and journal with the source files. List scans can miss edits that leave the timestamp unchanged. The notice records the importer’s report and does not prove historical consent.
 Both commands propose `simple-routes-shun-v1` with `work` set to `200000`. The operator chooses whether to adopt that view.
 
+## First load and recovery on a host with one disk
+
+Use this procedure when only the running service can reach the disk.
+For example, on Render a [persistent disk](https://render.com/docs/disks) is unavailable to build commands and [one-off jobs](https://render.com/docs/one-off-jobs).
+
+1. Make a private [backup](#save-the-dictionary-and-restore-it) on the source machine or use the latest verified backup after a loss.
+   For an importer proposal, [load it locally](development.md#initial-lensisku-data) before making the backup.
+   Keep the printed digest, snapshot and view separately.
+   Prepare a copy of the current [policy](#stop-writes-or-refuse-one-key) with writes stopped and all refusals intact.
+2. Save the paid meaning index separately if you have one.
+   Stop the source server and index jobs first.
+   Use `sqlite3 "$JVC_DATA_DIR/semantic-vectors.sqlite" ".backup vectors"` on the source machine after checking that the file exists.
+   Check that `sqlite3 vectors 'PRAGMA quick_check'` prints `ok`.
+   Keep its profile and route with the backup.
+3. Mount a writable disk at `/var/lib/jbovlacku` in the [container](development.md#container-package).
+   Leave `JVC_AI_ENABLED` and `JVC_SEMANTIC_INDEXING` unset.
+   Set the [health check](https://render.com/docs/health-checks) to `/api/health/live`.
+   Deploy with this temporary start command (on Render, [Docker Command](https://render.com/docs/docker)).
+   It answers the health check and returns HTTP 503 for everything else.
+   ```sh
+   node -e 'process.on("SIGTERM",()=>process.exit());require("http").createServer((q,r)=>{r.writeHead(q.url==="/api/health/live"?200:503);r.end()}).listen(+process.env.PORT,"0.0.0.0")'
+   ```
+
+4. Open a [shell on the running instance](https://render.com/docs/ssh) after it passes the check.
+   Run `cd /app; D=/var/lib/jbovlacku; B=apps/server/dist/backup.js; df -h "$D"`.
+   Choose an unused directory name for each new restore attempt, such as `new` below.
+   On one two-CPU host with 8 GiB of memory, 89,688 records took 5.2 GB including the archive and 2.1 GB of vectors after startup.
+   Allow extra room for growth and any old directory.
+5. Upload each file to the disk under a temporary name, for example `scp -s archive USER@HOST:/var/lib/jbovlacku/archive.part` from your machine.
+   Compare `sha256sum` on both machines before renaming the files to `archive`, `policy` and, if available, `vectors`.
+   Repeat any interrupted upload.
+6. Run `node "$B" --check "$D/archive"` and compare the digest with the saved one.
+   Run `node "$B" restore "$D/archive" "$D/new" --policy "$D/policy"`.
+   Check for `restore_complete` and review any policy differences.
+   The check took 72 seconds and the restore took 410 seconds in the same trial.
+   If you lose the shell during restore, restart the service with the temporary command. Repeat step 4.
+   For an [incomplete restore](#save-the-dictionary-and-restore-it), remove only `$D/new.restore-incomplete`. Repeat step 6.
+7. If you saved vectors, run `mv "$D/vectors" "$D/new/semantic-vectors.sqlite"` before starting the server.
+   After an interruption, verify the file at its new path or repeat the move from the verified upload.
+   Restore the matching `JVC_SEMANTIC_PROFILE` and `JVC_SEMANTIC_ROUTE` before enabling meaning search.
+8. Set `JVC_DATA_DIR=/var/lib/jbovlacku/new` in the service settings and restore the [public settings](#public-server-configuration) with a fresh server ID.
+   Remove the temporary command and redeploy with the image default.
+   Follow the [move checks](#save-the-dictionary-and-restore-it) before opening writes or enabling AI.
+   The manifest matched after 31 seconds in the trial, even after a forced restart.
+
 ## Public server configuration
 
 Set these environment variables when you run the server on the public internet behind a reverse proxy.
@@ -19,6 +64,11 @@ The server validates origin, host, and proxy values at startup and exits on inva
 When you want the default of an optional variable, leave it unset.
 An empty value has the same effect as an unset variable only for `JVC_PUBLIC_ORIGIN`, `JVC_ALLOWED_HOSTS`, `JVC_CORS_ORIGINS`, `JVC_TRUSTED_PROXY_ADDRESSES`, and `JVC_PROXY_DIAGNOSTIC`.
 An empty `JVC_CLIENT_IP_HEADER` stops the start.
+With `JVC_PUBLIC_ORIGIN` set, the server refuses to start unless the directory holds at least one accepted record.
+Check `JVC_DATA_DIR` and the disk mount if the server reports no records.
+Only for an intentionally empty dictionary, set `JVC_ALLOW_EMPTY=enabled` until the first record is accepted.
+Remove this setting afterwards so a wrong path stops the next start.
+
 An empty `JVC_SERVER_ID` also stops the start.
 `JVC_SERVER_ID` is 1 to 128 characters.
 Each character is an ASCII character from `!` through `~`.

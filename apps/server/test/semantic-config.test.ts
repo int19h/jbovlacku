@@ -108,7 +108,7 @@ async function startHost(
                   .href,
                 external: true,
               };
-            if (["node:crypto", "node:path", "node:stream"].includes(args.path))
+            if (["node:crypto", "node:path", "node:stream", "node:fs", "node:sqlite"].includes(args.path))
               return { path: args.path, external: true };
             return { path: "host-mocks", namespace: "mock" };
           });
