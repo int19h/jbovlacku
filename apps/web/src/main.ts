@@ -249,7 +249,7 @@ async function start() {
     controller = new AbortController();
     const signal = controller.signal;
     const { again } = options;
-    const update = takePageUpdate();
+    const update = takePageUpdate(options.restoringHistory);
     const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its

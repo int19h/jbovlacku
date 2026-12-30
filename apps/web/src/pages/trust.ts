@@ -747,7 +747,6 @@ function viewChooser(app: App, current: string, context: RenderContext) {
       await app.session.setPreferences({ view: id });
       if (!context.live() || request !== viewRequest) return;
       status.textContent = `Using "${record.body.name}" with calculation profile ${record.body.calculation}.${profile.known ? "" : " This client does not know that profile, so scores stay unavailable."}`;
-      context.closeReadNotice?.();
       navigate(routes.trust, { replace: true });
     } catch (error) {
       if (!context.live() || request !== viewRequest) return;
@@ -770,9 +769,8 @@ function viewChooser(app: App, current: string, context: RenderContext) {
           } catch {
             return;
           }
-          if (!context.live() || request !== viewRequest) return;
-          context.closeReadNotice?.();
-          navigate(routes.trust, { replace: true });
+          if (context.live() && request === viewRequest)
+            navigate(routes.trust, { replace: true });
         },
         { class: "btn btn-quiet" },
       ),

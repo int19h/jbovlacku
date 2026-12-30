@@ -1452,7 +1452,7 @@ const KEY_CHANGES = new Set([
 const forgetters = new Set<() => void>([() => wordCache.clear()]);
 /** Adds a cache of answers that a key change or view change empties. */
 export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
-const forgetHere = () => forgetters.forEach((forget) => forget());
+export const forgetHere = () => forgetters.forEach((forget) => forget());
 let tabs: BroadcastChannel | undefined;
 /** Connects this tab to the others. The app calls it once when it starts. */
 export function shareKeyChanges() {

@@ -2,8 +2,13 @@ import { randomBytes } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { fixture } from "./helpers.ts";
 import {
+  action as cardAction,
+  card as definitionCard,
+  choose,
   deliver,
   openInApp,
+  own,
+  publishOne,
   Signatory,
   signIn,
   startCore,
@@ -351,4 +356,164 @@ test("restoring search and activity holds pagination and respects a scroll", asy
     expect(reads).toBe(1);
     await page.unroute(next);
   }
+});
+
+const freshWord = () => {
+  const b = randomBytes(4);
+  const c = "bcdfgjklmnprstv";
+  const v = "aeiou";
+  const pair = [
+    "bl", "br", "cl", "cr", "dr", "fl", "fr", "gl",
+    "gr", "kl", "kr", "pl", "pr", "sk", "sp", "st",
+  ];
+  return `${c[b[0] % c.length]}${v[b[1] % 5]}${pair[b[2] % pair.length]}${v[b[3] % 5]}`;
+};
+
+const expireBodyOnce = (page: Page, id: string) =>
+  page.route(
+    `**/api/v1/events/${encodeURIComponent(id)}?*`,
+    (route) =>
+      new URL(route.request().url()).searchParams.has("snapshot")
+        ? refuse(route)
+        : route.fallback(),
+    { times: 1 },
+  );
+
+test("retire and Refresh status read the current dictionary after an update", async ({
+  page,
+}) => {
+  const spelling = freshWord();
+  let secondWord = freshWord();
+  while (secondWord === spelling) secondWord = freshWord();
+  const { author, id, path } = await publishOne(page, spelling);
+  const second = author.define(secondWord, "Second definition to retire.");
+  await deliver(page, second);
+  await signIn(page, author);
+  await expireBodyOnce(page, id);
+  await openInApp(page, path);
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  const first = definitionCard(page, id);
+  await expect(cardAction(first, "Retire")).toBeVisible();
+  // Fail the automatic refresh once so "Refresh status" is exercised too.
+  await page.route(
+    /\/api\/v1\/words\/[^?]+$/,
+    (route) => refuse(route, 503, "resource_unavailable"),
+    { times: 1 },
+  );
+  await choose(page, first, "Retire");
+  const refresh = cardAction(first, "Refresh status");
+  await expect(refresh).toBeVisible();
+  await refresh.click();
+  await expect(cardAction(first, "Restore")).toBeVisible();
+  await expect(own(first)).not.toContainText("does not show the result yet");
+
+  // Automatic refresh after Retire also drops the update pin.
+  await expireBodyOnce(page, second.envelope.id);
+  await openInApp(page, `/word/${secondWord}?lang=en`);
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  const secondCard = definitionCard(page, second.envelope.id);
+  await expect(cardAction(secondCard, "Retire")).toBeVisible();
+  await choose(page, secondCard, "Retire");
+  await expect(cardAction(secondCard, "Restore")).toBeVisible();
+  await expect(own(secondCard)).not.toContainText("does not show the result yet");
+});
+
+test("reloading an updated page loads writes made after the update", async ({
+  page,
+}) => {
+  const spelling = freshWord();
+  const { id, path } = await publishOne(
+    page,
+    spelling,
+    "First meaning before update.",
+  );
+  await expireBodyOnce(page, id);
+  await page.goto(`${path}?lang=en`);
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  await expect(page.getByText("First meaning before update.")).toBeVisible();
+  await deliver(
+    page,
+    new Signatory().define(spelling, "Second meaning written later."),
+  );
+  await page.reload();
+  await expect(page.getByText("Second meaning written later.")).toBeVisible();
+});
+
+test("Retry reading after a 503 on an updated page reads the moved-on dictionary", async ({
+  page,
+}) => {
+  const spelling = freshWord();
+  const { id, path } = await publishOne(page, spelling, "Original meaning.");
+  await expireBodyOnce(page, id);
+  await page.goto(`${path}?lang=en`);
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await page.route(
+    /\/api\/v1\/words\/.*[?&]snapshot=/,
+    (route) => refuse(route, 503, "resource_unavailable"),
+    { times: 1 },
+  );
+  await action(page).click();
+  const retry = page.getByRole("button", {
+    name: "Retry reading",
+    exact: true,
+  });
+  await expect(retry).toBeVisible();
+  await deliver(
+    page,
+    new Signatory().define(spelling, "Meaning added while busy."),
+  );
+  await retry.click();
+  await expect(page.getByText("Meaning added while busy.")).toBeVisible();
+});
+
+test("Back and Forward keep an updated snapshot and offer one update if it expired", async ({
+  page,
+}) => {
+  const spelling = freshWord();
+  const { id, path } = await publishOne(
+    page,
+    spelling,
+    "Meaning before update.",
+  );
+  await expireBodyOnce(page, id);
+  await page.goto(`${path}?lang=en`);
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await deliver(
+    page,
+    new Signatory().define(spelling, "Meaning in updated snapshot."),
+  );
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  await expect(page.getByText("Meaning in updated snapshot.")).toBeVisible();
+  await deliver(
+    page,
+    new Signatory().define(spelling, "Meaning after update."),
+  );
+  await page.getByRole("link", { name: "About", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Meaning in updated snapshot.")).toBeVisible();
+  await expect(page.getByText("Meaning after update.")).toHaveCount(0);
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Meaning in updated snapshot.")).toBeVisible();
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await page.route(
+    /\/api\/v1\/words\/.*[?&]snapshot=/,
+    (route) => refuse(route),
+    { times: 1 },
+  );
+  await page.goBack();
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  await expect(page.getByText("Meaning after update.")).toBeVisible();
 });

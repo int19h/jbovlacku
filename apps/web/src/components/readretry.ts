@@ -1,7 +1,6 @@
 import { navigate, rememberState, type PageUpdate, type RenderContext } from "../app/router.ts";
-import { getManifest, RequestError, retryAtOf, serverReadEvents, type MissedRead } from "../data/api.ts";
+import { forgetHere, getManifest, RequestError, retryAtOf, serverReadEvents, type MissedRead } from "../data/api.ts";
 import { button, describe, el, p } from "../lib/dom.ts";
-import type { Manifest } from "../model/types.ts";
 import { confirmSheet } from "./confirm-sheet.ts";
 
 const stateKey = "jvcReadRetry";
@@ -47,14 +46,17 @@ function retryReading(context: RenderContext): HTMLButtonElement {
   });
 }
 
-export function takePageUpdate(): PageUpdate | undefined {
+export function takePageUpdate(restoringHistory?: boolean): PageUpdate | undefined {
   const update = history.state?.jvcPageUpdate;
-  if (update?.rows !== undefined) {
-    const { dictionarySearch: search, dictionaryMeaning: meaning } = history.state;
-    update.manifest.view ??= search?.view;
-    update.depth = { lojban: search?.groups?.lojban.hits.length, definitions: search?.groups?.definitions.hits.length, meaning: meaning?.count };
-    rememberState({ jvcPageUpdate: { manifest: update.manifest }, dictionarySearch: null, dictionaryMeaning: null });
+  if (update?.rows === undefined) {
+    if (update && !restoringHistory) rememberState({ jvcPageUpdate: null });
+    return restoringHistory ? update ?? undefined : undefined;
   }
+  const { dictionarySearch: search, dictionaryMeaning: meaning } = history.state;
+  update.manifest.view ??= search?.view;
+  update.depth = { lojban: search?.groups?.lojban.hits.length, definitions: search?.groups?.definitions.hits.length, meaning: meaning?.count };
+  forgetHere();
+  rememberState({ jvcPageUpdate: { manifest: update.manifest }, dictionarySearch: null, dictionaryMeaning: null });
   return update;
 }
 
@@ -108,7 +110,7 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
   const noticeSignal = () => AbortSignal.any([context.signal, opening.signal]);
   let notice: HTMLElement | undefined;
   let old = false;
-  let probe: Promise<Manifest> | undefined;
+  let probe: ReturnType<typeof getManifest> | undefined;
   let updating = false;
   let last: Element | null = null;
   let opened = performance.now();
