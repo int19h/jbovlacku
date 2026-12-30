@@ -649,6 +649,7 @@ test("a converted hit opens its group on the server and in a saved search", asyn
       .filter({ hasText: "Made from a definition of cukta" });
     const head = row.getByRole("link", { name: "se cukta", exact: true });
     await expect(head).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
+    await expect(row.getByRole("button", { name: /Endorse|Oppose/ })).toHaveCount(0);
     expect(requests).toEqual([]);
     await head.click();
     await expect(page.locator("article.definition").first()).toBeVisible();
