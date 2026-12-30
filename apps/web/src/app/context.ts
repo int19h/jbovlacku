@@ -47,6 +47,7 @@ export interface OwnChange {
   restated?: ReadonlySet<string>;
 }
 interface OwnRead {
+  finished: Promise<OwnHistory | null>;
   history: Promise<OwnHistory | null>;
   registers?: Promise<OwnRegisters | null>;
   /** The server did not confirm the whole history, so the next page reads again. */
@@ -85,8 +86,8 @@ export class OwnState {
     return () => this.listeners.delete(listener);
   }
   /** Returns the authenticated history, or null when it cannot be read. */
-  history(): Promise<OwnHistory | null> {
-    return this.current((read) => read.history);
+  history(earlier: boolean): Promise<OwnHistory | null> {
+    return this.current((read) => earlier ? read.finished : read.history);
   }
   /** Returns the judgments, or null when no history can be read. */
   registers(): Promise<OwnRegisters | null> {
@@ -130,7 +131,7 @@ export class OwnState {
   private read(identity: string, offline = this.offline()): OwnRead {
     let resolve!: (history: OwnHistory | null) => void;
     const first = new Promise<OwnHistory | null>((done) => { resolve = done; });
-    const read: OwnRead = { history: first, onePage: false };
+    const read: OwnRead = { history: first, finished: first, onePage: false };
     const publish = (history: OwnHistory | null) => {
       const previous = read.history;
       read.history = Promise.resolve(history);
@@ -141,19 +142,22 @@ export class OwnState {
     };
     const load = (offline: boolean) =>
       this.load(identity, { offline, registers: true, prefix: (history) => {
-        read.onePage = !offline;
+        if (!offline) read.onePage = true;
         publish(history);
       } }, read);
-    void Promise.resolve().then(() => load(offline)).then(
+    read.finished = Promise.resolve().then(() => load(offline)).then(
       (history) => {
         read.onePage = !offline && !history.complete;
-        publish(history);
+        return history;
       },
-      async (error) => {
+      (error) => {
         read.onePage = true;
-        publish(offline || error instanceof OwnHistoryInterrupted ? null : await load(true).catch(() => null));
+        return offline || error instanceof OwnHistoryInterrupted ? null : load(true).catch(() => null);
       },
-    );
+    ).then((history) => {
+      publish(history);
+      return history;
+    });
     return read;
   }
   private reads = new Set<Promise<OwnHistory>>();

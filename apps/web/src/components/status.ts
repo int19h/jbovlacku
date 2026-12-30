@@ -433,7 +433,7 @@ export function definitionStatus(
   const readDecision = async (): Promise<Decision | null> => {
     const identity = app.session.identity;
     if (!identity) return null;
-    const history: OwnHistory = (await app.own.history()) ?? {
+    const history: OwnHistory = (await app.own.history(header.issuer !== identity)) ?? {
       identity,
       snapshot: null,
       frontier: [],
