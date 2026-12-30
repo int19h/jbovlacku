@@ -270,5 +270,5 @@ export function definitionExclusion(word: WordResponse | null, id: string) {
   const cutoff = cutoffOf(word, id);
   return cutoff === "outside_retained_history" ? "This definition has no rank."
     : cutoff === "cutoff_pending" ? "The cutoff for this definition is still pending."
-    : "This view did not select this definition.";
+    : "This definition has no rank in this view and snapshot.";
 }

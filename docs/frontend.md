@@ -2669,7 +2669,7 @@ The marker does not apply to partial calculations, unavailable virtuals or histo
 When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
 Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
 In either view, show a missing position on a card only when there are layers for the word.
-A definition outside the selection or cutoff, a pair without a claim and an inactive pair have no rank. Score details explain why without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
+A definition absent from the word's definitions list, a pair without a claim and an inactive pair have no rank. Score details explain that without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
 Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.

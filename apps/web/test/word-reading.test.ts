@@ -2734,12 +2734,242 @@ for (const omitted of [false, true]) {
       const details = page.locator(".judgment-details").first();
       await details.locator("summary").click();
       await expect(details).toContainText(explanation);
-      await expect(details).not.toContainText(/The server could not compute|Ranking for this word is unavailable/);
+      await expect(details).not.toContainText(/Score unavailable|Ranking for this word is unavailable/);
     };
     const url = `/definition/${encodeURIComponent(fixture().definitions.dunda1)}`;
     await check(url, "The cutoff for this definition is still pending.");
     pending = false;
-    await check(url, "This view did not select this definition.");
+    await check(url, "This definition has no rank in this view and snapshot.");
     await check("/rafsi/cku", "No claim in the selected view.");
   });
 }
+
+test("incomplete definitions say they have no rank in this view and snapshot", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const built = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const hex = () =>
+      [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const word = { language: "jbo", spelling: "dunda" };
+    const action = {
+      kind: "definition.publish",
+      word: core.wordId(word),
+      language: "en",
+      parents: [],
+      origin: "native",
+    };
+    const makeBody = (text: string) => ({
+      word,
+      language: "en",
+      text: [[text]],
+      frame: null,
+      operands: [],
+      glosses: [],
+      notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [],
+      classification: { kind: "gismu", selmaho: [] },
+      labels: [],
+      sources: [],
+      license: {
+        expression: "CC0-1.0",
+        url: null,
+        attribution: "Disposable fixture",
+      },
+      legacy: null,
+    });
+    const key1 = crypto.getRandomValues(new Uint8Array(32));
+    const key2 = crypto.getRandomValues(new Uint8Array(32));
+    const missingBody = core.createEvent(
+      key1,
+      [],
+      hex(),
+      action,
+      makeBody(`Missing body ${hex()}`),
+    );
+    const prior = core.createEvent(
+      key2,
+      [],
+      hex(),
+      action,
+      makeBody(`Missing predecessor prior ${hex()}`),
+    );
+    const missingPrevious = core.createEvent(
+      key2,
+      [prior.envelope.id],
+      hex(),
+      action,
+      makeBody(`Missing predecessor child ${hex()}`),
+    );
+    return {
+      missingBody: { envelope: missingBody.envelope, body: null },
+      missingPrevious,
+    };
+  }, corePath);
+
+  const cases = [
+    { record: built.missingBody, reason: "body_unavailable" },
+    { record: built.missingPrevious, reason: "own_history_pending" },
+  ];
+  for (const { record, reason } of cases) {
+    const posted = await page.request.post("/api/v1/events", { data: record });
+    expect(posted.ok()).toBe(true);
+    await expect
+      .poll(async () => {
+        const res = await page.request.get(
+          `/api/v1/receipts/${encodeURIComponent(record.envelope.id)}`,
+        );
+        if (!res.ok()) return null;
+        const r = await res.json();
+        return typeof r.snapshot === "string" &&
+          Array.isArray(r.reasons) &&
+          !r.reasons.includes("index_lag") &&
+          !r.reasons.includes("evaluation_pending")
+          ? r.reasons
+          : null;
+      })
+      .toContain(reason);
+  }
+
+  let baseRequests = 0;
+  let releaseBase!: () => void;
+  const heldBase = new Promise<void>((resolve) => (releaseBase = resolve));
+  await page.route("**/api/v1/ranking-base*", async (route) => {
+    baseRequests++;
+    await heldBase;
+    await route.continue().catch(() => {});
+  });
+
+  try {
+    for (const mode of ["site", "personal"] as const) {
+      if (mode === "personal") {
+        await page.goto("/trust");
+        await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+        await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+      }
+      for (const { record } of cases) {
+        await page.goto(`/definition/${encodeURIComponent(record.envelope.id)}`);
+        const details = page.locator(".judgment-details").first();
+        await details.locator("summary").click();
+        await expect(details).toContainText(
+          "This definition has no rank in this view and snapshot.",
+        );
+        await expect(details).not.toContainText("This view did not select");
+        await expect(
+          page
+            .locator("main")
+            .getByText(
+              /Personal scores are not ready|Ranking was not calculated|Retry/,
+            ),
+        ).toHaveCount(0);
+      }
+    }
+    expect(baseRequests).toBe(0);
+  } finally {
+    releaseBase();
+  }
+});
+
+test("a pinned reviewer read that comes back empty after a newer snapshot explains the omission", async ({
+  page,
+}) => {
+  let oldSnapshot = "";
+  const reviewerUrls: string[] = [];
+  let seenPinned!: () => void;
+  const pinnedSeen = new Promise<void>((resolve) => (seenPinned = resolve));
+  let releasePinned!: () => void;
+  const pinnedHeld = new Promise<void>((resolve) => (releasePinned = resolve));
+  let pinnedResponse: { status: number; scores: unknown[]; failure: unknown } | null = null;
+
+  await page.route("**/api/v1/words/**", async (route) => {
+    const url = route.request().url();
+    if (url.includes("reviewers=1")) {
+      reviewerUrls.push(url);
+      if (reviewerUrls.length === 1) {
+        seenPinned();
+        await pinnedHeld;
+        const response = await route.fetch();
+        const json = await response.json();
+        pinnedResponse = {
+          status: response.status(),
+          scores: json.scores,
+          failure: json.ranking_failure,
+        };
+        await route.fulfill({ response, json });
+        return;
+      }
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    if (!oldSnapshot && typeof json.snapshot === "string")
+      oldSnapshot = json.snapshot;
+    await route.fulfill({ response, json });
+  });
+
+  try {
+    await page.goto("/word/cukta?lang=en");
+    await settledWord(page);
+    expect(oldSnapshot).toMatch(/^sha256:/);
+    const card = page.locator(
+      `article.definition[data-key="${fixture().definitions.cukta1}"]`,
+    );
+    const details = card.locator(".judgment-details");
+    const summary = details.locator("summary");
+    const beforeSummary = await summary.innerText();
+    expect(beforeSummary).toMatch(/^\d+ reviewers?$/);
+
+    await summary.click();
+    await pinnedSeen;
+    expect(reviewerUrls).toHaveLength(1);
+    expect(new URL(reviewerUrls[0]).searchParams.get("snapshot")).toBe(
+      oldSnapshot,
+    );
+
+    const advance = await page.evaluate(async (path) => {
+      const core = await import(path);
+      await core.initializeCore();
+      const hex = (bytes: number) =>
+        [...crypto.getRandomValues(new Uint8Array(bytes))]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+      return core.createEvent(
+        crypto.getRandomValues(new Uint8Array(32)),
+        [],
+        hex(16),
+        { kind: "judgment.set", target: `jve1:${hex(32)}`, value: "bless" },
+        null,
+      );
+    }, corePath);
+    const posted = await page.request.post("/api/v1/events", { data: advance });
+    expect(posted.ok()).toBe(true);
+    await expect
+      .poll(async () => {
+        const res = await page.request.get("/api/v1/manifest");
+        if (!res.ok()) return "";
+        return (await res.json()).snapshot ?? "";
+      })
+      .not.toBe(oldSnapshot);
+
+    releasePinned();
+    await expect(details).toContainText(
+      "Reviewer details are unavailable for this result.",
+    );
+    expect(pinnedResponse).toEqual({ status: 200, scores: [], failure: undefined });
+    await expect(details).not.toContainText(
+      "This server does not supply reviewer details.",
+    );
+    await expect(details).not.toContainText(omission);
+    await expect(summary).toHaveText(beforeSummary);
+    await expect(details.locator("dl")).toBeVisible();
+    expect(reviewerUrls).toHaveLength(1);
+  } finally {
+    releasePinned();
+  }
+});

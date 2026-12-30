@@ -414,8 +414,10 @@ export function scoreDetails(
   const paint = () => {
     paintSummary();
     if (!details.open) return;
+    const refocus = body.contains(document.activeElement);
     const score = current();
     body.replaceChildren();
+    if (refocus) summary.focus({ preventScroll: true });
     if (!options.noRank && options.status === "deprecated")
       body.append(
         p(
@@ -444,10 +446,7 @@ export function scoreDetails(
     }
     if (!score) {
       body.append(
-        p(
-          "Unavailable. The server could not compute this score. No numeric score is assumed.",
-          "small",
-        ),
+        p("Score unavailable. No numeric score is assumed.", "small"),
       );
       if (options.calculation === null)
         body.append(
@@ -526,12 +525,7 @@ export function scoreDetails(
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
-              p(
-                score.direct_reviewers === 0
-                  ? "No judgments yet."
-                  : "This server does not supply reviewer details.",
-                "meta",
-              ),
+              p("Reviewer details are unavailable for this result.", "meta"),
             );
             return;
           }
