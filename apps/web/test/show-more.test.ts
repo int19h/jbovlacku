@@ -285,6 +285,7 @@ test("More candidates disables the pending step and focuses its first new row", 
 
 test("showing more comparison changes keeps focus on another control", async ({ page }) => {
   await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "Source and notices" })).toBeVisible();
   await page.evaluate(async () => {
     const { changedValues } = await import(String("/src/components/comparison.ts"));
     const labels = (prefix: string) => Array.from({ length: 120 }, (_, i) => prefix + i);
