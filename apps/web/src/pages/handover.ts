@@ -442,6 +442,7 @@ export async function handoverPage(
     const { history, knowledge, fetched, stopped } = await readLifecycleHistory(
       app.store, old.identity, peers, app.offlineSigning.value ? null : app.own.load.bind(app.own), signal, progress,
     );
+    if (stopped?.outcome === "unreachable") throw new Error(stopped.status + ".");
     let existingTransfer: Gathered["existingTransfer"] = null;
     let compromised: string | null = null;
     let blocked = stopped
