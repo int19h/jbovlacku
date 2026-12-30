@@ -101,7 +101,7 @@ function timed<T>(read: Promise<T>, signal = storageSignal()): Promise<T> {
   });
 }
 
-/** This read learned something new, so its caller cannot use an offline fallback. */
+/** A reported head is missing, so this read cannot fall back to saved history. */
 export class OwnHistoryInterrupted extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
@@ -115,12 +115,12 @@ export async function loadOwnHistory(
   options: HistoryOptions = {},
 ): Promise<OwnHistory> {
   const seen = new Set<string>();
-  const learned = new Set<string>();
+  const reported = new Set<string>();
   for (;;) {
     try {
-      return await readOwnHistory(store, identity, options, seen, learned);
+      return await readOwnHistory(store, identity, options, seen, reported);
     } catch (error) {
-      if (!(error instanceof OwnHistoryChanged)) throw learned.size ? new OwnHistoryInterrupted(error) : error;
+      if (!(error instanceof OwnHistoryChanged)) throw error;
       options.signal?.throwIfAborted();
     }
   }
@@ -130,7 +130,7 @@ async function readOwnHistory(
   identity: string,
   options: HistoryOptions,
   seen: Set<string>,
-  learned: Set<string>,
+  reported: Set<string>,
 ): Promise<OwnHistory> {
   const readState = () => timed(store.get<OwnLoad>("keys", ownLoadKey(identity)), storageSignal(options.signal));
   let state = (await readState()) ?? {};
@@ -173,16 +173,17 @@ async function readOwnHistory(
       unmarked.set(envelope.id, checked);
       add(checked);
     }
+  const missingReported = (id: string) => !verified.has(id);
   const save = async (pending: OwnCapture | undefined, rows: CheckedOwn[] = [], frontier?: string[]) => {
     const signal = storageSignal(options.signal);
-    if (pending) pending = { ...pending, observed: [...new Set([...pending.observed, ...learned])] };
+    if (pending) pending = { ...pending, observed: [...new Set([...pending.observed, ...[...reported].filter(missingReported)])] };
     state = await timed(store.saveOwnLoad(identity, state, pending, rows, frontier, signal), signal);
   };
   const walk = (observed: string[]) => {
     const parents = new Set<string>();
     for (const record of verified.values())
       for (const id of record.header.previous) parents.add(id);
-    const missing = [...new Set([...remembered, ...observed, ...learned, ...parents])]
+    const missing = [...new Set([...remembered, ...observed, ...reported, ...parents])]
       .filter((id) => !verified.has(id));
     for (const id of missing) track(id);
     return {
@@ -207,7 +208,6 @@ async function readOwnHistory(
     let mayUseWarmHead = fresh && verified.size > 0 && missing.length === 0;
     let lastCaptureSize = verified.size;
     let resumed = !fresh && capture.snapshot !== null;
-    if ([...learned].some((id) => !capture.observed.includes(id))) await save(capture);
     if (state.pending) options.progress?.(verified.size);
     const saveRecords = async (records: CheckedOwn[], after = capture.after) => {
       capture = { ...capture, after };
@@ -245,6 +245,10 @@ async function readOwnHistory(
     };
     for (;;) {
       try {
+        if ([...reported].some((id) => missingReported(id) && !state.pending?.observed.includes(id))) {
+          await save(capture);
+          options.progress?.(verified.size);
+        }
         while (!capture.snapshot || capture.headAfter !== null) {
           if (++pages > 64) throw workLimit();
           const after = capture.headAfter ?? null;
@@ -258,10 +262,10 @@ async function readOwnHistory(
           }
           if (page.next !== null && (!page.heads.length || page.next !== last))
             throw new Error("Own-history pagination did not advance to its last returned head.");
-          for (const id of page.heads) if (!verified.has(id)) learned.add(id);
+          for (const id of page.heads) reported.add(id);
           capture = { ...capture, snapshot: page.snapshot, headAfter: page.next };
           for (const id of page.heads) track(id);
-          if (state.pending || learned.size || missing.length) {
+          if (state.pending || missing.length || page.heads.some(missingReported)) {
             await save(capture);
             options.progress?.(verified.size);
           }
@@ -308,7 +312,12 @@ async function readOwnHistory(
         complete = true;
         break;
       } catch (error) {
-        if (!snapshotExpired(error)) throw error;
+        if (!snapshotExpired(error)) {
+          if (error instanceof OwnHistoryChanged) throw error;
+          if (reported.size && (await readState())?.revision !== state.revision)
+            throw new OwnHistoryChanged();
+          throw [...reported].some(missingReported) ? new OwnHistoryInterrupted(error) : error;
+        }
         expiries = verified.size > lastSaved ? 0 : expiries + 1;
         lastSaved = verified.size;
         if (expiries >= SNAPSHOT_SCAN_ATTEMPTS)

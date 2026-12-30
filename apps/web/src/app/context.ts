@@ -168,7 +168,7 @@ export class OwnState {
         this.showProgress({ saved }, owner);
       },
     }).then((history) => {
-      if (visible() && !options.offline) {
+      if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
         this.loaded++;
         this.showProgress(null, owner);
       } else if (visible() && history.pending && this.offline() && !reads.size)

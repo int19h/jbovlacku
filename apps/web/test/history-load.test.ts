@@ -888,7 +888,8 @@ test("a resumed load checks fresh heads even when its saved pages close the prev
 });
 
 for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap",
-  "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record"]) {
+  "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record",
+  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice"]) {
   test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
     await openHarness(page);
     const result = await page.evaluate(async ({ corePath, scenario }) => {
@@ -911,15 +912,17 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         subscribe() {}, preferences: { peers: [] }, signingDisabled: async () => null, touch() {},
       });
       let notice: any;
-      const own = new OwnState(store, session(store), () => false, (status: unknown) => { notice = status; });
+      let offlineView = false;
+      const own = new OwnState(store, session(store), () => offlineView, (status: unknown) => { notice = status; });
       let fallback = false;
+      const ownStore = store;
       const sign = (store: any, offline: boolean) =>
         new Signer(session(store), {
           holdAutomatic() { return { saved() {}, release() {} }; },
-        }, () => offline, offline ? undefined : {
+        }, () => offline, store !== ownStore ? undefined : {
           invalidate: () => own.invalidate(),
           load: (identity: string, options: { offline?: boolean; registers?: boolean }) => {
-            fallback ||= !!options.offline;
+            fallback ||= !offline && !!options.offline;
             return own.load(identity, options);
           },
         })
@@ -933,6 +936,7 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       let down = false;
       let hold: ((signal: AbortSignal) => Promise<Response>) | undefined;
       let heads: string[] = [];
+      let beforeHeads: (() => Promise<void>) | undefined;
       let requests = 0;
       window.fetch = async (input, options) => {
         requests++;
@@ -943,7 +947,9 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         if (url.pathname.includes("/identity-heads/")) {
           heads.push(snapshot);
           if (scenario.startsWith("first read") && heads.length > 1) return fault();
-          return Response.json({ identity, snapshot, next: null, heads: [rows.at(-1).id] });
+          await beforeHeads?.();
+          const head = rows.at(-1).id;
+          return Response.json({ identity, snapshot, next: scenario === "503 after known heads" && down ? head : null, heads: [head] });
         }
         if (hold) return hold(options!.signal!);
         if (url.pathname.includes("/events/")) {
@@ -972,6 +978,30 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       }
       await own.registers();
       set("2", [a, b]);
+      if (scenario.endsWith("before heads arrive") || scenario === "503 after known heads") {
+        const other = new LocalStore(scenario);
+        if (scenario === "503 after known heads") latest = pin("1");
+        if (scenario.startsWith("discard")) {
+          await store.queueGroup([{
+            id: b.id, identity, transport: JSON.stringify({ envelope: b, body: null }),
+            group: b.id, order: 0, peers: {}, recipients: {}, stopped: true,
+          }]);
+        }
+        beforeHeads = async () => {
+          beforeHeads = undefined;
+          if (scenario.startsWith("discard")) await other.discardOutbox(b.id);
+          if (scenario.startsWith("completion")) {
+            const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+            await loadOwnHistory(other, identity);
+          }
+          down = true;
+        };
+        const signed = await sign(store, false);
+        const pending = !!(await store.get("keys", ownLoadKey(identity)))?.pending;
+        const [item] = await store.list("outbox");
+        return { signed, fallback, pending, parents: item && JSON.parse(item.transport).envelope.header.previous,
+          expected: [scenario.startsWith("completion") ? b.id : a.id] };
+      }
       if (scenario === "saved page record") {
         const c = core.createEvent(seed, [b.id], "3".repeat(32), action("3"), null).envelope;
         set("3", [a, b, c]);
@@ -983,7 +1013,7 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         };
         return { success: await read(), rewrites };
       }
-      if (scenario === "complete elsewhere" || scenario === "cancel after commit") {
+      if (scenario === "complete elsewhere" || scenario === "cancel after commit" || scenario === "saved gap keeps notice") {
         const controller = new AbortController();
         if (scenario === "cancel after commit") {
           const save = store.saveOwnLoad.bind(store);
@@ -1001,7 +1031,12 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
         }
         down = true;
         const saved = await store.get("heads", identity);
-        return { completed, saved, expected: [b.id], signed: await sign(store, true) };
+        const stopped = notice;
+        offlineView = true;
+        const signed = await sign(store, true);
+        const registers = await own.registers();
+        return { completed, saved, expected: [b.id], signed, stopped, notice,
+          visibleChoice: registers?.judgments.get(action("2").target)?.value ?? null };
       }
       if (scenario === "conflict" || scenario === "quota") {
         const save = store.saveOwnLoad.bind(store);
@@ -1069,8 +1104,16 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       expect(result).toMatchObject({ signed: false, fallback: false, later: true, joined: result.expected });
     else if (scenario.startsWith("first read"))
       expect(result).toMatchObject({ requests: 2, absent: true });
+    else if (scenario === "discard before heads arrive")
+      expect(result).toMatchObject({ signed: false, fallback: false });
+    else if (scenario === "completion before heads arrive" || scenario === "503 after known heads")
+      expect(result).toMatchObject({ signed: true, fallback: true, pending: false, parents: result.expected });
     else if (scenario === "complete elsewhere" || scenario === "cancel after commit")
-      expect(result).toMatchObject({ completed: false, saved: result.expected, signed: true });
+      expect(result).toMatchObject({ completed: false, saved: result.expected, signed: true,
+        stopped: { cause: expect.any(String) }, notice: null, visibleChoice: "bless" });
+    else if (scenario === "saved gap keeps notice")
+      expect(result).toMatchObject({ completed: false, signed: false,
+        notice: { saved: 1, cause: expect.any(String) }, visibleChoice: null });
     else if (scenario === "saved page record")
       expect(result).toMatchObject({ success: true, rewrites: 0 });
     else if (scenario.startsWith("missing"))
