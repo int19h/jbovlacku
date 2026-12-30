@@ -485,19 +485,21 @@ export function fitsSavedComponent(component: {
 export const PACKAGE_VERSION = 3;
 const PACKAGE_FIELDS = ["snapshot", "entries", "version", "search_view"];
 
+export function otherPackageFormat(value: unknown): boolean {
+  return isRecord(value) && value.version !== PACKAGE_VERSION &&
+    (Number.isInteger(value.version) ||
+      (value.version === undefined && Array.isArray(value.entries)));
+}
+
 /** Read a package header. Missing packages and other formats count as absent. */
 export function savedPackage(
   value: unknown,
   language?: string,
 ): CachedPackage | null {
-  if (value === undefined) return null;
+  if (value === undefined || otherPackageFormat(value)) return null;
   if (!isRecord(value)) throw new PackageValidationError();
-  if (value.version !== PACKAGE_VERSION) {
-    if (Number.isInteger(value.version) ||
-        (value.version === undefined && Array.isArray(value.entries))) return null;
-    throw new PackageValidationError();
-  }
   if (
+    value.version !== PACKAGE_VERSION ||
     (language !== undefined && !languageTag(language)) ||
     !fields(value, PACKAGE_FIELDS) ||
     !eventId(value.search_view) ||
