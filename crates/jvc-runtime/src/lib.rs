@@ -1229,7 +1229,8 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Version 12: a self-transfer is an invalid action, the abstractor opens to any
 // plain strict spelling and the report category accepts other, so a cached
 // action or body verdict can be stale.
-pub const HOST_RECORD_VERSION: u32 = 12;
+// Version 13 retains place glosses for the search package.
+pub const HOST_RECORD_VERSION: u32 = 13;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {
