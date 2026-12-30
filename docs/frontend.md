@@ -2532,6 +2532,7 @@ WordResponse = {
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
   unavailable_scores: [candidate-ID | rafsi-pair-ID],
+  ranking_failure?: "resource_unavailable",
   ranking_inputs?: WordInputs | null
 }
 SearchResponse = {
@@ -2559,6 +2560,7 @@ VirtualStatus = {id: virtual-ID, base: event-ID, eligibility: "eligible" | "inac
 VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: VirtualDescriptor,
                    base_body: body-ID, word: WordObject | null,
                    status_version: 3, status: VirtualStatus,
+                   ranking_failure?: "resource_unavailable",
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
@@ -2637,7 +2639,19 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
-A null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. If an `eligible` or `inactive` virtual has a null score, show “No score available” instead of zero and do not retry automatically, because the response cannot distinguish a temporary failure from a calculation that will always exceed its limits for these inputs. The calculation is null too if no part of the ranking completed.
+If the host cannot run the whole ranking, it still returns HTTP 200 and the visible content.
+It adds `ranking_failure: "resource_unavailable"` and sets `calculation` to null.
+A word keeps its definitions, claims, statuses and source information. Its scores and layers are empty.
+The sorted `unavailable_scores` list contains the visible candidates and every assignment except inactive ones.
+A direct virtual lookup keeps its status and returns a null score.
+The marker does not apply to partial calculations, unavailable virtuals or historical snapshots whose sessions ended.
+
+Show “Ranking was not calculated.” Keep event order and leave scores unavailable.
+Discard the marked word from the short cache so the next visit reads it again.
+A reviewer request can fail separately. Explain that omission in the disclosure.
+The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.
+
+Without the marker, a null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. If an `eligible` or `inactive` virtual has a null score, show “No score available” instead of zero and do not retry automatically, because the response cannot distinguish a temporary failure from a calculation that will always exceed its limits for these inputs. The calculation is null too if no part of the ranking completed.
 A view that the server cannot evaluate returns HTTP 503 with code `resource_unavailable`, as for a word read.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.

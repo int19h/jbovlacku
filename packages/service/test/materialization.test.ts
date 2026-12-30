@@ -552,6 +552,7 @@ test("pinned previous-snapshot reads reuse cached results while another write co
     assert.equal(peak, 2);
     readGate.resolve();
     const [search, detail] = await Promise.all(reading);
+    assert.equal(detail.ranking_failure, undefined);
     assert.equal(search.snapshot, historical);
     assert.ok(search.hits.some((hit: any) => hit.word_id === wordId(word)));
     assert.equal(detail.snapshot, historical);
@@ -650,6 +651,7 @@ test("completed reads survive worker death while a pinned replacement restores",
       ),
     ]);
     assert.ok(result.definitions.includes(definition.envelope.id));
+    assert.equal(result.ranking_failure, "resource_unavailable");
     assert.deepEqual(result.scores, []);
     const receipt = await read(service, "/receipts/" + definition.envelope.id);
     assert.equal(receipt.snapshot, coordinator.state.snapshot);

@@ -318,6 +318,7 @@ async function pairCard(
       const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
       const score = view.scores.find((s) => s.target === pair) ?? null;
+      if (view.reason) card.append(p(view.reason, "small"));
       scoreSlot(
         app,
         target,
@@ -329,6 +330,7 @@ async function pairCard(
             view.unavailable_scores.includes(pair) ||
             !score,
           personal: false,
+          reason: view.reason ?? undefined,
           calculation: view.calculation,
           large: true,
           // The card joins the document after the claim records load.

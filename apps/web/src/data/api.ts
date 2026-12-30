@@ -924,6 +924,14 @@ export function validateWord(value: unknown, id: string): WordResponse {
     !(value.calculation === null || isObject(value.calculation))
   )
     throw invalid();
+  if (
+    value.ranking_failure !== undefined &&
+    (value.ranking_failure !== "resource_unavailable" ||
+      value.calculation !== null ||
+      value.scores.length ||
+      value.layers.length)
+  )
+    throw invalid();
   if (value.statuses.length !== value.definitions.length) throw invalid();
   const definitions = new Set(value.definitions);
   let previous = "";
@@ -1060,6 +1068,7 @@ export function getWord(
       );
     })().then((value) => {
       const word = validateWord(value, id);
+      if (word.ranking_failure) forget();
       // A pinned read must answer for that pin. Otherwise its evidence
       // links would name another snapshot or view.
       if (

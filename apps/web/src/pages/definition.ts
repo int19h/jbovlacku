@@ -43,6 +43,7 @@ import {
   personalScoresNote,
   viewScores,
   wantsRankingInputs,
+  RANKING_OMITTED,
 } from "../components/localview.ts";
 
 export async function definitionPage(
@@ -192,10 +193,12 @@ export async function definitionPage(
     ? "excluded"
     : word?.statuses.find((s) => s.event === id)?.state;
   if (!personal) {
+    if (word?.ranking_failure) main.append(p(RANKING_OMITTED, "small"));
     const score = word?.scores.find((s) => s.target === id) ?? null;
     main.append(
       definitionBlock(app, definition, {
         score,
+        reason: word?.ranking_failure ? RANKING_OMITTED : undefined,
         unavailable:
           !word ||
           word.calculation === null ||

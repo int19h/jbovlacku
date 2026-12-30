@@ -25,6 +25,7 @@ import {
 } from "../data/history.ts";
 import type { OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
+import { RANKING_OMITTED } from "./localview.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { savedIdentityLink, savedNames } from "./saved-name.ts";
@@ -53,7 +54,7 @@ export interface JudgmentOptions {
   unavailable: boolean;
   /** True when the score comes from the local personal ranking. */
   personal?: boolean;
-  /** Why no score is shown in the personal view, when the local ranking has none. */
+  /** Why this view has no score. */
   reason?: string;
   /** Deprecated or other status, when known. */
   status?: string;
@@ -434,6 +435,10 @@ export function scoreDetails(
       body.append(p("This definition has no rank.", "small"));
       return;
     }
+    if (!options.personal && !score && options.reason) {
+      body.append(p(options.reason, "small"));
+      return;
+    }
     if (options.personal && !score) {
       const reason = p(personalReasonText(options.reason), "small");
       // A page that follows the calculation status updates this text in
@@ -511,15 +516,18 @@ export function scoreDetails(
       body.append(slot);
       void (async () => {
         try {
-          const detailed =
-            options.personal || score.reviewers
-              ? score
-              : (
-                  await getWord(target.word!, {
-                    reviewers: true,
-                    snapshot: options.calculation?.inventory,
-                  })
-                ).scores.find((s) => s.target === target.id);
+          let detailed: typeof score | undefined = score;
+          if (!options.personal && !score.reviewers) {
+            const word = await getWord(target.word!, {
+              reviewers: true,
+              snapshot: options.calculation?.inventory,
+            });
+            if (word.ranking_failure) {
+              slot.replaceChildren(p(RANKING_OMITTED, "meta"));
+              return;
+            }
+            detailed = word.scores.find((s) => s.target === target.id);
+          }
           // The personal trust graph names people from private choices. A
           // request for their names would reveal those choices.
           const names = options.personal

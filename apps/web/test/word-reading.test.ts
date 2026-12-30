@@ -2517,3 +2517,103 @@ test("a slow text shows a placeholder on the first read", async ({ page }) => {
     release();
   }
 });
+
+async function omitSiteRanking(page: Page, omit: (url: string) => boolean) {
+  await page.route("**/api/v1/words/**", async (route) => {
+    if (!omit(route.request().url())) return route.continue();
+    const word = await (await route.fetch()).json();
+    await route.fulfill({
+      json: {
+        ...word,
+        ranking_failure: "resource_unavailable",
+        calculation: null,
+        scores: [],
+        layers: [],
+        unavailable_scores: [
+          ...word.definitions,
+          ...word.assignments.map((a: { id: string }) => a.id),
+        ].sort(),
+      },
+    });
+  });
+}
+
+const omission = "Ranking was not calculated.";
+
+test("an omitted site ranking stays visible and the next visit asks again", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const counts = countReads(page);
+  let omit = true;
+  await omitSiteRanking(page, () => omit);
+  await page.goto("/word/cukta?lang=en");
+  const notice = page.getByText(omission, { exact: true });
+  const first = page.locator("article.definition").first();
+  await expect(first).toBeVisible();
+  await expect(notice.first()).toBeVisible();
+  await expect(page.locator(".judgment .score:not(.unavailable)")).toHaveCount(0);
+  await expect(page.getByText("No judgments yet.")).toHaveCount(0);
+  const links = page.locator("article.definition .byline a[href^='/definition/']");
+  await expect(links).toHaveCount(4);
+  const order = await links.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href")));
+  expect(order).toEqual([...order].sort());
+  await page.screenshot({ path: testInfo.outputPath("word.png") });
+  const details = first.locator(".judgment-details");
+  await details.locator("summary").click();
+  await expect(details.getByText(omission)).toBeVisible();
+  await expect(details.getByText("No judgments yet.")).toHaveCount(0);
+  const before = counts.word;
+  await first.locator(".byline a[href^='/definition/']").first().click();
+  await expect(page).toHaveURL(/\/definition\//);
+  await expect(notice.first()).toBeVisible();
+  await expect(first).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("definition.png") });
+  omit = false;
+  await page.goBack();
+  await expect(page.locator(".judgment .score:not(.unavailable)").first()).toBeVisible();
+  expect(counts.word).toBeGreaterThan(before);
+  await expect(notice).toHaveCount(0);
+});
+
+test("an omitted site ranking leaves the short cache immediately", async ({ page }) => {
+  await page.goto("/");
+  let reads = 0;
+  await omitSiteRanking(page, () => ++reads === 1);
+  const scores = await page.evaluate(async (id) => {
+    const { getWord } = await import(String("/src/data/api.ts"));
+    const first = await getWord(id);
+    const second = await getWord(id);
+    return [first.scores.length, second.scores.length];
+  }, fixture().words.cukta);
+  expect(scores[0]).toBe(0);
+  expect(scores[1]).toBeGreaterThan(0);
+});
+
+test("an omitted site ranking on a reviewer request explains the missing details", async ({ page }) => {
+  await omitSiteRanking(page, (url) => url.includes("reviewers=1"));
+  await page.goto("/word/cukta?lang=en");
+  const card = page.locator("article.definition").first();
+  await card.getByText(/^\d+ reviewers?$/).click();
+  await expect(card.getByText(omission)).toBeVisible();
+  await expect(card.getByText("No judgments yet.")).toHaveCount(0);
+});
+
+test("an omitted site ranking leaves personal scores available", async ({ page }) => {
+  await omitSiteRanking(page, () => true);
+  await page.goto("/trust");
+  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  await page.goto("/word/cukta?lang=en");
+  await expect(page.locator(".judgment .score:not(.unavailable)").first()).toBeVisible();
+  await expect(page.getByText(omission)).toHaveCount(0);
+});
+
+for (const path of ["/search?q=book&lang=en", "/rafsi/cku"])
+  test(`an omitted site ranking on ${path} gives no first choice`, async ({ page }) => {
+    await omitSiteRanking(page, () => true);
+    await page.goto(path);
+    await expect(page.getByText(omission).first()).toBeVisible();
+    await expect(page.getByText("See first")).toHaveCount(0);
+    await expect(page.locator(".judgment .score:not(.unavailable)")).toHaveCount(0);
+  });
