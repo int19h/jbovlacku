@@ -130,7 +130,7 @@ export function placeStrip(
   }
   if (frame.arity.mode === "variadic" && frame.tail) {
     const tail = plainText(frame.tail.description);
-    strip.append(el("span", { class: "meta" },
+    strip.append(el("p", { class: "meta" },
       text(`places ${frame.tail.from} and on: `),
       tail ? el("bdi", { lang: body.language, text: tail }) : text("repeated"),
     ));
