@@ -415,7 +415,7 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     assert.deepEqual(base.outside_retained_history, { definitions: [], rafsi: [] });
     assert.ok(!word.virtuals.some((v: any) => v.reference.base === unselected.envelope.id));
     const manifest = await read(
-      await svc.fetch(request(`/packages/en?version=2&snapshot=${(await read(await svc.fetch(request("/manifest")))).snapshot}`)),
+      await svc.fetch(request(`/packages/en?version=3&snapshot=${(await read(await svc.fetch(request("/manifest")))).snapshot}`)),
     );
     const rows: any[] = [];
     for (const part of manifest.parts)
@@ -642,6 +642,32 @@ test("W4: alias word combines stored and virtual candidates, and virtual judgmen
     await service.fetch(request(`/words/${lojban("bajra")}`)),
   );
   assert.deepEqual(baseAfter.scores, baseBefore.scores);
+});
+
+test("a conflict and its resolution to retirement change the place glosses at the same stored status", async () => {
+  const base = define(authorSeed, "41", "vecnu", 3);
+  const status = (nonce: string, value: string, parents = [base.envelope.id]) =>
+    createEvent(authorSeed, parents, nonce.repeat(16),
+      {kind:"status.set", target:base.envelope.id, value}, null);
+  const active = status("42", "active");
+  const retired = status("43", "deprecated");
+  const { service } = await createFixture({loadReviewed:false, extra:[base, active, retired]});
+  const row = async () => {
+    const manifest = await read(await service.fetch(request("/packages/en")));
+    const part = await read(await service.fetch(request("/package-parts/"+manifest.parts[0].hash)));
+    return part.find((r:any)=>r.event === base.envelope.id);
+  };
+  const before = await row();
+  assert.equal(before.search_status,"retired");
+  assert.equal(before.conversions, undefined);
+  const resolved = status("44","deprecated",[active.envelope.id,retired.envelope.id].sort());
+  await service.admitMany([utf8(JSON.stringify(resolved))]);
+  const after = await row();
+  assert.equal(after.search_status,"retired");
+  assert.deepEqual(after.conversions,{
+    se:[{language:"en",text:"p2-vecnu",sense:null}],
+    te:[{language:"en",text:"p3-vecnu",sense:null}],
+  });
 });
 
 test("W5: every base state gives its status and reasons on both routes, and a missing body keeps the accents apart", async () => {

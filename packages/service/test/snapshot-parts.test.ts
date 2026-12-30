@@ -352,10 +352,10 @@ test("5.9.1 twenty sequential definitions add only envelope and body to objects 
 test("5.9.2 each English publication writes at most 2 new part files per package version and none for French", async () => {
   const fx = await createPublishingFixture({ maxRows: 4 });
   try {
-    const readManifest = async (lang: string, version: 1 | 2) => {
+    const readManifest = async (lang: string) => {
       const res = await fx.service.fetch(
         new Request(
-          `http://localhost/api/v1/packages/${lang}?version=${version}`,
+          `http://localhost/api/v1/packages/${lang}?version=3`,
         ),
       );
       assert.equal(res.status, 200);
@@ -363,25 +363,21 @@ test("5.9.2 each English publication writes at most 2 new part files per package
         parts: { hash: string; bytes: number; count: number }[];
       };
     };
-    const frV1Before = (await readManifest("fr", 1)).parts.map((p) => p.hash);
-    const frV2Before = (await readManifest("fr", 2)).parts.map((p) => p.hash);
+    const frBefore = (await readManifest("fr")).parts.map((p) => p.hash);
     const knownParts = new Set(await fx.parts.list());
     assert.ok(
-      knownParts.size >= 2,
+      knownParts.size >= 1,
       "Expected initial French parts in part store",
     );
 
     for (let i = 1; i <= 20; i++) {
       fx.parts.writes = [];
       await fx.admitAndWait(makeDefinitionEvent(i, "en"));
-      const enV1 = (await readManifest("en", 1)).parts.map((p) => p.hash);
-      const enV2 = (await readManifest("en", 2)).parts.map((p) => p.hash);
-      const frV1 = (await readManifest("fr", 1)).parts.map((p) => p.hash);
-      const frV2 = (await readManifest("fr", 2)).parts.map((p) => p.hash);
+      const en = (await readManifest("en")).parts.map((p) => p.hash);
+      const fr = (await readManifest("fr")).parts.map((p) => p.hash);
 
-      assert.deepEqual(frV1, frV1Before);
-      assert.deepEqual(frV2, frV2Before);
-      for (const h of [...frV1, ...frV2]) {
+      assert.deepEqual(fr, frBefore);
+      for (const h of fr) {
         assert.equal(
           fx.parts.writes.includes(h),
           false,
@@ -389,21 +385,16 @@ test("5.9.2 each English publication writes at most 2 new part files per package
         );
       }
 
-      const newEnV1 = enV1.filter((h) => !knownParts.has(h));
-      const newEnV2 = enV2.filter((h) => !knownParts.has(h));
+      const newEn = en.filter((h) => !knownParts.has(h));
       assert.ok(
-        newEnV1.length >= 1 && newEnV1.length <= 2,
-        `Expected 1..2 new v1 English parts on step ${i}, got ${newEnV1.length}`,
-      );
-      assert.ok(
-        newEnV2.length >= 1 && newEnV2.length <= 2,
-        `Expected 1..2 new v2 English parts on step ${i}, got ${newEnV2.length}`,
+        newEn.length >= 1 && newEn.length <= 2,
+        `Expected 1..2 new English parts on step ${i}, got ${newEn.length}`,
       );
       const afterList = await fx.parts.list();
       const addedFiles = afterList.filter((h) => !knownParts.has(h));
       assert.ok(
-        addedFiles.length <= 4,
-        `Expected at most 4 new part files on step ${i}, got ${addedFiles.length}`,
+        addedFiles.length <= 2,
+        `Expected at most 2 new part files on step ${i}, got ${addedFiles.length}`,
       );
       for (const h of afterList) knownParts.add(h);
     }
@@ -435,10 +426,7 @@ test("5.9.3 advancing clock 61 minutes and publishing collects all parts outside
     const cachedHashes = new Set<string>();
     for (const promise of cacheMap.values()) {
       const pkgSet = await promise;
-      for (const pkg of [
-        ...Object.values(pkgSet.packages),
-        ...Object.values(pkgSet.packages2),
-      ]) {
+      for (const pkg of Object.values(pkgSet.packages)) {
         for (const part of pkg.manifest.parts) cachedHashes.add(part.hash);
       }
     }
@@ -938,7 +926,7 @@ test("5.9.9 startup rebuilds packages when one part file is removed or when upgr
     await svc1.prepareEvaluationShutdown();
 
     const storedParts = await parts.list();
-    assert.ok(storedParts.length >= 2);
+    assert.ok(storedParts.length >= 1);
     // Remove one part file by hand.
     await parts.delete(storedParts[0]);
     assert.equal(await parts.get(storedParts[0]), null);
@@ -946,9 +934,9 @@ test("5.9.9 startup rebuilds packages when one part file is removed or when upgr
     const svc2 = makeSvc();
     await svc2.initialize();
     assert.ok((await parts.get(storedParts[0])) !== null);
-    for (const version of [1, 2] as const) {
+     {
       const pkgRes = await svc2.fetch(
-        new Request(`http://localhost/api/v1/packages/en?version=${version}`),
+        new Request(`http://localhost/api/v1/packages/en?version=3`),
       );
       assert.equal(pkgRes.status, 200);
       const pkg = (await pkgRes.json()) as { parts: { hash: string }[] };
@@ -972,10 +960,10 @@ test("5.9.9 startup rebuilds packages when one part file is removed or when upgr
 
     const svc3 = makeSvc();
     await svc3.initialize();
-    assert.ok((await parts.list()).length >= 2);
-    for (const version of [1, 2] as const) {
+    assert.ok((await parts.list()).length >= 1);
+     {
       const pkgRes = await svc3.fetch(
-        new Request(`http://localhost/api/v1/packages/en?version=${version}`),
+        new Request(`http://localhost/api/v1/packages/en?version=3`),
       );
       assert.equal(pkgRes.status, 200);
       const pkg = (await pkgRes.json()) as { parts: { hash: string }[] };
@@ -1029,7 +1017,7 @@ test("5.9.10 reading packages of two older retained snapshots in a loop keeps th
       for (const snap of [oldA, oldB]) {
         const res = await fx.service.fetch(
           new Request(
-            `http://localhost/api/v1/packages/en?snapshot=${encodeURIComponent(snap)}&version=2`,
+            `http://localhost/api/v1/packages/en?snapshot=${encodeURIComponent(snap)}&version=3`,
           ),
         );
         assert.equal(res.status, 200);
@@ -1063,14 +1051,14 @@ test("5.9.11 GET /packages/LANGUAGE sends Cache-Control: no-store and matches th
       }[];
     };
 
-    const enV1Desc = manifest.packages.find((p) => p.language === "en")!;
-    const enV2Desc = manifest.package_versions.find(
-      (p) => p.language === "en" && p.version === 2,
+    const defaultDesc = manifest.packages.find((p) => p.language === "en")!;
+    const enExplicitDesc = manifest.package_versions.find(
+      (p) => p.language === "en" && p.version === 3,
     )!;
 
     for (const [query, desc] of [
-      ["/api/v1/packages/en", enV1Desc],
-      ["/api/v1/packages/en?version=2", enV2Desc],
+      ["/api/v1/packages/en", defaultDesc],
+      ["/api/v1/packages/en?version=3", enExplicitDesc],
     ] as const) {
       const res = await fx.service.fetch(
         new Request(`http://localhost${query}`),
