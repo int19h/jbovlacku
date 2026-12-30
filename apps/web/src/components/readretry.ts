@@ -149,7 +149,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
       retryReading(context),
       button("Close notice", closeNotice),
     );
-    notices.append(section);
+    notices.prepend(section);
     signal.addEventListener("abort", () => section.remove());
     // A screen reader reads a change of a region that it already knows.
     setTimeout(() => {
@@ -179,7 +179,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
       !document.querySelector("dialog[open]") &&
       // A meaning search can have a price.
       !main.querySelector("#meaning-heading") &&
-      !active?.closest(".page-status") &&
+      !active?.closest(".shell-notices") &&
       (!main.contains(active) || active!.matches("h1"))
     );
   };

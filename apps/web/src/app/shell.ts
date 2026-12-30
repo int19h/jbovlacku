@@ -115,26 +115,31 @@ export function buildShell(
   });
   const notices = el("div", { class: "shell-notices" }, recovered);
   root.replaceChildren(header, main, notices, status, footer);
-  const keepVisible = () => {
+  const keepVisible = (limit = innerHeight) => {
     const active = document.activeElement;
     if (!notices.offsetHeight || !active || !root.contains(active) || notices.contains(active) ||
         active.closest("dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
     const { top, bottom } = active.getBoundingClientRect();
     const overlap = bottom - notices.getBoundingClientRect().top;
-    if (overlap > 0 && top > 0 && top < innerHeight) scrollBy(0, Math.min(top, overlap));
+    if (overlap > 0 && top > 0 && top < limit) scrollBy(0, Math.min(top, overlap));
   };
-  let noticeHeight = 0;
+  let noticeHeight = 0, noticeTop = Infinity, viewHeight = innerHeight;
   const syncNotices = () => {
     const next = getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0;
-    if (next === noticeHeight) return;
-    if (next) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
-    else document.documentElement.style.removeProperty("--shell-notices");
-    if (next > noticeHeight) keepVisible();
-    noticeHeight = next;
+    const nextTop = next ? innerHeight - next : Infinity;
+    if (next !== noticeHeight) {
+      if (next) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
+      else document.documentElement.style.removeProperty("--shell-notices");
+      noticeHeight = next;
+    }
+    if (nextTop < noticeTop) keepVisible(Math.min(noticeTop, viewHeight));
+    noticeTop = nextTop;
+    viewHeight = innerHeight;
   };
   new ResizeObserver(syncNotices).observe(notices);
+  addEventListener("resize", syncNotices);
   matchMedia("(max-height: 16em)").addEventListener("change", syncNotices);
-  root.addEventListener("focusin", () => requestAnimationFrame(keepVisible));
+  root.addEventListener("focusin", () => requestAnimationFrame(() => keepVisible()));
   const showRediscovery = async (identity = session.identity) => {
     if (!session.storageAvailable || !identity) return;
     const ids = await session.store

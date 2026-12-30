@@ -135,10 +135,12 @@ async function start() {
   const historyLive = el("p", { class: "sr", "aria-live": "polite" });
   let historyPending: OwnProgress | undefined;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
-  const clearHistory = (hide = true) => {
+  let historyRetried = false;
+  const clearHistory = (hide = true, keepFocus = false) => {
     clearTimeout(historyTimer);
     historyTimer = historyPending = undefined;
     if (!hide) return;
+    historyRetried = keepFocus;
     historyNotice.hidden = true;
     historyLive.textContent = "";
   };
@@ -153,10 +155,12 @@ async function start() {
     retryHistory.hidden = !status.cause;
     historyNotice.hidden = false;
     if (status.cause || !wasLoading) historyLive.textContent = historyText.textContent;
+    if (status.cause && historyRetried && document.activeElement === document.body) retryHistory.focus();
+    if (status.cause) historyRetried = false;
   };
-  const retryHistory = button("Retry", () => { clearHistory(); own.retry(); }, { class: "btn" });
+  const retryHistory = button("Retry", () => { clearHistory(true, document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
   const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
-  shell.notices.append(historyNotice);
+  shell.notices.prepend(historyNotice);
   shell.notices.after(historyLive);
   const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
     if (!status) return clearHistory();

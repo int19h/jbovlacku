@@ -1479,8 +1479,15 @@ test("a signing-history read that stops within one second shows its cause and Re
       line.includes("History server temporarily unavailable."),
     ),
   ).toBe(true);
+  // Pressing Retry with the keyboard when it fails again keeps focus on Retry.
+  const retryBtn = notice.getByRole("button", { name: "Retry" });
+  await retryBtn.focus();
+  await expect(retryBtn).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(notice).toContainText("History server temporarily unavailable.");
+  await expect(retryBtn).toBeFocused();
   fail = false;
-  await notice.getByRole("button", { name: "Retry" }).click();
+  await retryBtn.click();
   await expect(notice).toBeHidden();
   await expect(
     page.getByText("Nobody yet.", { exact: false }).first(),
@@ -1593,9 +1600,9 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(async () => {
-      const hBox = await box(historyNotice);
       const pBox = await box(pageNotice);
-      expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
+      const hBox = await box(historyNotice);
+      expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
     }).toPass({ timeout: 2000 });
     const overflow = await page.evaluate(
       () =>
@@ -1612,11 +1619,11 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
     await lastLink.focus();
     await expect(async () => {
       const focused = await box(lastLink);
-      const hBox = await box(historyNotice);
       const pBox = await box(pageNotice);
+      const hBox = await box(historyNotice);
       expect(
-        focused.y + focused.height <= hBox.y + 1 ||
-          focused.y >= pBox.y + pBox.height,
+        focused.y + focused.height <= pBox.y + 1 ||
+          focused.y >= hBox.y + hBox.height,
       ).toBe(true);
     }).toPass({ timeout: 2000 });
   }
@@ -1646,11 +1653,11 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
     Math.abs((await box(page.locator("main"))).y - mainTopBefore),
   ).toBeLessThanOrEqual(1);
   await expect(async () => {
-    const rBox = await box(recovered);
-    const hBox = await box(historyNotice);
     const pBox = await box(pageNotice);
-    expect(rBox.y + rBox.height).toBeLessThanOrEqual(hBox.y + 1);
-    expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
+    const hBox = await box(historyNotice);
+    const rBox = await box(recovered);
+    expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
+    expect(hBox.y + hBox.height).toBeLessThanOrEqual(rBox.y + 1);
   }).toPass({ timeout: 2000 });
   await recovered.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(recovered).toBeHidden();
@@ -1661,10 +1668,10 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
   await page.setViewportSize({ width: 390, height: 240 });
   await expect(async () => {
     const mBox = await box(page.locator("main"));
-    const hBox = await box(historyNotice);
     const pBox = await box(pageNotice);
-    expect(mBox.y + mBox.height).toBeLessThanOrEqual(hBox.y + 1);
-    expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
+    const hBox = await box(historyNotice);
+    expect(mBox.y + mBox.height).toBeLessThanOrEqual(pBox.y + 1);
+    expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
   }).toPass({ timeout: 2000 });
 });
 
@@ -1971,3 +1978,83 @@ test("shrinking or hiding a bottom notice or changing root style never scrolls t
   );
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
+
+for (const doubled of [false, true]) {
+  test(
+    doubled
+      ? "shrinking the window with doubled text keeps the focused input above fixed notices"
+      : "shrinking the window keeps the focused input above fixed notices and growing does not scroll",
+    async ({ page }) => {
+      const { identity, head, pages } = await seedSelectedHistory(
+        page,
+        doubled ? 104 : 103,
+        2,
+      );
+      await page.route("**/api/v1/identity-heads/**", (route) =>
+        route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+      );
+      await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+        const after = new URL(route.request().url()).searchParams.get("after");
+        if (after)
+          return route.fulfill({
+            status: 503,
+            json: { code: "busy", message: "History server busy." },
+          });
+        return route.fulfill({
+          json: {
+            identity,
+            snapshot,
+            history: "accepted",
+            envelopes: [pages[0]],
+            next: pages[0].id,
+          },
+        });
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/trust");
+      const historyNotice = page.getByRole("region", { name: "Signing history" });
+      await expect(historyNotice).toBeVisible();
+      if (doubled) {
+        await page.addStyleTag({
+          content:
+            "html { font-size: 32px } .page-status, .shell-notice, .status { font-size: 28px }",
+        });
+      }
+      const field = page.getByRole("textbox", { name: "Signed view event ID" });
+      await field.focus();
+      await expect(field).toBeFocused();
+      const uncovered = async () => {
+        const state = await field.evaluate((el) => {
+          const input = el.getBoundingClientRect();
+          const bar = document
+            .querySelector<HTMLElement>(".shell-notices")!
+            .getBoundingClientRect();
+          return {
+            top: input.top,
+            bottom: input.bottom,
+            barTop: bar.top,
+          };
+        });
+        expect(state.top).toBeGreaterThanOrEqual(-1);
+        expect(state.bottom).toBeLessThanOrEqual(state.barTop + 1);
+      };
+      await expect(uncovered).toPass({ timeout: 2000 });
+      // Shrink the window so the fixed notices move upward over the focused field.
+      await page.setViewportSize({ width: 390, height: doubled ? 400 : 440 });
+      await expect(uncovered).toPass({ timeout: 2000 });
+      // Growing the window back must not scroll the page.
+      if (!doubled) {
+        const scrollBeforeGrow = await page.evaluate(() => scrollY);
+        expect(scrollBeforeGrow).toBeGreaterThan(0);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+        expect(await page.evaluate(() => scrollY)).toBe(scrollBeforeGrow);
+      }
+    },
+  );
+}
