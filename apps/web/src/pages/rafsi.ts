@@ -49,6 +49,8 @@ import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
+  inactivePair,
   viewScores,
   wantsRankingInputs,
 } from "../components/localview.ts";
@@ -268,6 +270,8 @@ async function pairCard(
     });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
+    const noRank = !assignment ? "No claim in the selected view."
+      : assignment.status === "inactive" ? inactivePair : undefined;
     const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
@@ -284,7 +288,7 @@ async function pairCard(
       word: id,
       choice: pairTarget(rafsi, w.spelling, pair),
     };
-    if (personal) {
+    if (personal && !noRank) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
       const slot = scoreSlot(
         app,
@@ -304,7 +308,7 @@ async function pairCard(
         byline,
         true,
       );
-      void viewScores(app, id, word, {
+      const rank = () => void viewScores(app, id, word, {
         personal: true,
         signal: context.signal,
       }).then(
@@ -312,6 +316,11 @@ async function pairCard(
           if (!context.live()) return;
           const score = view.scores.find((s) => s.target === pair) ?? null;
           live.reason = view.reason ?? undefined;
+          offerRankingRetry(card, view, () => {
+            live.reason = PERSONAL_NOT_READY_REASON;
+            slot.update({ score: null, unavailable: true, calculation: null });
+            rank();
+          });
           slot.update({
             score,
             unavailable:
@@ -323,11 +332,12 @@ async function pairCard(
           });
         },
       );
+      rank();
     } else {
       const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
       const score = view.scores.find((s) => s.target === pair) ?? null;
-      const reason = assignment ? view.reason ?? undefined : undefined;
+      const reason = noRank ? undefined : view.reason ?? undefined;
       if (reason) card.append(p(reason, "small"));
       scoreSlot(
         app,
@@ -339,7 +349,8 @@ async function pairCard(
             view.calculation === null ||
             view.unavailable_scores.includes(pair) ||
             !score,
-          personal: false,
+          personal,
+          noRank,
           reason,
           calculation: view.calculation,
           view: word.view,
@@ -380,7 +391,7 @@ async function pairCard(
   } catch (error) {
     card.append(
       p(
-        `This server did not answer for ${w.spelling}: ${describe(error)}`,
+        `Could not load ${w.spelling}: ${describe(error)}`,
         "meta",
       ),
     );

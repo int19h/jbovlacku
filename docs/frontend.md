@@ -479,7 +479,11 @@ The All count is the number of definitions on the word. A language count stays h
 After the page knows the rafsi and the word spelling, it offers a vote on that pair. A pair that the page cannot name has no vote.
 A text that arrives later does not rebuild a card that is already shown. The reader keeps focus, a selection and an open disclosure. A press in the scored part of the page holds the next layout change until the press ends. After the header of a revision arrives, an open History gains a link to that revision.
 
-The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note appears at once with the reason and offers “Try again” and “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
+The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note gives the reason and offers another attempt or “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
+
+Each personal calculation gets 60 seconds once it starts. Time spent loading the base or waiting for another word does not count.
+If time runs out, the page says “Ranking was not calculated. The personal ranking took too long.” It offers “Retry” on the word, definition, search row or rafsi pair.
+The next word can run. As long as the browser remembers the timeout, only “Retry” starts that same calculation again.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
 While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
@@ -2670,6 +2674,7 @@ The marker does not apply to partial calculations, unavailable virtuals or histo
 When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
 Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
 In either view, show a missing position on a card only when there are layers for the word.
+A definition absent from the word's definitions list, a pair without a claim and an inactive pair have no rank. Score details explain that without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
 Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.

@@ -63,7 +63,6 @@ import {
   updateDefinitionScore,
 } from "../components/definition.ts";
 import {
-  personalReasonText,
   scoreSlot,
   type ScoreSlot,
 } from "../components/judgment.ts";
@@ -79,6 +78,7 @@ import {
   PERSONAL_NOT_READY_REASON,
   personalScoresNote,
   provenanceLine,
+  inactivePair,
   viewScores,
   wantsRankingInputs,
   type ViewScores,
@@ -327,8 +327,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(...uncountedSections(word, conversion));
     return;
   }
+  const ranks = word.definitions.length > 0 || word.assignments.some((a) => a.status !== "inactive");
   const viewPromise = viewScores(app, id, word, {
-    personal,
+    personal: personal && ranks,
     signal: context.signal,
   });
   // One place for each definition. Headers start now. A body starts when its
@@ -751,7 +752,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ? "Your judgments appear first, followed by event order."
     : "Definitions appear in event order.";
   // A cutoff can leave a word with nothing to rank or to order.
-  const ranks = word.definitions.length + word.assignments.length > 0;
   const scoresNote = personal && ranks
     ? personalScoresNote(app, context, {
         insert: (note) => part.prepend(note),
@@ -1508,6 +1508,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       {
         ...pairScore,
+        noRank: entry.status === "inactive" ? inactivePair : undefined,
         signal: context.signal,
         unavailable: entry.status !== "eligible" || pairScore.unavailable,
         personal: view.personal,
@@ -1664,7 +1665,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       Boolean(selection && selection.rangeCount && !selection.isCollapsed)
     );
   };
-  if (personal)
+  if (personal && ranks)
     void viewPromise.then((settled) => {
       still(() => {
       personalSettled = true;
@@ -1698,11 +1699,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         });
       }
       if (settled.reason !== null) {
-        scoresNote?.showUnavailable(settled.reason);
-        for (const reasonNode of part.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          reasonNode.textContent = personalReasonText(settled.reason);
+        scoresNote?.showUnavailable(settled.reason, settled.retry);
       } else {
         scoresNote?.settle(
           part.querySelector(".judgment .score:not(.unavailable)") !== null,
