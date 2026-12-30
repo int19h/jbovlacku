@@ -152,7 +152,8 @@ export class Signer {
     };
     requireKey();
     try {
-      if (checked.length && history.earlier)
+      // A status check compares the whole approved handover and reports a change.
+      if (history.earlier && checked.some((item) => !item.currentAuthor))
         throw new Error("Finish loading history from your earlier key before changing this choice. Nothing was signed.");
       for (const item of checked) await item.checkHistory!(history);
       if (!history.currentComplete) throw new Error(OWN_WAIT);

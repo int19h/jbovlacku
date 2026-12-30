@@ -667,7 +667,7 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
     }
     const target = page.getByRole("button", { name: control }).first();
     await expect(target).toBeEnabled();
-    await handOver(page);
+    const successor = await handOver(page);
     const before = (await saved(page)).length;
     await target.click();
     if (control === "Make public")
@@ -677,8 +677,15 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
         .click();
     await expect(status(page)).toContainText("in another tab");
     expect(await saved(page)).toHaveLength(before);
-    // The list belongs to the old key, so its rows go away.
-    if (control === "Undo") await expect(target).toHaveCount(0);
+    // The successor inherits the choice. Only a new press can clear it.
+    if (control === "Undo") {
+      await target.click();
+      await unlockNow(page);
+      await expect(target).toHaveCount(0);
+      const clear = (await saved(page)).find(({ envelope }: { envelope: import("../src/model/types.ts").Envelope }) =>
+        envelope.header.issuer === successor && envelope.header.action.value === "clear");
+      expect(clear).toBeDefined();
+    }
     expect(errors).toEqual([]);
   });
 
