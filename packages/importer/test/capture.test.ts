@@ -174,10 +174,12 @@ test("capture stops on a broken service and retries saved failures in the next b
   await importManifest(await writeDetailCapture(root, rows));
 
   const hits: number[] = [];
+  let requests = 0;
   let answer: (id: number) => { status: number; body: string; cut?: boolean };
   const ok = (id: number) => ({ status: 200, body: JSON.stringify(rows.find((row) => row.definitionid === id)) });
   const definitions = `${api}/definitions/list`;
   const server = createServer((request, response) => {
+    requests++;
     const { pathname } = new URL(request.url!, "http://localhost");
     if (pathname === catalog) {
       response.end(JSON.stringify([{ id: 1, tag: "jbo" }, { id: 2, tag: "en" }]));
@@ -236,5 +238,40 @@ test("capture stops on a broken service and retries saved failures in the next b
     hits.length = 0;
     await capture(join(root, "next"));
     assert.deepEqual(hits, [4, 5]);
+  });
+
+  await t.test("a second start counts the saved failures while the service is down", async () => {
+    hits.length = 0;
+    const output = join(root, "still-down");
+    const refresh = [4, 5, 6, 7];
+    answer = () => ({ status: 500, body: "Unavailable" });
+    await assert.rejects(capture(output, refresh), /run the same capture again/);
+    assert.deepEqual(hits, [4, 5, 6]);
+    const saved = await readdir(output);
+    const before = requests;
+    await assert.rejects(capture(output, refresh), /run the same capture again/);
+    assert.deepEqual(hits.slice(3), [6]);
+    assert.equal(requests - before, 1);
+    assert.deepEqual(await readdir(output), saved);
+  });
+
+  await t.test("a healthy response clears three saved failures", async () => {
+    hits.length = 0;
+    const output = join(root, "recovered");
+    const refresh = [4, 5, 6, 7, 8];
+    answer = () => ({ status: 500, body: "Unavailable" });
+    await assert.rejects(capture(output, refresh), /run the same capture again/);
+    // A batch from the earlier capture code can hold a third saved 500.
+    await writeFile(join(output, `definition-6.${Date.now()}.500.json`), "Unavailable");
+    const before = requests;
+    await assert.rejects(capture(output, refresh), /run the same capture again/);
+    assert.equal(requests - before, 1);
+    assert.deepEqual(hits.slice(3), [7]);
+    answer = ok;
+    const manifestPath = await capture(output, refresh);
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    assert.deepEqual(hits.slice(4), [7, 8]);
+    assert.equal(requests - before, 3);
+    assert.deepEqual(manifest.details.map(({ status }: { status: number }) => status), [500, 500, 500, 200, 200]);
   });
 });

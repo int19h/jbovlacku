@@ -54,6 +54,7 @@ export async function captureDetails(options: {
         let entry = saved.get(name);
         let bytes: Uint8Array;
         if (entry) {
+          failures = entry.status >= 500 ? failures + 1 : 0;
           bytes = await readFile(join(output, entry.file));
         } else {
           if (retry > Date.now()) throw later();
@@ -77,7 +78,7 @@ export async function captureDetails(options: {
             throw new Error(`Lensisku returned HTTP ${status}, so run the same capture again when the request can succeed.`);
           const body = await response.arrayBuffer().catch(() => undefined);
           failures = status >= 500 || !body ? failures + 1 : 0;
-          if (failures === 3) throw later();
+          if (failures >= 3) throw later();
           if (!body) {
             if (check) throw later();
             options.progress?.(`Lensisku cut off ${name}.`);
