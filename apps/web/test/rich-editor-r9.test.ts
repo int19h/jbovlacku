@@ -5,6 +5,7 @@ import {
   type Page,
   type TestInfo,
 } from "@playwright/test";
+import { openRichHost } from "./rich-helpers.ts";
 import type { RichText } from "../src/model/types.ts";
 
 const suffix = { url: "https://b.example/", label: "cd" };
@@ -72,7 +73,7 @@ async function expectDialogStyle(dialog: Locator) {
 }
 
 async function mount(page: Page, value: RichText) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async (value) => {
     const { installRichEditorR9Trace } = await import(
       String("/test/rich-editor-r9-fixture.ts")

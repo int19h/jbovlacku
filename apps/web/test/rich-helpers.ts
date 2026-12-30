@@ -1,6 +1,14 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { placeGlyph } from "../../../packages/core/src/place-glyphs.ts";
 import type { RichText } from "../src/model/types.ts";
+
+/** Opens the app and waits for its initial render before replacing the body. */
+export async function openRichHost(page: Page) {
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Search", exact: true }),
+  ).toBeVisible();
+}
 
 /** Read the field's node tree without a textarea or markup projection. */
 export async function richNodes(field: Locator): Promise<RichText> {

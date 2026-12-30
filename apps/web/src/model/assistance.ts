@@ -101,8 +101,8 @@ export interface AssistanceRecord {
   state: "done" | "failed" | "accepted" | "dismissed" | "undone";
   sourceTarget?: SourceTarget;
   patches?: { path: (string | number)[]; before: unknown; after: unknown }[];
-  before?: Partial<Draft>;
-  after?: Partial<Draft>;
+  before?: Pick<Partial<Draft>, "gismu" | "lujvo">;
+  after?: Pick<Partial<Draft>, "gismu">;
 }
 export interface AssistanceData {
   records: AssistanceRecord[];
@@ -669,7 +669,7 @@ function replaceSourceAiNotes(
   // Direct edits that bypass the ordinary editor also become authored text.
   const before = sourceNotes(row);
   editSourceNotes(row, before);
-  const group = new Set(row.aiNoteGroup!.map((entry) => entry.index));
+  const group = new Set(row.aiNoteGroup.map((entry) => entry.index));
   const insertion = group.size ? Math.min(...group) : before.length;
   const after: RichText = [];
   const retained = new Set<number>();
@@ -701,7 +701,7 @@ function replaceSourceAiNotes(
     paragraph: structuredClone(paragraph),
   }));
   editSourceNotes(row, canonicalRich(row.notes));
-  const aiIndexes = new Set(row.aiNoteGroup?.map((entry) => entry.index));
+  const aiIndexes = new Set(row.aiNoteGroup.map((entry) => entry.index));
   return new Set(
     row
       .notes!.map((_, index) => index)

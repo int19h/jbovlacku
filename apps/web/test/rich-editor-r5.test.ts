@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { richNodes } from "./rich-helpers.ts";
+import { openRichHost, richNodes } from "./rich-helpers.ts";
 import type { RichNode, RichText } from "../src/model/types.ts";
 
 const kinds = ["prose", "code", "word", "web"] as const;
@@ -15,7 +15,7 @@ function node(kind: Kind, text: string): RichNode {
         : { url: "https://example.org/target", label: text };
 }
 async function mount(page: Page, value: RichText) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async (value) => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Round five field", { value });

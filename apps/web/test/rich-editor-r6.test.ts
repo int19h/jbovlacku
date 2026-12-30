@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { richNodes } from "./rich-helpers.ts";
+import { openRichHost, richNodes } from "./rich-helpers.ts";
 import type { RichNode, RichText } from "../src/model/types.ts";
 
 const soft = expect.configure({ soft: true, timeout: 400 });
@@ -53,7 +53,7 @@ async function mount(page: Page, platform = "PC") {
       get: () => (platform === "PC" ? "Linux x86_64" : "MacIntel"),
     });
   }, platform);
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(async () => {
     const { richField } = await import(String("/src/components/rich-field.ts"));
     const field = richField("Round six field", { value: [] });

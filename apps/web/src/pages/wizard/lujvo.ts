@@ -1121,13 +1121,15 @@ export async function lujvoPage(
             "td",
             { class: "right" },
             other.spelling === candidate?.spelling
-              ? text("chosen", "meta")
+              ? el("span", { class: "meta", text: "chosen", tabindex: "-1" })
               : button(
                   "Use",
                   () => {
                     chooseLujvoAlternative(draft, other.spelling);
                     saver.touch();
                     renderResult();
+                    const target = alternatives.querySelector<HTMLElement>('[tabindex="-1"]') ?? resultCard.querySelector<HTMLElement>(".builder-form");
+                    if (target) { target.tabIndex = -1; target.focus(); }
                   },
                   {
                     class: "btn btn-quiet",
