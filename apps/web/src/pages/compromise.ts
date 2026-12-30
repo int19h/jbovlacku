@@ -210,12 +210,9 @@ export async function compromisePage(
   const previewTitle = el("h2", {
     id: "h-preview",
     class: "section",
-    text: "Preview",
   });
-  previewBox.append(previewTitle);
   const previewBody = el("div", { class: "stack", "aria-live": "polite" });
-  previewBox.append(previewBody);
-  main.append(previewBox);
+  previewBox.append(previewTitle, previewBody);
   const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
   main.append(actionBox);
   let history: OwnHistory | null = null;
@@ -537,7 +534,7 @@ export async function compromisePage(
   };
   const renderPreview = () => {
     if (!history?.complete || failure) return resetPreview();
-    previewBox.hidden = false;
+    actionBox.before(previewBox);
     previewBody.replaceChildren();
     const preview = cutoffPreview(history, [...safe]);
     lastPreview = preview;
@@ -640,10 +637,9 @@ export async function compromisePage(
     };
   });
   const resetPreview = () => {
-    previewBox.hidden = true;
     lastPreview = null;
     retainedCount = 0;
-    previewTitle.textContent = "Preview";
+    previewBox.remove();
     previewBody.replaceChildren();
     actionBox.replaceChildren();
   };
@@ -656,7 +652,6 @@ export async function compromisePage(
     approveEmpty = false;
     noticeApproval.cancel();
     historyTitle.hidden = true;
-    previewBox.hidden = true;
     actionBox.hidden = true;
     signButton = null;
     resetPreview();

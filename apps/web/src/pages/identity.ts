@@ -644,7 +644,7 @@ export async function identityPage(
     app.offlineSigning.value,
     (value) => {
       app.offlineSigning.value = value;
-      app.own.invalidate();
+      app.own.reset();
     },
   );
   main.append(

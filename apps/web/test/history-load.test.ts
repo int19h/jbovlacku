@@ -2434,3 +2434,42 @@ test("replacing a fixed notice with an equal-height notice inside one task keeps
   await expect(page).toHaveURL(/\/recent$/);
   await assertFooterHit("/about");
 });
+
+test("Stop during initial heads keeps focus and going offline ends the next read", async ({ page }) => {
+  await seedSelectedHistory(page, 109, 2);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/identity-heads/**", async route => {
+    await held;
+    await route.abort();
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const heads = () => page.waitForRequest("**/api/v1/identity-heads/**");
+  const first = heads();
+  await page.goto("/trust");
+  await first;
+  await page.clock.runFor(1000);
+  const notice = page.getByRole("region", { name: "Signing history" });
+  const stop = notice.getByRole("button", { name: "Stop" });
+  await expect(stop).toBeVisible();
+  await stop.focus();
+  await stop.press("Enter");
+  const retry = notice.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeFocused();
+  const next = heads();
+  await retry.press("Enter");
+  await next;
+  await page.clock.runFor(1000);
+  await expect(stop).toBeFocused();
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/identity";
+    document.body.append(link);
+    link.click();
+  });
+  await page.getByText("Offline signing", { exact: true }).evaluate((el: HTMLElement) => el.click());
+  await page.getByLabel("Sign from history saved in this browser only").evaluate((el: HTMLElement) => el.click());
+  await expect(notice).toBeHidden();
+  release();
+});

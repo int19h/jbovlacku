@@ -849,14 +849,15 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (judgmentsReason) judgmentsNote.append(text(`${judgmentsReason} `));
     if (own?.earlier) {
       const earlier = document.createTextNode("");
-      const describeEarlier = (loading: boolean) => {
-        earlier.data = `This order uses the judgments available when this page opened. ${loading ? "Earlier choices are still loading." : "Earlier choices were not loaded."} `;
-      };
-      describeEarlier(own.earlier === "loading");
-      const stop = app.own.subscribe(async () => {
+      const describeEarlier = async () => {
         const latest = await app.own.registers();
-        if (context.live()) describeEarlier(latest?.earlier === "loading");
-      });
+        if (!context.live()) return;
+        const note = latest && !latest.earlier ? "" : app.own.loadStatus?.stop
+          ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
+        earlier.data = `This order uses the judgments available when this page opened. ${note}`;
+      };
+      void describeEarlier();
+      const stop = app.own.subscribe(describeEarlier);
       context.signal.addEventListener("abort", stop, { once: true });
       judgmentsNote.append(earlier);
     }

@@ -352,7 +352,7 @@ async function readOwnHistory(
         if (scope) verified = walk([]).selected;
         if (staged.pending || (home && (!state.complete || unmarked.size || remembered.join(" ") !== frontier.join(" "))))
           await save(undefined, home ? [...unmarked.values()] : [], frontier);
-        complete = !!state.complete && !state.pending && !options.transfer;
+        complete = home && !!state.complete && !state.pending;
         break;
       } catch (error) {
         if (!snapshotExpired(error)) {
@@ -382,8 +382,6 @@ async function readOwnHistory(
     complete, currentComplete, pending, serverHeads, earlier, revision: state.revision ?? null,
   });
   if (options.registers && !pending) {
-    const key = `own-continuity:${identity}`;
-    const links = new Map(await timed(store.get<[string, string][]>("meta", key)));
     const rootOf = (records: Iterable<Envelope>) => {
       const roots = [...records].filter((event) => !event.header.previous.length);
       return roots.length === 1 ? roots[0] : undefined;
@@ -398,7 +396,12 @@ async function readOwnHistory(
       while (root && !invalidActions.has(root.id) && root.header.action.kind === "identity.accept" && !options.enough?.(result())) {
         const transferId = root.header.action.transfer;
         if (!eventId(transferId)) break;
-        const confirmed = links.get(root.id) === transferId;
+        // Both handover and recovery save this pair with the successor key.
+        const pair = await timed(store.get<import("./lifecycle.ts").HandoverRecord>("keys", `handover-of:${root.header.issuer}`));
+        const acceptedHere = pair?.accept === root.id && pair.transfer === transferId;
+        const key = `own-continuity:${root.header.issuer}`;
+        const links = new Map(await timed(store.get<[string, string][]>("meta", key)));
+        const confirmed = acceptedHere || links.get(root.id) === transferId;
         if (!snapshot && !confirmed) throw new Error(waiting);
         const record: CheckedOwn | undefined = local.get(transferId) ?? (await timed(store.ownPages(ownEvidence, transferId)))[0];
         let previous = record && await loadOwnHistory(store, record.header.issuer, { offline: true, transfer: transferId, signal: options.signal });
@@ -417,17 +420,19 @@ async function readOwnHistory(
         if (snapshot) {
           try {
             const pin = await (evaluated ??= getManifest(request));
-            await getEnvelope(root.id, pin.snapshot, request);
             const status = await getIdentity(retired, { ...request, snapshot: pin.snapshot, view: pin.view });
             if (!(status.successor === null || identityId(status.successor)) || typeof status.suspended !== "boolean")
               throw new Error("The server returned invalid continuity state.");
+            if (status.suspended) throw new Error(waiting);
+            // An evaluation may still predate the local acceptance.
+            if (!status.successor || status.successor === root.header.issuer)
+              await getEnvelope(root.id, pin.snapshot, request);
             if (status.successor !== root.header.issuer) {
               if (links.delete(root.id)) await timed(store.put("meta", key, [...links]));
-              break;
+              throw new Error(waiting);
             }
-            if (status.suspended) throw new Error(waiting);
           } catch (error) {
-            if (!(error instanceof RequestError && error.status === 503 && confirmed)) throw error;
+            if (!(error instanceof RequestError && ((error.status === 503 && confirmed) || (error.status === 404 && acceptedHere)))) throw error;
           }
           if (!confirmed) {
             links.set(root.id, transferId);
@@ -498,7 +503,7 @@ export function matchesRegister(
 export interface OwnRegisters {
   /** True when a complete online read confirms that an absent judgment is absent. */
   complete: boolean;
-  earlier?: "loading" | "stopped";
+  earlier?: boolean;
   judgments: Map<string, RegisterState<JudgmentValue>>;
 }
 /** The valid own records of one kind, grouped by register. */
@@ -569,7 +574,7 @@ export function deriveRegisters(
   }
   return {
     complete: history.complete && history.snapshot !== null,
-    ...(history.currentComplete && !history.complete && { earlier: history.earlier ? "stopped" : "loading" }),
+    ...(history.currentComplete && !history.complete && { earlier: true }),
     judgments,
   };
 }
