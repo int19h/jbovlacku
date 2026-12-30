@@ -351,7 +351,7 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal, response, response.view ?? choice).catch(() => null);
+  const view = await loadSiteView(context.signal, context.update?.manifest, response.view).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);

@@ -3,7 +3,7 @@ import { describe } from "../lib/dom.ts";
 import { getManifest, getWord, getPreferredView, loadRecord } from "./api.ts";
 import type { Manifest, ViewBody } from "../model/types.ts";
 /** Loads the selected public view event of this server. */
-export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest, "snapshot" | "view">, choice: string | null = getPreferredView()): Promise<{
+export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest, "snapshot" | "view">, choice?: string | null): Promise<{
   id: string;
   body: ViewBody | null;
   error: string | null;
@@ -12,7 +12,7 @@ export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest,
   selected?: string;
 }> {
   const manifest = pinned ?? await getManifest({ signal });
-  let view = choice ?? manifest.view;
+  let view = (choice !== undefined ? choice : getPreferredView()) ?? manifest.view;
   if (view === undefined)
     view = (
       await getWord("jvw1:" + "0".repeat(64), {

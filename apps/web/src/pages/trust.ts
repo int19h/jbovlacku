@@ -40,7 +40,6 @@ export async function trustPage(
     p("Whose judgments order the definitions you see.", "muted"),
   );
   const prefs = app.session.preferences;
-  const choice = getPreferredView();
   const seg = el("div", {
     class: "seg",
     role: "radiogroup",
@@ -92,7 +91,7 @@ export async function trustPage(
   // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
-  const loadView = () => (view ??= loadSiteView(context.signal, context.update?.manifest, choice));
+  const loadView = () => (view ??= loadSiteView(context.signal, context.update?.manifest));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =
@@ -138,7 +137,7 @@ export async function trustPage(
   );
   await draw();
   if (!context.live()) return;
-  await siteView(app, context, loadView(), choice);
+  await siteView(app, context, loadView());
 }
 /** What a private row makes public, with the person as the row shows them. */
 type PrivateChoice = [
@@ -496,14 +495,14 @@ async function siteView(
   app: App,
   context: RenderContext,
   loaded: ReturnType<typeof loadSiteView>,
-  choice: string | null,
 ) {
   const { main } = context;
+  const prefs = app.session.preferences;
   // Site view.
   main.append(el("h2", { class: "section", text: "Site view" }));
   const view = await loaded;
   if (!context.live()) return;
-  main.append(viewChooser(app, view.id, context, choice));
+  main.append(viewChooser(app, view.id, context));
   if (!view.body) {
     main.append(
       p(view.error ?? "The site view body is unavailable.", "notice"),
@@ -520,7 +519,7 @@ async function siteView(
   const profile = describeProfile(body.calculation);
   main.append(
     p(
-      `${body.name}. ${choice ? "Chosen by you by its event ID." : "Selected by this server."} Trust starts from these roots and spreads to the people they trust.`,
+      `${body.name}. ${prefs.view ? "Chosen by you by its event ID." : "Selected by this server."} Trust starts from these roots and spreads to the people they trust.`,
       "small",
     ),
     p(
@@ -697,8 +696,9 @@ async function makePublic(
  * the default. Another retained view can be chosen by its ID; that is the only
  * way to change the calculation profile, because a view names its profile.
  */
-function viewChooser(app: App, current: string, context: RenderContext, choice: string | null) {
+function viewChooser(app: App, current: string, context: RenderContext) {
   const box = el("div", { class: "card small", style: "margin:8px 0 12px" });
+  const prefs = app.session.preferences;
   box.append(
     el(
       "p",
@@ -707,7 +707,7 @@ function viewChooser(app: App, current: string, context: RenderContext, choice: 
       el("span", { class: "fingerprint", text: current || "unknown" }),
     ),
     p(
-      choice
+      prefs.view
         ? "You chose this view by its event ID. The server's own selected view stays available."
         : "This is the server's selected view. You can use another retained signed view by its event ID. Each signed view names its calculation profile, so this is how a profile is chosen.",
       "meta",
@@ -758,7 +758,7 @@ function viewChooser(app: App, current: string, context: RenderContext, choice: 
     { class: "actions", style: "margin-top:6px" },
     button("Use this view", apply, { class: "btn" }),
   );
-  if (choice)
+  if (prefs.view)
     actions.append(
       button(
         "Back to the server's view",
