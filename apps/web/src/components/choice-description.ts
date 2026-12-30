@@ -24,7 +24,7 @@ export interface ChoiceTarget {
 }
 
 export function definitionTarget(
-  body: DefinitionBody | null | undefined,
+  body: Pick<DefinitionBody, "word" | "language" | "text"> | null | undefined,
   id: string,
 ): ChoiceTarget {
   if (!body)

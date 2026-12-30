@@ -8,6 +8,7 @@ import {
 } from "./profile.ts";
 import { SemanticError, type EmbeddingProfile } from "./types.ts";
 import { vectorBytes, vectorFromBytes } from "./vector.ts";
+import { Slices } from "../event-loop.ts";
 import { languageTag } from "../language.ts";
 import type { DocumentPage, IndexContext } from "./source.ts";
 import type { EmbeddingUsage } from "../embedding.ts";
@@ -536,9 +537,9 @@ export class SqlVectorStore implements VectorStore {
     });
     const all = empty();
     const languages: Record<string, IndexCoverage> = Object.create(null);
+    const slices = new Slices();
     for (let offset = 0; offset < expected.length; offset += 128) {
-      // Yield between bounded metadata pages so cold coverage leaves HTTP work runnable.
-      if (offset) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (slices.over()) await slices.pause();
       const page = expected.slice(offset, offset + 128);
       const rows = this.sql.exec(
         `SELECT a.*,v.input IS NOT NULL AS indexed,b.state AS batch_state,h.input AS held FROM semantic_associations a
