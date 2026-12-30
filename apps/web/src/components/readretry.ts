@@ -104,7 +104,7 @@ const GAP = "Some parts may be missing.";
 const OLD = "The dictionary has changed since this page was loaded. Some parts of the page did not load.";
 
 /** Watch for startup answers while this opening can show a notice. */
-export function watchReads(context: RenderContext, signing: () => boolean, includeOld = true) {
+export function watchReads(context: RenderContext, notices: HTMLElement, signing: () => boolean, includeOld = true) {
   const { main } = context;
   let opening = new AbortController();
   const noticeSignal = () => AbortSignal.any([context.signal, opening.signal]);
@@ -138,7 +138,6 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
       fallbackFocus: main,
     }) && !signing();
   };
-  const root = document.documentElement;
   const show = () => {
     if (notice) return notice.querySelector("p")!;
     const signal = noticeSignal();
@@ -150,29 +149,8 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
       retryReading(context),
       button("Close notice", closeNotice),
     );
-    main.after(section);
-    const keepVisible = () => {
-      const active = document.activeElement;
-      if (signal.aborted || !active || active === document.body || section.contains(active) ||
-          active.matches("h1") || getComputedStyle(section).position !== "fixed") return;
-      const { top, bottom } = active.getBoundingClientRect();
-      const overlap = bottom - section.getBoundingClientRect().top;
-      if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
-    };
-    let height = 0;
-    const size = new ResizeObserver(() => {
-      const nextHeight = section.offsetHeight;
-      root.style.setProperty("--page-status", `${nextHeight}px`);
-      if (nextHeight > height) keepVisible();
-      height = nextHeight;
-    });
-    main.addEventListener("focusin", () => requestAnimationFrame(keepVisible), { signal });
-    size.observe(section);
-    signal.addEventListener("abort", () => {
-      size.disconnect();
-      section.remove();
-      root.style.removeProperty("--page-status");
-    });
+    notices.prepend(section);
+    signal.addEventListener("abort", () => section.remove());
     // A screen reader reads a change of a region that it already knows.
     setTimeout(() => {
       if (!signal.aborted) line.textContent = old ? OLD : `The server is starting. ${GAP}`;
@@ -201,7 +179,7 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
       !document.querySelector("dialog[open]") &&
       // A meaning search can have a price.
       !main.querySelector("#meaning-heading") &&
-      !active?.closest(".page-status") &&
+      !active?.closest(".shell-notices") &&
       (!main.contains(active) || active!.matches("h1"))
     );
   };
