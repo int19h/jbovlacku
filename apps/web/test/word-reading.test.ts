@@ -2671,3 +2671,43 @@ test("an omitted site ranking with personal inputs is a complete read", async ({
   }, fixture().words.cukta);
   expect([missed, counts.word]).toEqual([0, 1]);
 });
+
+test("missing ranking offers a view switch without promising scores", async ({ page }) => {
+  await page.goto("/trust");
+  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  await serveWord(page, [], {
+    ranking_failure: "resource_unavailable", ranking_inputs: null,
+    calculation: null, scores: [], layers: [], unavailable_scores: [],
+  });
+  await page.goto("/word/cukta?lang=en");
+  const site = page.getByRole("button", { name: "Use the site view" });
+  await expect(site).toBeVisible();
+  const details = page.locator(".definition-list .judgment-details").first();
+  await details.locator("summary").click();
+  await expect(details.getByRole("link", { name: "Open the Trust page" })).toHaveAttribute("href", "/trust");
+  expect.soft(await details.locator("[data-personal-reason]").innerText())
+    .toContain("You can switch to the site view on the Trust page.");
+  await site.click();
+  await expect(page.getByText(omission, { exact: true })).toBeVisible();
+  await expect(page.locator(".definition-list .score:not(.unavailable)")).toHaveCount(0);
+});
+
+test("missing ranking stays off excluded definitions and pairs without claims", async ({ page }) => {
+  const fx = fixture();
+  await page.route("**/api/v1/words/**", async (route) => {
+    const word = await (await route.fetch()).json();
+    await route.fulfill({ json: {
+      ...word, word: null, definitions: [], statuses: [], assignments: [], rafsi: [],
+      outside_retained_history: { definitions: word.definitions, rafsi: word.rafsi },
+      ranking_failure: "resource_unavailable",
+      calculation: null, scores: [], layers: [], unavailable_scores: [],
+    } });
+  });
+  await page.goto(`/definition/${encodeURIComponent(fx.definitions.dunda1)}`);
+  await expect(page.locator("article.definition")).toBeVisible();
+  expect.soft(await page.getByText(omission).count()).toBe(0);
+  await page.goto("/rafsi/cku");
+  await expect(page.getByText("No claim in the selected view").first()).toBeVisible();
+  expect(await page.getByText(omission).count()).toBe(0);
+});

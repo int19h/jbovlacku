@@ -194,12 +194,13 @@ export async function definitionPage(
     ? "excluded"
     : word?.statuses.find((s) => s.event === id)?.state;
   if (!personal) {
-    if (word?.ranking_failure) main.append(p(RANKING_OMITTED, "small"));
+    const reason = inWord && word?.ranking_failure ? RANKING_OMITTED : undefined;
+    if (reason) main.append(p(reason, "small"));
     const score = word?.scores.find((s) => s.target === id) ?? null;
     main.append(
       definitionBlock(app, definition, {
         score,
-        reason: word?.ranking_failure ? RANKING_OMITTED : undefined,
+        reason,
         unavailable:
           !word ||
           word.calculation === null ||
