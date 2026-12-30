@@ -1992,7 +1992,7 @@ The canonical import-selection mechanism remains separate from derived manifests
 ## 11. Lensisku import
 
 The import takes immutable source snapshots. Each source manifest records retrieval time, source URL or filename, byte digest, and extraction version.
-SQL snapshots and later REST captures remain distinct. The API does not provide a transaction spanning independent requests.
+SQL dumps and public detail captures remain distinct. The API does not provide a transaction spanning independent requests.
 A later field cannot silently overwrite an older row's missing field and masquerade as one source snapshot.
 
 A legacy object contains source, snapshot, extraction, record, locator, original, attribution, conversion, and limitations.

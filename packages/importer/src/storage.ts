@@ -1,6 +1,5 @@
-import { access, link, mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { openExistingLedger, journalFromLedger } from "./ledger.ts";
-import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { canonicalize } from "../../core/src/index.ts";
 import type { Journal } from "./index.ts";
@@ -30,6 +29,7 @@ export async function durableDirectory(path: string): Promise<void> {
   }
 }
 
+/** The import lock protects both the archive entry and its unfinished replacement. */
 export async function immutableFile(path: string, bytes: Uint8Array): Promise<void> {
   try {
     const existing = await readFile(path);
@@ -47,24 +47,9 @@ export async function immutableFile(path: string, bytes: Uint8Array): Promise<vo
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const temporary = `${path}.${randomUUID()}.next`;
-  try {
-    await writeFile(temporary, bytes, { flag: "wx", flush: true });
-    // A hard link installs the complete file and refuses an existing hash path.
-    try {
-      await link(temporary, path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (!(await readFile(path)).equals(Buffer.from(bytes)))
-        throw new Error(
-          "The concurrent source archive bytes differ from the pinned artifact.",
-        );
-    }
-  } finally {
-    await unlink(temporary).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    });
-  }
+  const temporary = `${path}.next`;
+  await writeFile(temporary, bytes, { flush: true });
+  await rename(temporary, path);
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -47,7 +47,7 @@ The extraction uses the source language table and retains separate tags such as 
 Wiki pages, phrases, and nonwords remain outside the lexical import.
 Unrepresentable rows remain in the source archive with unresolved notices.
 
-The SQL and detail source origin is `https://lensisku.lojban.org`.
+The source origin for SQL dumps and public details is `https://lensisku.lojban.org`.
 Use the same output directory and importer key for both extraction commands.
 Both commands share one `journal.sqlite`, keyed by the source origin and numeric definition ID.
 Their extraction identifiers remain distinct. A snapshot type does not create a second source identity.
@@ -61,10 +61,10 @@ Each claim names its source field and remains unreviewed without an automatic en
 The sanitized SQL dump contains no aggregate definition scores or individual votes.
 Keyword-placement scores remain separate source evidence.
 An importer signature establishes neither historical authorship nor rights to distribute source content.
-Rights stay unknown by default. To cite Lensisku’s notice, add `--lensisku-public-domain` to the SQL command.
+Rights stay unknown by default. To cite Lensisku’s notice, add `--lensisku-public-domain` to either command.
 The option applies to new definitions and their notes, glosses, and etymology. It applies only to the exact Lensisku source origin.
 The notice records what the importer reports about the source. It does not prove historical consent.
-The list command has no notice option. A reused definition keeps its signed rights on either command.
+A reused definition keeps its signed rights.
 
 The SQL command accepts the pinned archive TOML manifest or an extraction manifest in JSON.
 It compares the source digest and byte length before extraction.
@@ -119,8 +119,8 @@ New carrier bytes and the loaded-copy projection include new definitions, new cl
 Observation growth still uses every staged definition row.
 
 It uses measured SQL v2 costs and file-allocation allowances. It is not a strict filesystem upper bound.
-The estimate has no budget by default, so the SQL command does not stop for total size.
-Pass `--budget-bytes N` to the SQL command, or `budgetBytes` to the library call, to set an optional budget.
+The estimate has no budget by default.
+Pass `--budget-bytes N` to either command, or `budgetBytes` to the library call, to set an optional budget.
 Only then does the command stop when the estimate exceeds that budget, before it signs any publication.
 The final output compares measured proposal files with their estimate and reports a miss above ten percent.
 It labels the projected loaded copy separately because extraction does not create that copy.
@@ -148,7 +148,9 @@ Both commands append a run record and retain separate observations for source re
 The SQL extraction continues to stream carriers and use disk storage for joins.
 The journal indexes observations by record and run.
 The journal uses the format name `jbovlacku-import-ledger-v4`.
-If a write stops before commit, SQLite can roll it back when the importer opens the journal.
+After an interruption, run the same command again. The operating system releases the lock when the stopped process exits.
+SQLite rolls back an unfinished commit. If the commit finished, the command can rebuild the proposal from that commit.
+The report names selected or waiting IDs that are still out of date, including absent IDs and imported definitions that left lexical scope.
 
 If a directory contains an older import journal, start with a new output directory.
 Keep the old files as a record of the earlier import.

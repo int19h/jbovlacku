@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { contentHash, createEvent, identityFromSeed, initializeCore, rankWord, utf8 } from "../../core/src/index.ts";
 import { canonical, type Carrier } from "../src/index.ts";
 import { importDetailCapture, importSqlSnapshot } from "../src/sql.ts";
+import { lockDataDirectory } from "../src/load-lock.ts";
 import { readJournal } from "../src/storage.ts";
 import { sampleDetails, writeDetailCapture } from "./fixtures/detail-capture.ts";
 
@@ -68,7 +69,10 @@ async function command(f: Fixture, adapter: "detail" | "sql", pin?: number) {
     ...nodeArgs, "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
     ...(adapter === "sql" ? ["--source", f.sourcePath] : []),
     "--manifest", manifestPath, "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign", ...flags,
-  ]).catch((error) => { throw new Error(error.stderr.trim()); });
+  ]).catch((error) => {
+    if (error.signal) throw error;
+    throw new Error(error.stderr.trim());
+  });
 }
 
 async function stagedImports(withPlace = false) {
@@ -289,8 +293,8 @@ test("both commands stop at a held import lock before planning or signing", asyn
       const f = await fixture();
       const run = await command(f, adapter);
       await run();
-      const lock = join(f.output, ".import-lock");
-      await mkdir(lock);
+      const release = await lockDataDirectory(f.output, "test holder");
+      t.after(release);
       const guard = join(f.root, "locked-import.cjs");
       await writeFile(guard, `
         const { DatabaseSync } = require("node:sqlite");
@@ -308,9 +312,7 @@ test("both commands stop at a held import lock before planning or signing", asyn
         };
         require("node:module").syncBuiltinESMExports();
       `);
-      await assert.rejects(run(["--require", guard]), {
-        message: "The output directory is locked. Settle the prior import before another run.",
-      });
+      await assert.rejects(run(["--require", guard]), /in use by test holder/);
     });
   }
 });
@@ -418,14 +420,14 @@ test("the list schedules reads using the last successful observation, including 
   f.rows[0].score = -100;
   f.rows[0].username = "List display name";
   const unchanged = await runDetail(f, { details: [] });
-  assert.deepEqual(unchanged.report.unresolved, []);
+  assert.ok(!unchanged.report.unresolved.some(({ record }) => record === 4));
   assert.equal((await readJournal(f.output))!.entries["4"].observations.length, 1);
   f.rows[0] = { ...f.rows[0], time: f.rows[0].time - 1 };
   for (const details of [[], [{ id: 4, body: {}, status: 500 }],
     [{ id: 4, body: { ...f.rows[0], place_keywords: null } }],
     [{ id: 4, body: { ...f.rows[0], notes: "Different" } }]]) {
     const failed = await runDetail(f, { details });
-    assert.deepEqual(failed.report.unresolved.map(({ record }) => record), [4]);
+    assert.deepEqual(failed.report.unresolved.filter(({ record }) => record === 4).length, 1);
     assert.deepEqual((await readJournal(f.output))!.entries["4"], original);
   }
   const recovered = await runDetail(f);
@@ -434,7 +436,7 @@ test("the list schedules reads using the last successful observation, including 
   assert.equal(entry.selected, original.selected);
   assert.equal(entry.observations.length, 2);
   assert.equal(entry.observations.at(-1)!.extraction, "lensisku-detail-fidelity-v1");
-  assert.deepEqual((await runDetail(f, { details: [] })).report.unresolved, []);
+  assert.ok(!(await runDetail(f, { details: [] })).report.unresolved.some(({ record }) => record === 4));
 });
 
 test("detail claims share the word's official set and incomplete siblings defer its change", async () => {
@@ -511,4 +513,154 @@ test("a detail capture pins the last commit and can recover an interrupted expor
   await assert.rejects(importDetailCapture({ ...options, manifestPath: stale }), /stale journal run/);
   assert.equal((await runDetail(f)).report.revised, 1);
   assert.equal((await readJournal(f.output))!.ledger_run, 2);
+});
+
+test("both commands report selected and waiting IDs that a source omits", async () => {
+  const f = await fixture();
+  const initial = await runDetail(f);
+  assert.equal(initial.report.added, 1);
+  f.rows.push({ ...f.rows[0], definitionid: 998, definition: "Waiting." });
+  const waiting = await runDetail(f, { details: [] });
+  assert.deepEqual(waiting.report.unresolved.map(({ record }) => record), [998]);
+
+  f.rows.length = 0;
+  const missing = await runDetail(f, { details: [] });
+  const failedPage = await runDetail(f, { details: [], listStatus: 500 });
+  const source = (await readFile(f.sourcePath, "utf8")).replace(/^2\t4\t1\t4\t.*\r\n/m, "");
+  const manifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+  await writeFile(f.sourcePath, source);
+  await writeFile(f.manifestPath, canonical({
+    ...manifest, sha256: contentHash(utf8(source)), bytes: Buffer.byteLength(source),
+    expected_rows: { ...manifest.expected_rows, definitions: 3 },
+  }));
+  const sql = await importSqlSnapshot({ ...f, seed, roots: [] });
+  for (const { report } of [missing, failedPage, sql]) {
+    assert.equal(report.incomplete, true);
+    assert.deepEqual(report.omitted, [4, 998]);
+    assert.deepEqual(report.unresolved.filter(({ record }) => record !== null).map(({ record, reason }) => [record, reason]), [
+      [4, "The definition is absent from this capture."],
+      [998, "The definition is absent from this capture."],
+    ]);
+  }
+});
+
+test("both commands report a selected definition that leaves lexical scope", async () => {
+  const batches = await stagedImports();
+  const { entry } = await batches.detail();
+  const details = await batches.detail({ type_name: "phrase" });
+  const sql = await batches.sqlCapture(
+    (source) => source.replace(/^1\tgismu\r$/m, "1\tphrase\r"),
+    {},
+  );
+  for (const result of [details, sql]) {
+    assert.equal(result.entry.selected, entry.selected);
+    assert.deepEqual(result.report.unresolved.map(({ record, reason }: { record: number; reason: string }) => [record, reason]), [
+      [4, "The definition is outside the lexical import."],
+    ]);
+    assert.equal(result.report.incomplete, true);
+  }
+  const fresh = await stagedImports();
+  for (const result of [
+    await fresh.detail({ type_name: "phrase" }),
+    await fresh.sqlCapture((source) => source.replace(/^1\tgismu\r$/m, "1\tphrase\r"), {}),
+  ]) assert.deepEqual(result.report.unresolved, []);
+});
+
+test("each command resumes after a stopped process", async (t) => {
+  for (const adapter of ["detail", "sql"] as const)
+    for (const signal of ["SIGINT", "SIGKILL"] as const)
+      await t.test(`${adapter} ${signal}`, async () => {
+        const f = await fixture();
+        const run = await command(f, adapter);
+        const fault = join(f.root, "stop-import.cjs");
+        await writeFile(fault, `
+          const fs = require("node:fs/promises");
+          const name = ${JSON.stringify(signal === "SIGINT" ? "open" : "rename")};
+          const original = fs[name];
+          fs[name] = function (...args) {
+            const path = String(args[0]);
+            if (${signal === "SIGINT" ? 'path.endsWith("/carriers.jsonl.next")' : 'path.endsWith(".manifest.next")'}) {
+              process.kill(process.pid, ${JSON.stringify(signal)});
+              return new Promise(() => {});
+            }
+            return original.apply(this, args);
+          };
+          require("node:module").syncBuiltinESMExports();
+        `);
+        // Preserve the original child exit code so a missed injection cannot pass.
+        await assert.rejects(run(["--require", fault]), { signal });
+        const interrupted = await readJournal(f.output);
+        assert.equal(interrupted?.ledger_run, signal === "SIGINT" ? 1 : 0);
+        await run();
+        const carriersPath = join(f.output, "carriers.jsonl");
+        const recovered = await readFile(carriersPath);
+        assert.equal((await readJournal(f.output))!.entries["4"].versions.length, 1);
+        await run();
+        assert.deepEqual(await readFile(carriersPath), recovered);
+      });
+});
+
+test("detail fidelity preserves spelling, rafsi tokens, classification and place counts", async () => {
+  const f = await fixture();
+  const row = f.rows[0];
+  const texts = [
+    ["fully_converted", "$x_1$ goes."],
+    ["partly_converted", "$x_1$ relates g_1"],
+    ["blocked", "x_{1} + 2"],
+    ["untouched", "x_{1}foo"],
+    ["untouched", "x_{1}_"],
+    ["untouched", "x_{1}0"],
+  ] as const;
+  f.rows = texts.map(([, definition], i) => ({
+    ...row, definitionid: 9980 + i, valsiid: 8880 + i, definition,
+    valsiword: i ? "bajra" : "már",
+    type_name: i === 0 ? "cmevla" : i === 5 ? "source-specific-exotic-type" : "gismu",
+    official_rafsi: "ba\u00a0j", experimental_rafsi: null,
+  }));
+  const { report } = await runDetail(f);
+  assert.deepEqual(report.unresolved, []);
+  for (const category of new Set(texts.map(([label]) => label)))
+    assert.equal(report.fidelity.places[category], texts.filter(([label]) => label === category).length, category);
+  const ledger = (await readJournal(f.output))!;
+  const claim = ledger.rafsi_claims!.find((record) => record.body.legacy.record.id === 8880)!;
+  const definition = ledger.entries["9980"].versions[0].carrier;
+  assert.equal(claim.body.rafsi, "ba\u00a0j");
+  assert.equal(claim.body.word.spelling, "mar");
+  assert.equal(claim.body.legacy.original.valsiword, "már");
+  assert.equal(definition.body.word.spelling, "már");
+  assert.equal(claim.envelope.header.action.word, definition.envelope.header.action.word);
+  assert.ok(JSON.parse(await readFile(join(f.output, "import-selection.json"), "utf8")).includes(claim.envelope.id));
+  assert.match(report.notices.join("\n"), /9980: official_rafsi.*non-ASCII whitespace/);
+  const unsupported = ledger.entries["9985"].versions[0].carrier.body;
+  assert.equal(unsupported.classification.kind, "other");
+  assert.ok(unsupported.legacy.limitations.includes("Source classification source-specific-exotic-type maps to other."));
+});
+
+test("official and experimental claim envelopes survive a switch in either direction", async (t) => {
+  for (const first of ["detail", "sql"] as const)
+    await t.test(first, async () => {
+      const f = await fixture();
+      f.rows[0].experimental_rafsi = "bra";
+      const text = (await readFile(f.sourcePath, "utf8")).replace(/^2\t4\t1\t4\t.*\r$/m, (line) => {
+        const columns = line.split("\t");
+        columns[25] = "bra";
+        return columns.join("\t");
+      });
+      await writeFile(f.sourcePath, text);
+      const manifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+      await writeFile(f.manifestPath, canonical({ ...manifest, sha256: contentHash(utf8(text)), bytes: Buffer.byteLength(text) }));
+      const sql = () => importSqlSnapshot({ ...f, seed, roots: [] });
+      const detail = () => runDetail(f, { refresh: [4] });
+      const claims = async () => (await readJournal(f.output))!.rafsi_claims!
+        .filter(({ body }) => body.word.spelling === "bajra");
+      if (first === "sql") await sql();
+      else await detail();
+      const prior = await claims();
+      assert.deepEqual(prior.map(({ body }) => [body.legacy.record.kind, body.rafsi]).sort(), [
+        ["definition", "bra"], ["word", "baj"], ["word", "bajr"],
+      ]);
+      if (first === "sql") await detail();
+      else await sql();
+      assert.deepEqual(await claims(), prior);
+    });
 });

@@ -6,7 +6,7 @@ import { LENSISKU_ORIGIN } from "../../core/src/lensisku-rights.ts";
 import { canonical } from "./index.ts";
 import { encodeOriginal, parseSourceJson } from "./source-json.ts";
 import { immutableFile, parseProtocolJson } from "./storage.ts";
-import { SourceRowError, text, tokens, unresolved, type SqlReport } from "./sql.ts";
+import { SourceRowError, excludedType, text, tokens, unresolved, type SqlReport } from "./sql.ts";
 
 export const DETAIL_EXTRACTION = "lensisku-detail-fidelity-v1";
 const api = `${LENSISKU_ORIGIN}/api/jbovlaste`;
@@ -114,6 +114,7 @@ export async function stageDetails(
     return sourceSummary(row, tag);
   };
   const seen = new Set<number>();
+  const outside = new Set<number>();
   const rows = new Map<number, Summary>();
   const conflicts = new Set<number>();
   const words = new Map<number, Set<number>>();
@@ -128,8 +129,8 @@ export async function stageDetails(
     if (index === 0 && !actual.searchParams.has("page")) actual.searchParams.set("page", "1");
     actual.searchParams.sort();
     expected.searchParams.sort();
-    const bytes = await read(page);
-    if (actual.href !== expected.href || page.status !== 200) {
+    const bytes = await read(page).catch(() => null);
+    if (!bytes || actual.href !== expected.href || page.status !== 200) {
       unresolved(report, null, page.url, "The list scan stopped at a missing or failed page.");
       break;
     }
@@ -154,8 +155,13 @@ export async function stageDetails(
       try {
         id = sourceNumber(row.definitionid);
         seen.add(id);
-        if (["wiki", "phrase", "nalvla"].includes(row.type_name) ||
-            (row.source_langid !== undefined && sourceNumber(row.source_langid) !== 1)) continue;
+        if (excludedType(row.type_name) ||
+            (row.source_langid !== undefined && sourceNumber(row.source_langid) !== 1)) {
+          if (rows.has(id)) conflicts.add(id);
+          else outside.add(id);
+          continue;
+        }
+        if (outside.delete(id)) conflicts.add(id);
         const word = sourceNumber(row.valsiid);
         if (!words.has(word)) words.set(word, new Set());
         words.get(word)!.add(id);
@@ -237,5 +243,5 @@ export async function stageDetails(
   }
   for (const response of answers.values()) await read(response);
   const unchanged = [...rows.keys()].filter((id) => !attempted.has(id) && !conflicts.has(id)).length;
-  return { accepted, seen, unchanged };
+  return { accepted, seen, outside, unchanged };
 }

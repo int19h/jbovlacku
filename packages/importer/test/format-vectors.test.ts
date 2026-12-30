@@ -1,4 +1,4 @@
-/** Run both importers on the shared format vectors. Compare their exact carriers. */
+/** Run the SQL importer on the shared format vectors. Compare their exact carriers. */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -57,31 +57,32 @@ after(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-async function sqlVector({ name, manifest, seed, roots, source }: ImportCase): Promise<() => Promise<Outcome>> {
-    const folder = join(directory, name.replaceAll("/", "-"));
-    await mkdir(folder);
-    const sourcePath = join(folder, "source.sql");
-    const manifestPath = join(folder, "manifest.json");
-    const output = join(folder, "proposal");
-    await writeFile(sourcePath, source);
-    await writeFile(manifestPath, JSON.stringify(manifest));
-    return async () => {
-      const { report } = await importSqlSnapshot({
-        sourcePath,
-        manifestPath,
-        output,
-        seed: seedOf(seed),
-        roots: rootsOf(roots),
-      });
-      const lines = await readFile(join(output, "carriers.jsonl"), "utf8");
-      return {
-        carriers: lines
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line)),
-        unresolved: report.unresolved.map(({ record }) => record),
-      };
+async function sqlVector({ adapter, name, manifest, seed, roots, source }: ImportCase): Promise<() => Promise<Outcome>> {
+  assert.equal(adapter, "sql");
+  const folder = join(directory, name.replaceAll("/", "-"));
+  await mkdir(folder);
+  const sourcePath = join(folder, "source.sql");
+  const manifestPath = join(folder, "manifest.json");
+  const output = join(folder, "proposal");
+  await writeFile(sourcePath, source);
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  return async () => {
+    const { report } = await importSqlSnapshot({
+      sourcePath,
+      manifestPath,
+      output,
+      seed: seedOf(seed),
+      roots: rootsOf(roots),
+    });
+    const lines = await readFile(join(output, "carriers.jsonl"), "utf8");
+    return {
+      carriers: lines
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
+      unresolved: report.unresolved.map(({ record }) => record),
     };
+  };
 }
 const rootsOf = (roots: string[]) =>
   roots.map((root) => ({
@@ -90,64 +91,61 @@ const rootsOf = (roots: string[]) =>
   }));
 const cases = vectors.cases.filter((test) => test.kind === "import");
 
-for (const adapter of ["sql"] as const) {
-  const selected = cases.filter((test) => test.adapter === adapter);
-  for (const vector of selected)
-    test(`${vector.name} gives its exact carriers and repeats them`, async () => {
-      const run = await sqlVector(vector);
-      const expected = vector.expect.carriers.map((name) =>
-        carrier(recordCases.get(name)!),
-      );
-      for (const repeat of [false, true]) {
-        if (!repeat) nonce = 0;
-        const { carriers, unresolved } = await run();
-        carriers.sort((a, b) => (nonceOf(a) < nonceOf(b) ? -1 : 1));
-        // Compare the signed bytes first. Admission then reads the same bytes.
-        assert.deepEqual(
-          carriers.map(({ envelope, body }) => ({
-            id: envelope.id,
-            body: text(body),
-            envelope: text(envelope),
-          })),
-          expected,
-        );
-        assert.deepEqual(unresolved, vector.expect.unresolved);
-        assert.equal(nonce, expected.length);
-      }
-      for (const { body, envelope } of expected) {
-        const admitted = prepareAdmission(
-          utf8(`{"envelope":${envelope},"body":${body}}`),
-        );
-        assert.equal(admitted.envelope, envelope);
-        assert.equal(admitted.body, body);
-        assert.equal(admitted.action_valid, true);
-        assert.equal(admitted.body_status, "present");
-      }
-    });
-  test(`the ${adapter} vectors cover complete and incomplete imports`, () => {
-    assert.ok(selected.some(({ expect }) => expect.unresolved.length === 0));
-    assert.ok(selected.some(({ expect }) => expect.unresolved.length > 0));
-  });
-  test(`the ${adapter} importer does not ask the host to normalize`, async () => {
-    const vector = selected[0];
-    const run = await sqlVector({
-      ...vector,
-      name: `${vector.name}-host`,
-    });
-    nonce = 0;
-    String.prototype.normalize = () => {
-      throw new Error("The host normalized a string.");
-    };
-    try {
-      const { carriers } = await run();
+for (const vector of cases)
+  test(`${vector.name} gives its exact carriers and repeats them`, async () => {
+    const run = await sqlVector(vector);
+    const expected = vector.expect.carriers.map((name) =>
+      carrier(recordCases.get(name)!),
+    );
+    for (const repeat of [false, true]) {
+      if (!repeat) nonce = 0;
+      const { carriers, unresolved } = await run();
+      carriers.sort((a, b) => (nonceOf(a) < nonceOf(b) ? -1 : 1));
+      // Compare the signed bytes first. Admission then reads the same bytes.
       assert.deepEqual(
-        carriers.map(({ envelope }) => envelope.id).sort(),
-        vector.expect.carriers
-          .map((name) => recordCases.get(name)!.derived.id)
-          .sort(),
+        carriers.map(({ envelope, body }) => ({
+          id: envelope.id,
+          body: text(body),
+          envelope: text(envelope),
+        })),
+        expected,
       );
-    } finally {
-      String.prototype.normalize = normalize;
+      assert.deepEqual(unresolved, vector.expect.unresolved);
+      assert.equal(nonce, expected.length);
+    }
+    for (const { body, envelope } of expected) {
+      const admitted = prepareAdmission(
+        utf8(`{"envelope":${envelope},"body":${body}}`),
+      );
+      assert.equal(admitted.envelope, envelope);
+      assert.equal(admitted.body, body);
+      assert.equal(admitted.action_valid, true);
+      assert.equal(admitted.body_status, "present");
     }
   });
-}
+test("the SQL vectors cover complete and incomplete imports", () => {
+  assert.ok(cases.some(({ expect }) => expect.unresolved.length === 0));
+  assert.ok(cases.some(({ expect }) => expect.unresolved.length > 0));
+});
+test("the SQL importer does not ask the host to normalize", async () => {
+  const vector = cases[0];
+  const run = await sqlVector({
+    ...vector,
+    name: `${vector.name}-host`,
+  });
+  nonce = 0;
+  String.prototype.normalize = () => {
+    throw new Error("The host normalized a string.");
+  };
+  try {
+    const { carriers } = await run();
+    assert.deepEqual(
+      carriers.map(({ envelope }) => envelope.id).sort(),
+      vector.expect.carriers
+        .map((name) => recordCases.get(name)!.derived.id)
+        .sort(),
+    );
+  } finally {
+    String.prototype.normalize = normalize;
+  }
+});

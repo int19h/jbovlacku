@@ -1,3 +1,4 @@
+import { lockDataDirectory } from "./load-lock.ts";
 import { DETAIL_EXTRACTION, parseDetailManifest, sourceSummary, stageDetails, type DetailRow } from "./detail.ts";
 import { LENSISKU_LICENSE, LENSISKU_NOTICE, LENSISKU_ORIGIN } from "../../core/src/lensisku-rights.ts";
 import {
@@ -18,7 +19,7 @@ import {
   countFidelity,
 } from "./fidelity.ts";
 import { DatabaseSync } from "node:sqlite";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   access,
   lstat,
@@ -137,6 +138,8 @@ const TABLES = new Set([
 ]);
 type Row = Record<string, any>;
 export class SourceRowError extends Error {}
+class OutsideLexicalScope extends SourceRowError {}
+export const excludedType = (kind: unknown) => kind === "wiki" || kind === "phrase" || kind === "nalvla";
 const omittedColumn = (key: string) =>
   key === "embedding" ||
   key === "metadata" ||
@@ -397,6 +400,34 @@ export function unresolved(
     (report.unresolved_by_reason[reason] ?? 0) + 1;
 }
 
+function reportOpenDefinitions(db: DatabaseSync, result: SqlReport, seen: Set<number>, outside: Set<number>) {
+  const selected = new Set(db.prepare("SELECT record FROM entries").all().map(({ record }) => record as number));
+  result.unresolved = result.unresolved.filter(({ record, reason }) => {
+    if (record === null || !outside.has(record) || selected.has(record)) return true;
+    if (--result.unresolved_by_reason[reason] === 0) delete result.unresolved_by_reason[reason];
+    return false;
+  });
+  const reported = new Set(result.unresolved.map(({ record }) => record));
+  const pending = db.prepare("SELECT record FROM pending_details").all();
+  const forget = db.prepare("DELETE FROM pending_details WHERE record=?");
+  for (const record of outside) forget.run(record);
+  const tracked = new Set([...selected, ...pending.map(({ record }) => record as number)]);
+  for (const record of [...tracked].sort((a, b) => a - b)) {
+    const locator = `definition/${record}`;
+    if (outside.has(record)) {
+      if (selected.has(record)) unresolved(result, record, locator, "The definition is outside the lexical import.");
+    } else if (!seen.has(record)) {
+      result.omitted.push(record);
+      if (!reported.has(record)) unresolved(result, record, locator, "The definition is absent from this capture.");
+    }
+  }
+  if (result.omitted.length)
+    result.notices.push("Absent source rows remain selected. Absence does not prove source deletion.");
+  const remember = db.prepare("INSERT OR IGNORE INTO pending_details VALUES(?)");
+  for (const { record } of result.unresolved)
+    if (record !== null && !outside.has(record)) remember.run(record);
+}
+
 function initializeStage(db: DatabaseSync) {
   db.exec(
     "PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; CREATE TABLE rows (table_name TEXT, source_id INTEGER, owner INTEGER, language INTEGER, position INTEGER, data TEXT); CREATE INDEX by_id ON rows(table_name,source_id); CREATE INDEX by_owner ON rows(table_name,owner,language); CREATE TABLE issues(table_name TEXT,source_key INTEGER,locator TEXT,reason TEXT); CREATE INDEX issue_keys ON issues(table_name,source_key); CREATE TABLE incomplete_tables(table_name TEXT PRIMARY KEY,reason TEXT); CREATE TABLE seen_definitions(record INTEGER PRIMARY KEY);",
@@ -536,7 +567,7 @@ async function stageSource(path: string, db: DatabaseSync, output: SqlReport) {
               "source_id",
               integer(word.typeid, false),
             )[0];
-          if (type && ["wiki", "phrase", "nalvla"].includes(type.descriptor))
+          if (type && excludedType(type.descriptor))
             nonlexical.add(id);
         }
         if (
@@ -707,6 +738,21 @@ function extractSql(
   output: SqlReport,
 ) {
   const id = integer(row.definitionid);
+  assertComplete(stage, "valsi", integer(row.valsiid));
+  const word = one(stage, "valsi", integer(row.valsiid));
+  assertComplete(stage, "valsitypes", integer(word.typeid, false));
+  assertComplete(stage, "languages", integer(word.source_langid, false));
+  const type = one(stage, "valsitypes", integer(word.typeid, false));
+  const kind = text(type.descriptor);
+  if (kind === null || kind === "")
+    throw new SourceRowError("The source grammatical class is unavailable.");
+  if (excludedType(kind)) throw new OutsideLexicalScope();
+  const sourceLang = one(
+    stage,
+    "languages",
+    integer(word.source_langid, false),
+  );
+  if (language(sourceLang) !== "jbo") throw new OutsideLexicalScope();
   assertComplete(stage, "definitions", id);
   for (const table of [
     "definition_versions",
@@ -716,28 +762,9 @@ function extractSql(
   ])
     assertComplete(stage, table, id);
   assertComplete(stage, "etymology", integer(row.valsiid));
-  assertComplete(stage, "valsi", integer(row.valsiid));
   assertComplete(stage, "languages", integer(row.langid, false));
-  const word = one(stage, "valsi", integer(row.valsiid));
-  assertComplete(stage, "valsitypes", integer(word.typeid, false));
-  assertComplete(stage, "languages", integer(word.source_langid, false));
   assertComplete(stage, "natlangwords", -1);
-  const type = one(stage, "valsitypes", integer(word.typeid, false));
-  const kind = text(type.descriptor);
-  if (kind === null || kind === "")
-    throw new SourceRowError("The source grammatical class is unavailable.");
-  if (["wiki", "phrase", "nalvla"].includes(kind))
-    throw new SourceRowError(
-      `The source type ${kind} is outside the lexical import.`,
-    );
   const lang = one(stage, "languages", integer(row.langid, false));
-  const sourceLang = one(
-    stage,
-    "languages",
-    integer(word.source_langid, false),
-  );
-  if (language(sourceLang) !== "jbo")
-    throw new SourceRowError("The source word language is not Lojban.");
   const spelling = text(word.word);
   if (spelling === null)
     throw new SourceRowError("The source spelling is unavailable.");
@@ -1408,20 +1435,16 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
       "The SQL source does not match the pinned digest and byte length.",
     );
   const importer = identityFromSeed(options.seed);
-  await mkdir(output, { recursive: true });
-  try {
-    await mkdir(join(output, ".import-lock"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw new Error(
-        "The output directory is locked. Settle the prior import before another run.",
-      );
-    throw error;
-  }
+  const release = await lockDataDirectory(output, "import");
   let journal: DatabaseSync | undefined;
   let stage: DatabaseSync | undefined;
-  const stagePath = join(output, `.sql-stage-${randomUUID()}.sqlite`);
+  const stagePath = join(output, ".sql-stage.sqlite");
+  const discardStage = async () => {
+    await rm(stagePath, { force: true });
+    await rm(`${stagePath}-journal`, { force: true });
+  };
   try {
+    await discardStage();
     if (options.checkExisting) await requireCheckScratch(output);
     let exists = false;
     try {
@@ -1506,7 +1529,6 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
           new Set([
             stagePath,
             `${stagePath}-journal`,
-            join(output, ".import-lock"),
           ]),
         ),
         stage_bytes: sizeEstimate.stage_bytes,
@@ -1552,18 +1574,7 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
         archive,
         `${manifest.sha256.slice(7)}.${manifestHash.slice(7)}.manifest`,
       );
-      try {
-        await writeFile(originalManifest, manifestBytes, {
-          flag: "wx",
-          flush: true,
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (!(await readFile(originalManifest)).equals(manifestBytes))
-          throw new Error(
-            "The archived SQL manifest differs from the pinned bytes.",
-          );
-      }
+      await immutableFile(originalManifest, manifestBytes);
       const archiveRecord = {
         format: "jbovlacku-external-source-reference-v1",
         source: manifest.source,
@@ -1582,22 +1593,15 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
         archive,
         `${manifest.sha256.slice(7)}.reference.json`,
       );
-      try {
-        await writeFile(archivePath, canonical(archiveRecord), {
-          flag: "wx",
-          flush: true,
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const previous = parseProtocolJson<Row>(await readFile(archivePath));
-        if (
-          previous.snapshot !== pinned.sha256 ||
-          previous.bytes !== pinned.bytes ||
-          previous.manifest.sha256 !== manifestHash
-        )
-          throw new Error(
-            "The existing SQL archive reference differs from the verified source.",
-          );
+      const previous = await readFile(archivePath).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      });
+      if (previous) {
+        const saved = parseProtocolJson<Row>(previous);
+        if (saved.snapshot !== pinned.sha256 || saved.bytes !== pinned.bytes || saved.manifest.sha256 !== manifestHash)
+          throw new Error("The existing SQL archive reference differs from the verified source.");
+      } else {
+        await immutableFile(archivePath, utf8(canonical(archiveRecord)));
       }
     } else {
       await immutableFile(join(archive, `${captureHash.slice(7)}.manifest`), manifestBytes);
@@ -1706,6 +1710,7 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
     const seen = stagedDetails?.seen ?? new Set<number>(
       stage!.prepare("SELECT record FROM seen_definitions").all().map((entry) => entry.record as number),
     );
+    const outside = stagedDetails?.outside ?? new Set<number>();
     const plan = (id: number, output: SqlReport) => planDefinition(
       stagedDetails
         ? extractDetail(stagedDetails.accepted.get(id)!, manifest, output)
@@ -1862,6 +1867,10 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
           journal.exec("RELEASE source_row");
         } catch (error) {
           journal.exec("ROLLBACK TO source_row; RELEASE source_row");
+          if (error instanceof OutsideLexicalScope) {
+            outside.add(id);
+            continue;
+          }
           if (!(error instanceof SourceRowError)) throw error;
           unresolved(
             result,
@@ -1871,18 +1880,6 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
           );
         }
       }
-      for (const old of journal
-        .prepare("SELECT record FROM entries ORDER BY record")
-        .iterate())
-        if (!seen.has(old.record as number))
-          result.omitted.push(old.record as number);
-      if (result.omitted.length)
-        result.notices.push(
-          "Absent source rows remain selected. Absence does not prove source deletion.",
-        );
-      for (const issue of result.unresolved)
-        if (issue.record !== null)
-          journal.prepare("INSERT OR IGNORE INTO pending_details VALUES(?)").run(issue.record);
       const ids: string[] = [];
       const claims = new Set<string>();
       const byAuthority = {
@@ -1943,6 +1940,7 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
         importer,
         selection.hash,
       );
+      reportOpenDefinitions(journal, result, seen, outside);
       const addUnresolved = journal.prepare(
         "INSERT INTO unresolved VALUES(?,?,?,?)",
       );
@@ -1973,10 +1971,12 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
     await options.checkpoint?.("journal-durable");
     return await finish(run!);
   } finally {
-    stage?.close();
-    journal?.close();
-    await rm(stagePath, { force: true });
-    await rm(`${stagePath}-journal`, { force: true });
-    await rm(join(output, ".import-lock"), { recursive: true });
+    try {
+      stage?.close();
+      journal?.close();
+      await discardStage();
+    } finally {
+      await release();
+    }
   }
 }

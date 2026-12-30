@@ -27,6 +27,7 @@ export async function writeDetailCapture(
     details?: { id: number; body: unknown; status?: number }[];
     refresh?: number[];
     source?: string;
+    listStatus?: number;
     catalog?: { id: number; tag: string }[];
   } = {},
 ) {
@@ -43,7 +44,7 @@ export async function writeDetailCapture(
       ...row, gloss_keywords: null, place_keywords: null, official_rafsi: null, experimental_rafsi: null,
     })),
     total: rows.length, page: 1, per_page: 100,
-  });
+  }, options.listStatus);
   const details = options.details ?? rows.map((row) => ({ id: Number(row.definitionid), body: row, status: 200 }));
   const manifest: DetailManifest = {
     source: options.source ?? origin, recipe: "lensisku-detail-capture-v1", extraction: DETAIL_EXTRACTION,
