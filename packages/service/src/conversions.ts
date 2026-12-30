@@ -11,7 +11,7 @@ import {
   type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
-  conversionSpelling,
+  conversionSpelling, conversionBases,
   type MorphologyProfile,
 } from "../../morphology/src/index.ts";
 import type { MaterializedPackages } from "./packages.ts";
@@ -100,14 +100,9 @@ function baseCandidates(
           .map(([word]) => word),
       ),
     };
-  const bases = [...parsed.bases];
-  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
-  // words, so the exact rest of a phrase is a candidate too.
-  if (parsed.form === "phrase")
-    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
   return {
     conversion: parsed.conversion,
-    words: new Set(bases.map(lojbanWordId)),
+    words: new Set(conversionBases(parsed, spelling).map(lojbanWordId)),
   };
 }
 

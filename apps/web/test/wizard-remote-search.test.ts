@@ -191,7 +191,9 @@ test("N3 [F]: multi-word nearby server search ranks combined hits identically to
     .slice(0, 6)
     .map((hit) => hit.word.spelling);
   expect(expected.length).toBeGreaterThanOrEqual(2);
-  const rendered = await nearby.locator("ol.similar li a.hw").allTextContents();
+  const rendered = await nearby.locator("ol.similar li").evaluateAll(rows =>
+    rows.map(row => row.querySelector("a")!.textContent!.replace(/^Use /, "")),
+  );
   expect(rendered).toEqual(expected);
 });
 
@@ -1865,4 +1867,116 @@ test("N21: slow package read that ends with no package or a rejected package cle
     afterMissing: "",
     afterRejected: "",
   });
+});
+
+test("a typed conversion uses one private check and edits the original place", async ({ page }) => {
+  await page.goto("/new/meaning");
+  const requests: string[] = [];
+  page.on("request", r => {
+    if (r.url().includes("/api/v1/words/")) requests.push(r.url());
+  });
+  await page.getByLabel("Lojban word", { exact: true }).fill("selcku");
+  const panel = page.getByRole("region", { name: "Typed word" });
+  await panel.getByText("Check this word on the server").click();
+  expect(requests).toEqual([]);
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(panel.getByText("Use se cukta", { exact: true }).first()).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toContain("selcku");
+  await panel.getByText("Edit base places").first().click();
+  await page.getByRole("button", { name: /Keep my draft and start a revision/ }).click();
+  await expect(page.locator("main")).toContainText("You are editing cukta. Its place 2 supplies se cukta.");
+  await expect(page.getByLabel("Description for place 2", { exact: true }).first()).toBeFocused();
+});
+
+test("nearby conversion offers the base revision after consent", async ({ page }) => {
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  await page.getByLabel("Meaning", { exact: true }).fill("selcku");
+  await nearby.getByText("allow server search", { exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Search", exact: true }).click();
+  const row = nearby.locator("li").filter({ hasText: "Use se cukta" });
+  await expect(row.getByText("Edit base places")).toHaveAttribute("href", /focus_place=2/);
+  await expect(row).not.toContainText("Revise this one");
+  await expect(row).not.toContainText("Add a definition");
+  await row.getByText("Use se cukta").click();
+  await expect(page.locator("h1")).toHaveText("se cukta");
+});
+
+test("a saved package checks a typed phrase without sending it", async ({ page }) => {
+  await page.goto("/preferences");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.locator("#app > [role=status]")).toHaveText("The English search package is saved in this browser.");
+  await page.goto("/new/meaning");
+  const sent: string[] = [];
+  page.on("request", r => { if (/\/api\/v1\/(words|search)/.test(r.url())) sent.push(r.url()); });
+  const field = page.getByLabel("Lojban word", { exact: true });
+  await field.fill("se cukta");
+  await expect(page.getByText("Use se cukta", { exact: true })).toBeVisible();
+  await expect(field).toHaveValue("se cukta");
+  await field.fill("selcku");
+  await expect(page.getByText(/Only the server can check/)).toBeVisible();
+  await expect(page.getByText("Use se cukta", { exact: true })).toHaveCount(0);
+  await page.getByLabel("Meaning", { exact: true }).fill("selcukta");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  await expect(nearby.getByText("Use se cukta")).toBeVisible();
+  await expect(nearby.getByText("Edit base places")).toHaveAttribute("href", /revise=jve1%3A.*focus_place=2/);
+  expect(sent).toEqual([]);
+});
+
+test("an old conversion check never replaces the new typed word", async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(done => release = done);
+  await page.route("**/api/v1/words/**", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/new/meaning");
+  const field = page.getByLabel("Lojban word", { exact: true });
+  await field.fill("se cukta");
+  await page.getByText("Check this word on the server").click();
+  const started = page.waitForRequest("**/api/v1/words/**");
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await started;
+  await field.fill("du");
+  const finished = page.waitForResponse("**/api/v1/words/**");
+  release();
+  await finished;
+  await expect(field).toHaveValue("du");
+  await expect(page.getByText("Use se cukta", { exact: true })).toHaveCount(0);
+});
+
+test("a failed check or an excluded base leaves separate writing available", async ({ page }) => {
+  await page.goto("/new/meaning");
+  const panel = page.getByRole("region", { name: "Typed word" });
+  let state = "offline";
+  await page.route("**/api/v1/words/**", async route => {
+    if (state === "offline") return route.abort();
+    const word = await (await route.fetch()).json();
+    for (const status of word.virtual_statuses) status.eligibility = state;
+    await route.fulfill({ json: { ...word, scores: [], layers: [] } });
+  });
+  for (state of ["offline", "inactive", "unavailable"]) {
+    await page.getByLabel("Lojban word", { exact: true }).fill(state === "inactive" ? "selcukta" : "se cukta");
+    await panel.getByText("Check this word on the server").click();
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(panel).toContainText(state === "offline" ? "could not be checked" :
+      state === "inactive" ? "retired base" : "no active conversion");
+    await expect(panel.getByText("Edit base places")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New word", exact: true })).toBeEnabled();
+  }
+});
+
+test("a base in another language leaves the typed spelling for a separate meaning", async ({ page }) => {
+  await page.goto("/new/meaning");
+  await page.getByLabel("Language", { exact: true }).selectOption("other");
+  await page.getByLabel("Other language tag", { exact: true }).fill("fr");
+  await page.getByLabel("Lojban word", { exact: true }).fill("selcukta");
+  const panel = page.getByRole("region", { name: "Typed word" });
+  await panel.getByText("Check this word on the server").click();
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(panel).toContainText("This definition is in English.");
+  await panel.getByRole("button", { name: "Write a different meaning for selcukta" }).click();
+  await expect(page).toHaveURL(/\/new\/type$/);
 });

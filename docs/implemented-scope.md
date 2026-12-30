@@ -158,7 +158,10 @@ Each expansion preserves keyboard focus. Search cards keep votes beside attribut
 Word pages fold snapshot and view IDs into Source and scores. In the site view the disclosure also holds the local score comparison. Reading language lists show names and omit the test tag unless it is active.
 Downloaded search packages permit local search without a request for each query. Version 3 packages carry authors, notes and rafsi for result rows.
 They store the exact spelling and the glosses of each permitted place conversion. Server and saved searches find converted spellings and place glosses. A derived row links to the conversion and names its base.
-Only the server resolves an alias through a short rafsi claim. Pattern searches and the writing tools keep stored matches only.
+Only the server resolves an alias through a short rafsi claim. Pattern searches and the lujvo part picker keep stored matches only.
+The first writing step checks typed forms and nearby matches for conversions in the saved package or on the server with consent.
+Authors can open the exact conversion, edit its signed base with the relevant place in focus, or continue writing separately.
+The server check sends a typed conversion in the word request body. The draft stays in the browser.
 A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. Package manifests carry `Cache-Control: no-store`, and each part remains available for at least 60 minutes after the server last served a manifest that names it. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
 
 Local and server search share TypeScript morphology and match ranking. Compound cmavo match exact component sequences, contiguous runs, and ordered subsequences.

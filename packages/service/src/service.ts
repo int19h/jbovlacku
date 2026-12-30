@@ -3569,8 +3569,9 @@ export class DictionaryService {
         });
       });
     }
-    if (request.method === "POST" && path === "/search") {
-      if (url.search)
+    const draftWord = request.method === "POST" && path.startsWith("/words/");
+    if (request.method === "POST" && (path === "/search" || draftWord)) {
+      if (!draftWord && url.search)
         throw new ApiError(
           400,
           "query",
@@ -3592,7 +3593,7 @@ export class DictionaryService {
           "Search body must contain a JSON object.",
         );
       }
-      const names = [
+      const names = draftWord ? ["spelling"] : [
         "q",
         "language",
         "snapshot",
@@ -3625,7 +3626,7 @@ export class DictionaryService {
       }
     }
     if (
-      request.method !== "GET" &&
+      request.method !== "GET" && !draftWord &&
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");

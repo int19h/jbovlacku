@@ -861,6 +861,7 @@ function sequenceMatch(
 }
 type Slots = Partial<Record<"se" | "te" | "ve" | "xe", { text: string }[]>>;
 export interface Derived {
+  base: string;
   base_word: { language: "jbo"; spelling: string };
   conversion: keyof Slots;
   status: "active" | "retired";

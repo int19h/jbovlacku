@@ -204,3 +204,13 @@ export function conversionSpelling(
     return null;
   }
 }
+
+/** Spellings to look up when the conversion names its base without a short rafsi. */
+export function conversionBases(parsed: ConversionSpelling, spelling: string) {
+  const bases = [...parsed.bases];
+  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
+  // words, so the exact rest of a phrase is a candidate too.
+  if (parsed.form === "phrase")
+    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
+  return bases;
+}

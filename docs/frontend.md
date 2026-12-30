@@ -750,11 +750,11 @@ The Lojban words group matches a converted spelling or a prefix that starts with
 The Definitions group matches a gloss or the start of a gloss for the place that becomes first. For example, a place 3 gloss of `buyer` on `vecnu` finds `te vecnu`.
 Neither search needs a separate publication for the conversion. An empty gloss list stays empty.
 A short rafsi such as `kla` in `selkla` requires an eligible claim. Only the server can resolve that alias. Saved search still finds stored `selkla` and the conversion through `se klama`.
-Pattern, rafsi, nearby and builder searches use stored rows only.
+Pattern, rafsi and builder searches use stored rows only.
 
 Each group shows a word once. The usual match classes apply, with stored rows first within a class.
 A derived row names the base and links to its converted page with the exact spelling of the winning base.
-The `derived` field carries `base_word`, `conversion` and `status`. The row has no signed preview or definition IDs.
+The `derived` field carries the signed base event ID `base`, `base_word`, `conversion` and `status`. The converted word has no signed preview or stored definition IDs of its own.
 The word page supplies the definitions and their joint ranking. Search does not rank the base again.
 Known-word ordering uses complete converted spellings and established aliases only when their candidates pass the selected view's ordering filters.
 Inferred cmavo pieces, unresolved bases, and unavailable morphology evidence never establish a known spelling.
@@ -933,6 +933,8 @@ The app compares its `wordId` with the local language package. Remote lookup req
 An existing word shows “Already exists”, its linked word page, its first 100 definitions with a Show all action when it has more, and “Add a definition”.
 Conversion-shaped typed headwords also follow the [place conversion flow](#place-conversions), without an AI request.
 The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambiguous `tervecnu` analysis.
+The local check uses active bases in the saved language and view. A short rafsi such as `kla` in `selkla` needs the server check.
+With consent, the same word request sends the spelling in its JSON body. The response can identify a base in another language. The offer names that language.
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
 The author can continue with another definition of that word. Without a usable local package, the page says “No usable local package is available for this language.”
@@ -2182,6 +2184,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including base spellings and place glosses.                                                                                                                   |
 | `POST /search`                                                    | Remote draft search. The JSON body carries the GET search fields and returns the same `SearchResponse`.                                                                                                              |
 | `GET /search?q=Q&language=L&view=V&snapshot=S&retired=1`          | Active publications and active virtual rows are ordinary hits. Retired virtuals follow `retired=1`. Each derived row carries the status of its base. Signed previews retain publication status. Other `retired` values return HTTP 400. |
+| `POST /words/WORD_ID?view=V` | Typed word check. The JSON body carries `spelling` and the answer matches the GET with that spelling. |
 | `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves virtual candidates for the word and must match `WORD_ID`. Without `spelling`, the response has no virtuals. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
 | `GET /ranking-base?snapshot=S&view=V` | The word-independent public inputs of a local ranking for one snapshot and view, with their ID. |
 | `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve an exact virtual target, its base status, and independent score. No converted content, stored event, or body is returned for the virtual. |
@@ -2197,7 +2200,7 @@ Both search methods apply the same bounds, cursor rules, and result selection. D
 Both methods accept the pattern syntax in section 4 by default.
 With `literal=1`, they search the query literally instead. Any other `literal` value returns HTTP 400.
 With `stored=1`, both methods exclude conversions before paging. Other values return HTTP 400.
-The meaning wizard sets `stored` and `literal` to `"1"` in its consented POST search. Ordinary word searches keep pattern mode.
+The meaning wizard sets `literal` to `"1"` and includes conversions in its consented POST search. Ordinary word searches keep pattern mode.
 Optional `group` selects `lojban` or `definitions` before matching and pagination. Other values return HTTP 400.
 Without it, the earlier combined lexical order remains available. Signed records do not change.
 Version 3 package rows carry the view-bound ordering evidence defined below.

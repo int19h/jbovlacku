@@ -470,6 +470,7 @@ export function localSearch(
         {
           ...childOptions,
           conversions: !!compactViewMatches && options.conversions,
+          canConvert: options.includeRetired === undefined ? entry => (entry as PackageEntry).search_status === "active" : undefined,
           knownWord: (entry) => {
             const status = statusInView(entry.search_status);
             return (
@@ -510,7 +511,7 @@ export function localSearch(
           position,
           definitions: [],
           entries: [entry],
-          derived: { base_word: entry.word, conversion, status },
+          derived: { base: entry.event, base_word: entry.word, conversion, status },
         });
       }
       continue;

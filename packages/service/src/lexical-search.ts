@@ -203,7 +203,7 @@ export function lexicalSearch(
           match,
           position,
           definitions: [],
-          derived: { base_word: entry.word, conversion, status },
+          derived: { base: entry.event, base_word: entry.word, conversion, status },
           preview: { event: entry.event, word_kind: "", plain_text: "", status },
         });
       }

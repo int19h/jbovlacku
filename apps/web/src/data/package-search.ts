@@ -932,6 +932,7 @@ export function resolvePackageHits(
           entries: [],
           word: { ...selected.word, spelling: hit.conversion + " " + selected.word.spelling },
           derived: {
+            base: selected.event,
             base_word: selected.word,
             conversion: hit.conversion,
             status: hit.status === "retired" ? ("retired" as const) : ("active" as const),
