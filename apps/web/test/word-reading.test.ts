@@ -2570,9 +2570,13 @@ test("an omitted site ranking stays visible and the next visit asks again", asyn
   await expect(notice.first()).toBeVisible();
   await expect(page.locator(".judgment .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByText("No judgments yet.")).toHaveCount(0);
+  await settledWord(page);
   const links = page.locator("article.definition .byline a[href^='/definition/']");
-  await expect(links).toHaveCount(4);
   const order = await links.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href")));
+  const { cukta1, cukta2, cukta3, cuktaRev } = fixture().definitions;
+  expect(order).toEqual(expect.arrayContaining(
+    [cukta1, cukta2, cukta3, cuktaRev].map((id) => `/definition/${encodeURIComponent(id)}`),
+  ));
   expect(order).toEqual([...order].sort());
   await expect(page.locator(".no-rank")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("word.png") });

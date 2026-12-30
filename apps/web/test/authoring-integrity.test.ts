@@ -295,7 +295,7 @@ test("an unchanged revision keeps uppercase word links and derivations publishab
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const body = model.draftToBody(
       model.newDraft({
-        spelling: "broda",
+        spelling: "mensi",
         kind: "gismu",
         text: "Test definition.",
         structured: true,
@@ -305,11 +305,11 @@ test("an unchanged revision keeps uppercase word links and derivations publishab
       }),
     ).body;
     body.text = [
-      [{ word: { language: "jbo", spelling: "CUKTA" }, label: "CUKTA" }],
+      [{ word: { language: "jbo", spelling: "MENSI" }, label: "MENSI" }],
     ];
     body.frame.places[0].derivation = [
       {
-        word: { language: "jbo", spelling: "CUKTA" },
+        word: { language: "jbo", spelling: "MENSI" },
         definition: null,
         place: 1,
         explanation: [],
