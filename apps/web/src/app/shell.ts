@@ -134,17 +134,15 @@ export function buildShell(
   const syncNotices = () => {
     const next = fixedHeight();
     const nextTop = next ? innerHeight - next : Infinity;
-    if (next !== noticeHeight) {
-      if ((noticeHeight = next)) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
-      else document.documentElement.style.removeProperty("--shell-notices");
-      if (next > noticeSpace) setSpace(next);
-    }
+    if (next !== noticeHeight)
+      (noticeHeight = next) ? document.documentElement.style.setProperty("--shell-notices", `${next}px`) : document.documentElement.style.removeProperty("--shell-notices");
+    if (next > noticeSpace) setSpace(next);
     if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
     noticeTop = nextTop;
     viewHeight = innerHeight;
   };
   new ResizeObserver(syncNotices).observe(notices);
-  new MutationObserver(() => { if (notices.contains(document.activeElement)) keepVisible(); }).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(syncNotices).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   addEventListener("resize", syncNotices);
   matchMedia("(max-height: 16em)").addEventListener("change", syncNotices);
   root.addEventListener("focusin", () => requestAnimationFrame(() => keepVisible()));
@@ -210,7 +208,7 @@ export function buildShell(
   return {
     main,
     notices,
-    resetNoticeSpace: () => setSpace(fixedHeight()),
+    resetNoticeSpace: () => { setSpace(fixedHeight()); syncNotices(); },
     status,
     searchInput,
     announce(message: string) {

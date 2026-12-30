@@ -2315,3 +2315,93 @@ test("a slow first history heads request shows Loading without a count after one
   await expect(notice).toBeHidden();
   expect(headsAttempt).toBeGreaterThanOrEqual(3);
 });
+
+test("replacing a fixed notice with an equal-height notice inside one task keeps the footer link uncovered", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        code: "starting",
+        message: "The server is starting. Try again soon.",
+        event: null,
+        field: null,
+      }),
+    );
+    window.fetch = (input, init) => {
+      const address = input instanceof Request ? input.url : String(input);
+      if (!address.includes("/api/v1/")) return original(input, init);
+      return Promise.resolve({
+        ok: false,
+        status: 503,
+        headers: new Headers({
+          "content-type": "application/json",
+          "retry-after": "60",
+        }),
+        body: {
+          getReader() {
+            let sent = false;
+            return {
+              read: () =>
+                sent
+                  ? Promise.resolve({ done: true, value: undefined })
+                  : ((sent = true), Promise.resolve({ done: false, value: bytes })),
+              cancel: () => Promise.resolve(),
+              releaseLock: () => {},
+            };
+          },
+        },
+      } as unknown as Response);
+    };
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/word/cukta?lang=en");
+  const status = page.getByRole("region", { name: "Page status" });
+  const assertFooterHit = async (href: string) => {
+    await expect(status).toContainText("The server is starting.");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const state = await page.evaluate((targetHref) => {
+      const app = document.querySelector<HTMLElement>("#app")!;
+      const bar = document
+        .querySelector<HTMLElement>(".shell-notices")!
+        .getBoundingClientRect();
+      const link = document.querySelector<HTMLAnchorElement>(
+        `footer a[href="${targetHref}"]`,
+      )!;
+      const box = link.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2,
+      );
+      return {
+        padding: parseFloat(getComputedStyle(app).paddingBottom) || 0,
+        barHeight: bar.height,
+        barTop: bar.top,
+        linkBottom: box.bottom,
+        hitIsLink: hit === link || link.contains(hit),
+      };
+    }, href);
+    expect(state.barHeight).toBeGreaterThan(0);
+    expect(state.padding).toBeGreaterThanOrEqual(state.barHeight - 1);
+    expect(state.linkBottom).toBeLessThanOrEqual(state.barTop + 1);
+    expect(state.hitIsLink).toBe(true);
+  };
+  await assertFooterHit("/recent");
+  // Retry reading aborts and removes the old notice, resets bottom space, and
+  // immediately replaces it with an equal-height notice inside one task.
+  await status.getByRole("button", { name: "Retry reading", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main")).toContainText("Still unavailable after retry 1.");
+  await assertFooterHit("/recent");
+  // Navigating by a footer link to another reading page with an equal-height
+  // notice must also keep the footer link uncovered.
+  await page.locator('footer a[href="/recent"]').click();
+  await expect(page).toHaveURL(/\/recent$/);
+  await assertFooterHit("/about");
+});
