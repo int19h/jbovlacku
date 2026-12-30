@@ -58,6 +58,7 @@ async function routeImportedPreview(page: Page, edit?: (hit: Hit) => void) {
 test("server search rows show rafsi, attribution, date, and notes from the search response", async ({
   page,
 }) => {
+  // A preceding test on the shared server can add cuk beside the seeded cku.
   // The row fields come from the search response itself. Reads that used to
   // fill them per row are refused, so a row that still needs them stays empty.
   await page.route("**/api/v1/words/**", (route) => route.abort());

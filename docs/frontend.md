@@ -518,8 +518,15 @@ A receipt date reads “Seen …” and identifies the receiving server in its d
 It never implies the original creation date. Unknown dates remain omitted.
 Identity activity can use receipt chronology for navigation, never causal conflict resolution.
 The activity says “Reported” only for a report. For a withdrawal it says “Withdrew the report about”. The number beside the profile counts report records, so it includes withdrawals.
-A text link labeled “notes” opens existing notes. An “also:” link exposes another matching definition of the same word.
-Language filters never erase the existence of alternatives.
+A text link labeled “notes” opens existing notes.
+A lexical row shows the definition with the strongest match for its word in that group.
+At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
+If the word has several definitions, a separate line links the count to its word page from the first draw.
+Online, each result carries the count from its search snapshot. It is the same as All on the word page, including other languages, retired definitions, and definitions that did not match.
+A failed word read leaves the count in place. The local count names the definitions in the download.
+An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
+If another definition is alone in the first layer, “See first” links to it on the count line. A tie or unavailable order gives no link.
+The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.
@@ -542,11 +549,12 @@ Server ordering applies its language, effective-receipt, eligibility, and retire
 For virtual rows, receipt and eligibility checks resolve their authenticated base. They never require a synthetic virtual receipt.
 Local ordering uses view-bound evidence in version 3 packages from the same snapshot. It follows the same eligibility and retired-results rules.
 
-Older packages without that evidence cannot establish known words. A visible notice asks for a new package, and Definitions comes first.
-Evidence for a different selected view also cannot establish known words. The notice names its server-view limit and says that Definitions comes first.
-It offers remote search for the chosen view without asking for another download. No local query reaches a server to resolve missing evidence.
-Local hits still include every retained publication. Ordering evidence does not provide complete current publication statuses.
-The note about that status limit appears only when retired results are on.
+A package without status for the chosen view cannot establish known words in that view. The page puts Definitions first when it cannot establish the query words.
+One notice explains the missing status. For an older package, it links to Settings to download a new package.
+For a package that covers another view, it links to Settings to use server search. Local search keeps the query in the browser.
+For the selected view, known retired definitions only match when “Include retired results” is on.
+A stronger retired match can supply the preview when the filter includes it. Both online and downloaded rows label a retired preview “Retired result”.
+If the package has no status for the selected view, local search keeps those matches. The same notice says that it cannot tell which definitions are retired.
 Pattern queries show only Lojban words.
 
 Similar in meaning uses `POST /search/semantic` after one inline consent in the search page, without a modal.
@@ -2515,7 +2523,7 @@ SearchResponse = {
   snapshot: ID, view: event-ID, query: string, language: string,
   segmentation?: "complete" | "limited", all_lojban?: boolean,
   hits: [{word: WordObject, word_id: word-ID, match: match-kind,
-          definitions: [candidate-ID], preview?: SearchPreview}],
+          definitions: [candidate-ID], definition_count: integer, preview?: SearchPreview}],
   virtuals: [VirtualReference],
   virtual_statuses: [VirtualStatus], next: cursor | null
 }
@@ -2707,6 +2715,7 @@ New servers return `segmentation` on every page. Older servers can omit it.
 `complete` means that segmentation completed within its limits. It does not assert that every query run has a Lojban reading.
 `limited` states that a query or headword indexing limit prevents complete sequence coverage.
 Search cursors bind the matching version as well as their query, language, retired flag, view, and snapshot.
+Each lexical and meaning hit carries `definition_count`, the number of definitions under All for that word in the response snapshot and view.
 Search responses identify candidates but carry no unqualified quality score. The word response supplies ranking when requested.
 A calculation failure leaves calculation null and lists every affected target in unavailable_scores. It does not replace unknown scores with zero.
 A no-judgment candidate has an exact zero score when complete graph inputs support that conclusion.
@@ -3088,7 +3097,7 @@ Language is a definition-language tag. Snapshot and profile are hashes. View is 
 The selected profile can impose a tighter input limit, including its literal prefix. The server rejects that limit before paid dispatch.
 
 The response contains snapshot, view, profile, query_hash, hits, and coverage.
-Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, and `position`.
+Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, `position`, and `definition_count`.
 A publication uses its event as target. A virtual uses its own ID, descriptor, and authenticated base body hash, with null event.
 Word is the candidate's canonical word ID. Distance is a finite JSON number under this external API.
 

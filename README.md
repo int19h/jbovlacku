@@ -26,7 +26,7 @@ The app checks every saved row before it uses a package for results or names it 
 
 The importer turns pinned Lensisku JSON captures and SQL snapshots into signed proposals and keeps their source evidence. Optional AI assistance suggests types, components, places, glosses, and existing words, and it can run meaning search over embeddings. It is off by default, the server operator controls it, and the browser asks for consent before it sends draft text.
 
-Some target features have no implementation yet. The status and transfer editors, wizard meaning search, and Lensisku cross-posting are among them. So are model-assisted import conversion, offline meaning search in the browser, and the full `jvc` command catalog. The measurements so far establish neither ranking performance on real community trust graphs nor a latency guarantee.
+Some target features have no implementation yet. The transfer editor, wizard meaning search, and Lensisku cross-posting are among them. So are model-assisted import conversion, offline meaning search in the browser, and the full `jvc` command catalog. The measurements so far establish neither ranking performance on real community trust graphs nor a latency guarantee.
 
 [Implemented scope](docs/implemented-scope.md) records the behavior of each area, its limits, and the current measurements.
 

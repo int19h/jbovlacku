@@ -70,6 +70,7 @@ import {
   PERSONAL_NOT_READY_REASON,
   viewScores,
   wantsRankingInputs,
+  type ViewScores,
 } from "../components/localview.ts";
 import {
   judgmentControl,
@@ -319,12 +320,12 @@ export async function searchPage(
       })
       .catch(() => {});
   countLine.before(meaningPrivacy(app, language, context));
-  if (cached && !isPatternQuery(query)) {
+  if (cached && query) {
     const chosen = getPreferredView();
     let missingEvidence = false;
     let differentView =
       !!chosen && !!cached.search_view && cached.search_view !== chosen;
-    // Compact packages bind every status once. Scan only the older per-entry form.
+    // Compact packages name the view once. The older form names it per entry.
     if (!cached.search_view)
       for (const entry of cached.entries) {
         const view =
@@ -336,20 +337,24 @@ export async function searchPage(
       }
     if (missingEvidence || differentView)
       results.before(
-        differentView
-          ? p(
-              "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view.",
-              "notice",
-            )
-          : el(
-              "p",
-              { class: "notice" },
-              text(
-                "Known-word ordering is unavailable for this package. Download a new package in ",
-              ),
-              link("Settings", routes.preferences),
-              text(". Definitions comes first."),
-            ),
+        el(
+          "p",
+          { class: "notice" },
+          text(
+            "This package cannot tell you which definitions are retired in this view. ",
+          ),
+          text(
+            differentView
+              ? "Use server search for this view in "
+              : "Download a new package in ",
+          ),
+          link("Settings", routes.preferences),
+          text(
+            !isPatternQuery(query) && !initialLocal?.allLojban
+              ? ". Definitions comes first."
+              : ".",
+          ),
+        ),
       );
   }
 
@@ -901,15 +906,14 @@ export async function searchPage(
   initialized = true;
   announceCounts();
   const retired = el("span", { class: "meta" });
-  if (!cached)
-    retired.append(
-      checkbox("Include retired results", includeRetired, (checked) => {
-        const params = new URLSearchParams(route.params);
-        if (checked) params.set("retired", "1");
-        else params.delete("retired");
-        navigate(`/search?${params}`);
-      }),
-    );
+  retired.append(
+    checkbox("Include retired results", includeRetired, (checked) => {
+      const params = new URLSearchParams(route.params);
+      if (checked) params.set("retired", "1");
+      else params.delete("retired");
+      navigate(`/search?${params}`);
+    }),
+  );
   missing.append(
     p("Missing a word for this?"),
     link(
@@ -919,13 +923,6 @@ export async function searchPage(
     ),
     retired,
   );
-  if (cached && includeRetired)
-    missing.append(
-      p(
-        "Local results include every retained publication. Their current status is unavailable in this index.",
-        "meta",
-      ),
-    );
   if (!pattern)
     void meaningSearchGroup(
       results,
@@ -992,21 +989,16 @@ function hitRow(
   rafsiSpan.hidden = true;
   line1.append(rafsiSpan);
   if (kind && kind !== "unknown") line1.append(text(kindLabel(kind), "meta"));
-  // A local preview always says "unavailable". A package can carry
-  // search_status ordering evidence, but that evidence does not supply a
-  // complete current publication status, so local rows do not show it. A
-  // server row shows every state other than active, including
-  // "unavailable".
-  if (
-    hit.preview &&
-    hit.preview.status !== "active" &&
-    (remote || hit.preview.status !== "unavailable")
-  )
+  const status = hit.preview?.status;
+  const retired = status === "retired" || status === "deprecated";
+  if (retired || (remote && status && status !== "active"))
     line1.append(
       el("span", {
         class: "meta",
-        text: `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`,
-        title: "The status of this publication in this view.",
+        text: retired ? "Retired result" : `status: ${status}`,
+        title: remote
+          ? "The status of this publication in this view."
+          : "This package lists the definition under retired results.",
       }),
     );
   const selmaho = el("span", { class: "meta", lang: "jbo" });
@@ -1021,20 +1013,39 @@ function hitRow(
   row.append(textNode);
   const line3 = el("div", { class: "line3" });
   const meta = el("span", { class: "meta attribution-line" });
-  const also = el("span", { class: "meta" });
-  const attributionSlot = el("div", { class: "hit-attribution" }, meta, also);
+  const attributionSlot = el(
+    "div",
+    { class: "hit-attribution" },
+    meta,
+    // Keep the same flex breaks when meaning search adds its permanent link.
+    el("span"),
+  );
   const controlSlot = el("div", { class: "hit-judgment" });
   line3.append(attributionSlot, controlSlot);
   row.append(line3);
-  if (hit.definitions.length > 1) {
-    const others = hit.definitions.length - 1;
-    also.append(
-      link(
-        `also: ${plural(others, "other matching definition")}`,
-        routes.word(hit.word.spelling, language),
-      ),
-    );
-  }
+  const count = hit.definition_count ?? 0;
+  const wordLinks =
+    count > 1
+      ? el(
+          "div",
+          { class: "meta hit-links" },
+          link(
+            plural(count, "definition") + (remote ? "" : " in this download"),
+            routes.word(hit.word.spelling, language),
+          ),
+        )
+      : null;
+  if (wordLinks) row.append(wordLinks);
+  const showLeader = (view: ViewScores) => {
+    if (!wordLinks || !view.calculation) return;
+    const first = view.layers[0];
+    if (first?.length === 1 && first[0] !== previewId)
+      wordLinks.append(
+        link("See first", routes.definition(first[0]), {
+          "aria-label": "See the first definition in this view",
+        }),
+      );
+  };
   // The server preview already carries the bounded row fields, so the row
   // shows them at once. The signed record read below then upgrades the
   // attribution line to its full form, with the author link and the profile
@@ -1123,6 +1134,7 @@ function hitRow(
           pinned: true,
         }).then((view) => {
           if (!context.live() || !control.isConnected) return;
+          showLeader(view);
           const score =
             view.scores.find((s) => s.target === previewId) ?? null;
           const unavailable =
@@ -1142,6 +1154,7 @@ function hitRow(
           personal: false,
         });
         if (!context.live()) return;
+        showLeader(view);
         const score = view.scores.find((s) => s.target === previewId) ?? null;
         const unavailable =
           view.calculation === null ||

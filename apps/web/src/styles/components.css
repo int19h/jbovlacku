@@ -573,6 +573,11 @@ details.disclosure > .body {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.hit-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .hit .hit-judgment {
   justify-self: end;
   width: min-content;

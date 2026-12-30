@@ -1521,6 +1521,9 @@ export function validateHits(hits: unknown, pageLimit: number): SearchHit[] {
         matchKinds.includes(hit.match as never) &&
         Array.isArray(hit.definitions) &&
         hit.definitions.every(eventId) &&
+        (hit.definition_count === undefined ||
+          (Number.isSafeInteger(hit.definition_count) &&
+            Number(hit.definition_count) >= 0)) &&
         (hit.preview === undefined ||
           (isObject(hit.preview) &&
             typeof hit.preview.event === "string" &&
