@@ -82,7 +82,6 @@ export async function stageDetails(
   archive: string,
   journal: DatabaseSync,
   report: SqlReport,
-  validate: (id: number, detail: DetailRow) => void,
 ) {
   const read = async (response: ResponseFile) => {
     if (!Number.isFinite(Date.parse(response.retrieved_at)))
@@ -214,13 +213,13 @@ export async function stageDetails(
           return { word: item.word, meaning: text(item.meaning) };
         });
       };
-      const value = {
+      if ([row.official_rafsi, row.experimental_rafsi].some((value) => value !== null && typeof value !== "string"))
+        throw new Error("The detail lacks complete rafsi fields.");
+      accepted.set(id, {
         row, summary, snapshot: answer.sha256, url: answer.url,
         glosses: keywords("gloss_keywords"), places: keywords("place_keywords"),
         official: tokens(row.official_rafsi), experimental: tokens(row.experimental_rafsi),
-      };
-      validate(id, value);
-      accepted.set(id, value);
+      });
     } catch (error) {
       failed(id, error instanceof Error ? error.message : String(error));
     }

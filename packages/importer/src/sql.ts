@@ -20,6 +20,7 @@ import {
 } from "./fidelity.ts";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   access,
   lstat,
@@ -1401,18 +1402,8 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
     lensisku_public_domain: options.lensiskuPublicDomain ?? false,
     notice_sha256: contentHash(utf8(LENSISKU_NOTICE.label)),
   };
-  openExistingLedger(output)?.close();
-  if (options.checkExisting) {
-    await requireCheckScratch(output);
-    const existing = await stat(journalPath).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (!existing?.isFile() || existing.size === 0)
-      throw new Error(
-        "The proposal check requires an existing SQL journal. Copy the retained journal before the check.",
-      );
-  }
+  const missingCheckJournal = "The proposal check requires an existing SQL journal. Copy the retained journal before the check.";
+  if (options.checkExisting && !existsSync(output)) throw new Error(missingCheckJournal);
   if (sqlManifest && (
     sqlManifest.extraction !== SQL_EXTRACTION ||
     sqlManifest.recipe !== "lensisku-sql-copy-v1" ||
@@ -1444,6 +1435,9 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
     await rm(`${stagePath}-journal`, { force: true });
   };
   try {
+    const existing = openExistingLedger(output);
+    existing?.close();
+    if (options.checkExisting && !existing) throw new Error(missingCheckJournal);
     await discardStage();
     if (options.checkExisting) await requireCheckScratch(output);
     let exists = false;
@@ -1695,9 +1689,7 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
     const result = report();
     let stagedDetails: Awaited<ReturnType<typeof stageDetails>> | undefined;
     if (detailManifest) {
-      stagedDetails = await stageDetails(detailManifest, manifestPath, archive, journal, result, (id, row) => {
-        planDefinition(extractDetail(row, manifest, report()), journal!, id, importer, report());
-      });
+      stagedDetails = await stageDetails(detailManifest, manifestPath, archive, journal, result);
       await syncDirectory(archive);
       await options.checkpoint?.("source-durable");
     } else {

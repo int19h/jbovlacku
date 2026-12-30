@@ -299,11 +299,12 @@ test("both commands stop at a held import lock before planning or signing", asyn
       await writeFile(guard, `
         const { DatabaseSync } = require("node:sqlite");
         const crypto = require("node:crypto");
-        const prepare = DatabaseSync.prototype.prepare;
-        DatabaseSync.prototype.prepare = function (sql) {
-          if (sql.includes("FROM sqlite_schema") || sql === "SELECT value FROM state WHERE key='format'")
-            return prepare.call(this, sql);
-          throw new Error("The command read journal contents while another import held the lock.");
+        require("node:sqlite").DatabaseSync = class extends DatabaseSync {
+          constructor(path, ...args) {
+            if (String(path).endsWith("/journal.sqlite"))
+              throw new Error("The command opened the journal while another import held the lock.");
+            super(path, ...args);
+          }
         };
         const randomBytes = crypto.randomBytes;
         crypto.randomBytes = function (size, ...args) {
@@ -388,9 +389,10 @@ test("both importers refuse old journals before writing", async (t) => {
       }
       const snapshot = async () => {
         const paths = (await readdir(f.output, { recursive: true, withFileTypes: true }))
+          .filter((entry) => !entry.name.startsWith(".node-data-lock."))
           .map((entry) => join(entry.parentPath, entry.name))
           .sort();
-        return Promise.all([f.output, ...paths].map(async (path) => {
+        return Promise.all(paths.map(async (path) => {
           const info = await stat(path);
           return [path, info.mtimeMs, info.isFile() ? await readFile(path) : null];
         }));
@@ -448,6 +450,7 @@ test("detail claims share the word's official set and incomplete siblings defer 
   f.rows[0] = { ...f.rows[0], time: f.rows[0].time + 1, official_rafsi: "bajr" };
   f.rows[1] = { ...f.rows[1], official_rafsi: "bajr" };
   for (const details of [[{ id: 4, body: f.rows[0] }],
+    [{ id: 4, body: f.rows[0] }, { id: 998, body: { ...f.rows[1], experimental_rafsi: undefined } }],
     [{ id: 4, body: f.rows[0] }, { id: 998, body: { ...f.rows[1], official_rafsi: "baj" } }]]) {
     const deferred = await runDetail(f, { details });
     assert.deepEqual(deferred.report.unresolved.map(({ record }) => record).sort(), [4, 998]);
@@ -460,6 +463,54 @@ test("detail claims share the word's official set and incomplete siblings defer 
   assert.deepEqual(end.rafsi_claims, start.rafsi_claims);
   f.rows.splice(1);
   assert.equal((await runDetail(f)).report.fidelity.official_rafsi_claims, 1);
+});
+
+test("complete details agree on official rafsi even when a sibling cannot be signed", async (t) => {
+  for (const official of ["baj bajr", null]) {
+    await t.test(official ?? "empty official set", async () => {
+      const f = await fixture();
+      f.rows.push({ ...f.rows[0], definitionid: 998, definition: "Another sense." });
+      if (official) {
+        for (const row of f.rows) row.official_rafsi = "bajr";
+        await runDetail(f);
+      }
+      const before = (await readJournal(f.output))?.entries["998"];
+      f.rows[0].definition = "A corrected definition.";
+      for (const row of f.rows) {
+        row.official_rafsi = official;
+        row.time++;
+      }
+      f.rows[1].experimental_rafsi = "báj";
+      const { report } = await runDetail(f);
+      assert.equal(report.added + report.revised, 1);
+      assert.equal(report.fidelity.official_rafsi_claims, official ? 2 : 0);
+      assert.deepEqual(report.unresolved.map(({ record }) => record), [998]);
+      assert.match(report.unresolved[0].reason, /Invalid experimental_rafsi/);
+      const { entries } = (await readJournal(f.output))!;
+      assert.equal(entries["4"].versions.at(-1)!.carrier.body.legacy.original.definition, f.rows[0].definition);
+      assert.deepEqual(entries["998"], before);
+      f.rows[1].experimental_rafsi = "baj";
+      const retry = (await runDetail(f)).report;
+      assert.equal(retry.added + retry.revised, 1);
+      assert.deepEqual(retry.unresolved, []);
+      assert.deepEqual((await readJournal(f.output))!.entries["4"], entries["4"]);
+    });
+  }
+});
+
+test("detail list rows can repeat across pages", async (t) => {
+  for (const agrees of [true, false]) {
+    await t.test(agrees ? "equal rows" : "contradicting rows", async () => {
+      const f = await fixture();
+      const row = f.rows[0];
+      const duplicate = { ...row, definition: agrees ? row.definition : "Different text." };
+      const { report } = await runDetail(f, { pages: [[row], [duplicate]] });
+      assert.equal(report.added, agrees ? 1 : 0);
+      assert.equal(report.duplicates, agrees ? 1 : 0);
+      assert.deepEqual(report.conflicts, agrees ? [] : [4]);
+      assert.deepEqual(report.unresolved.map(({ record }) => record), agrees ? [] : [4]);
+    });
+  }
 });
 
 test("detail rights are opt-in and stay on a reused event after restart", async () => {

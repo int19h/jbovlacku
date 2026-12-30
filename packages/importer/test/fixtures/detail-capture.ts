@@ -28,6 +28,7 @@ export async function writeDetailCapture(
     refresh?: number[];
     source?: string;
     listStatus?: number;
+    pages?: Row[][];
     catalog?: { id: number; tag: string }[];
   } = {},
 ) {
@@ -39,17 +40,23 @@ export async function writeDetailCapture(
   }
   const catalog = await response("catalog.json", `${origin}/api/language/languages`,
     options.catalog ?? [{ id: 1, tag: "jbo" }, { id: 2, tag: "en" }, { id: 3, tag: "fr" }]);
-  const page = await response("page-1.json", `${api}/definitions/list?source_langid=1&sort_by=created_at&sort_order=asc&per_page=100&page=1`, {
-    definitions: rows.map((row) => ({
-      ...row, gloss_keywords: null, place_keywords: null, official_rafsi: null, experimental_rafsi: null,
-    })),
-    total: rows.length, page: 1, per_page: 100,
-  }, options.listStatus);
+  const batches = options.pages ?? [rows];
+  const total = batches.reduce((count, batch) => count + batch.length, 0);
+  const size = options.pages ? batches[0].length : 100;
+  const pages = await Promise.all(batches.map((batch, index) => response(
+    `page-${index + 1}.json`,
+    `${api}/definitions/list?source_langid=1&sort_by=created_at&sort_order=asc&per_page=${index ? size : 100}&page=${index + 1}`,
+    {
+      definitions: batch.map((row) => ({
+        ...row, gloss_keywords: null, place_keywords: null, official_rafsi: null, experimental_rafsi: null,
+      })),
+      total, page: index + 1, per_page: size,
+    }, options.listStatus)));
   const details = options.details ?? rows.map((row) => ({ id: Number(row.definitionid), body: row, status: 200 }));
   const manifest: DetailManifest = {
     source: options.source ?? origin, recipe: "lensisku-detail-capture-v1", extraction: DETAIL_EXTRACTION,
     journal_run: options.run ?? 0, refresh_ids: options.refresh,
-    catalog, pages: [page],
+    catalog, pages,
     details: await Promise.all(details.map(async ({ id, body, status }) => ({
       id, ...await response(`definition-${id}.json`, `${api}/definition/${id}`, body, status),
     }))),
