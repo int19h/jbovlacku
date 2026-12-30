@@ -521,7 +521,7 @@ export async function rafsiPage(
       moveFocus?.(cards.children[firstNew]?.querySelector<HTMLElement>("a,button") ?? null);
     } catch (error) {
       if (!context.live()) return;
-      const notice = el("p", { class: "notice", tabindex: "-1", text: describe(error) });
+      const notice = p(describe(error), "notice");
       const retry = button("Try again", (event) => void render(limit, event.currentTarget));
       moreLine.replaceChildren(notice, retry);
       moveFocus?.(retry);

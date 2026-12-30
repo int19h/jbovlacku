@@ -493,7 +493,7 @@ export async function personPage(
       if (after)
         more.append(
           button("More activity", (event) => void loadMore(event.currentTarget), {
-            class: "btn btn-quiet", disabled: list.childElementCount < depth,
+            class: "btn btn-quiet", disabled: !control && list.childElementCount < depth,
           }),
         );
       else if (list.childElementCount)
@@ -504,7 +504,7 @@ export async function personPage(
       moveFocus?.((added ? (list.children[firstNew] as HTMLElement) : null) ?? more.querySelector<HTMLElement>("button, [tabindex='-1']"), !added && !after);
     } catch (error) {
       if (!context.live()) return;
-      const notice = el("p", { class: "notice", tabindex: "-1", text: `Activity is unavailable: ${describe(error)}` });
+      const notice = p(`Activity is unavailable: ${describe(error)}`, "notice");
       const retry = button("Try again", (event) => void loadMore(event.currentTarget));
       more.replaceChildren(notice, retry);
       moveFocus?.(retry);

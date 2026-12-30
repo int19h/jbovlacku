@@ -32,6 +32,135 @@ function hold() {
   return { answer, release };
 }
 
+test("opening search holds expansion until both groups settle", async ({ page }) => {
+  const second = hold();
+  const moreAnswer = hold();
+  let reads = 0;
+  await page.route("**/api/v1/search?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const words = params.get("group") === "lojban";
+    const after = params.has("after");
+    if (!words) await second.answer;
+    if (after) {
+      reads++;
+      await moreAnswer.answer;
+    }
+    await route.fulfill({ json: {
+      snapshot: SNAPSHOT, view: VIEW, next: words ? (after ? "final" : "more") : null,
+      hits: words ? Array.from({ length: 20 }, (_, i) => ({
+        ...remoteHit(i + (after ? 21 : 1)), match: "headword",
+      })) : [],
+    } });
+  });
+  await page.goto("/about");
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  await search.fill("ba");
+  await search.press("Enter");
+  const words = group(page, "Lojban words");
+  const more = words.getByRole("button", { name: "Show more", exact: true });
+  try {
+    await expect(more).toBeAttached();
+    await expect(more).toBeDisabled({ timeout: 1500 });
+    await more.evaluate((button: HTMLButtonElement) => button.click());
+    expect(reads).toBe(0);
+    second.release();
+    await expect(more).toBeEnabled();
+    await more.focus();
+    await page.evaluate(() => window.scrollTo(0, 100));
+    const y = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => reads).toBe(1);
+    await expect(more).toBeDisabled();
+    await more.evaluate((button: HTMLButtonElement) => button.click());
+    moreAnswer.release();
+    await expect(words.locator("article")).toHaveCount(40);
+    await expect(words.locator(".hw").nth(20)).toBeFocused();
+    await expect(words.locator(".read-error")).toHaveCount(0);
+    expect(reads).toBe(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(y);
+  } finally {
+    second.release();
+    moreAnswer.release();
+  }
+});
+
+for (const [name, key] of [
+  ["Lojban words", "lojban"],
+  ["Definitions", "definitions"],
+  ["Recent activity", "activity"],
+] as const) {
+  test(`an interrupted page update can continue ${name}`, async ({ page }) => {
+    const identity = fixture().identities.author;
+    const activity = key === "activity";
+    const manifest = await (await page.request.get("/api/v1/manifest")).json();
+    const fail = (status: number, code: string, message: string) => ({
+      status, json: { code, message },
+    });
+    let expired = false;
+    let updating = false;
+    const cursors: number[] = [];
+    const activityId = (n: number) => `jve1:${n.toString(16).padStart(64, "0")}`;
+    await page.route(activity ? "**/api/v1/identities/*/activity*" : "**/api/v1/search?*", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const match = activity || params.get("group") === key;
+      const after = params.get("after");
+      const offset = after ? (activity ? parseInt(after.slice(-2), 16) : Number(after)) : 0;
+      if (match && expired) {
+        expired = false;
+        updating = true;
+        return route.fulfill(fail(410, "snapshot_expired", "The snapshot expired."));
+      }
+      if (match && after && updating) {
+        cursors.push(offset);
+        if (cursors.length === 1)
+          return route.fulfill(fail(500, "internal", "The update was interrupted."));
+      }
+      const end = Math.min(65, offset + Number(params.get("limit") ?? 20));
+      const ids = Array.from({ length: match ? end - offset : 0 }, (_, i) => offset + i + 1);
+      const next = match && end < 65 ? (activity ? activityId(end) : String(end)) : null;
+      return route.fulfill({ json: {
+        snapshot: params.get("snapshot") ?? manifest.snapshot,
+        view: params.get("view") ?? manifest.view,
+        next,
+        ...(activity ? { identity, items: ids.map((n) => ({
+          id: activityId(n), action: { kind: "identity.profile" }, interpretation: "effective",
+          body_status: "present", reasons: [],
+        })) } : { hits: ids.map((n) => ({
+          ...remoteHit(n), match: key === "lojban" ? "headword" : "token",
+        })) }),
+      } });
+    });
+    await page.goto(activity ? `/identity/${encodeURIComponent(identity)}` : "/search?q=ba&lang=en");
+    const host = activity ? page.locator("main") : group(page, name);
+    const rows = activity ? host.getByRole("list", { name }).locator("li") : host.locator("article");
+    const footer = host.locator(activity ? ".pagination-end" : ".end-line");
+    const more = footer.getByRole("button", { name: activity ? "More activity" : "Show more", exact: true });
+    for (const count of [40, 60]) {
+      await more.click();
+      await expect(rows).toHaveCount(count);
+    }
+    expired = true;
+    await more.click();
+    await page.getByRole("button", { name: "Update this page", exact: true }).click();
+    const message = host.getByText(/The update was interrupted/);
+    await expect(message).toBeVisible();
+    await expect(rows).toHaveCount(20);
+    await expect(footer.getByText(/The update was interrupted/)).toBeVisible({ timeout: 1500 });
+    const retry = footer.getByRole("button", { name: activity ? "Try again" : "Retry reading", exact: true });
+    await expect(footer.getByRole("button")).toHaveCount(1);
+    await retry.press("Enter");
+    await expect(rows).toHaveCount(40);
+    await expect(message).toHaveCount(0);
+    await expect(activity ? rows.nth(20) : rows.nth(20).locator(".hw")).toBeFocused();
+    await expect(more).toBeEnabled({ timeout: 1500 });
+    for (const count of [60, 65]) {
+      await more.click();
+      await expect(rows).toHaveCount(count);
+    }
+    expect(cursors).toEqual([20, 20, 40, 60]);
+  });
+}
+
 for (const [name, key, action] of [
   ["Lojban words", "lojban", "Show more"],
   ["Definitions", "definitions", "Show all"],

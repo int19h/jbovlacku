@@ -865,6 +865,8 @@ test("a held Refresh or Try again leaves a reader who typed", async ({ page }) =
     arm();
     await press();
     await expect.poll(() => waiting).toBe(true);
+    const older = page.getByRole("button", { name: "Show older submissions" });
+    await expect(older).toBeDisabled({ timeout: 1500 });
     await search.click();
     await search.fill("klama");
     const parked = await page.evaluate(() => window.scrollY);
@@ -883,6 +885,7 @@ test("a held Refresh or Try again leaves a reader who typed", async ({ page }) =
     page.getByRole("button", { name: "Refresh" }).click(),
   );
   await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show older submissions" })).toBeEnabled();
   await stayed(parked);
   parked = await typeDuring(() => page.getByRole("button", { name: "Try again" }).click());
   await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();

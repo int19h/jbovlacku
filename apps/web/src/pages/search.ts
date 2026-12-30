@@ -427,7 +427,7 @@ export async function searchPage(
   let view = choice ?? context.update?.manifest.view ?? null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
-  let expanding = !!context.update?.depth;
+  let expanding = true;
   let loadingGroup: SearchGroup | null = null;
   const pattern = isPatternQuery(query);
   const segmentationNote = p(
@@ -877,8 +877,11 @@ export async function searchPage(
         while (context.live() && groups[key].next && groups[key].hits.length < depth)
           await loadNext(key, false, depth);
       } catch (error) {
-        if (context.live()) showError(key, error);
-        groups[key].failed = true;
+        if (!context.live()) return;
+        const group = groups[key];
+        if (group.hits.length && group.next)
+          group.retry = { all: false, notice: showError(key, error, true) };
+        else showError(key, error);
         refresh();
       }
       if (!context.live()) return;
