@@ -207,6 +207,17 @@ export type SearchGroup = "lojban" | "definitions";
 export const matchGroup = (match: MatchKind): SearchGroup =>
   ["gloss", "gloss-prefix", "token"].includes(match) ? "definitions" : "lojban";
 export const matchRank = (kind: MatchKind) => matchKinds.indexOf(kind);
+/** True when a match replaces the current preview of the same word. */
+export const prefersPreview = (
+  match: MatchKind,
+  preview: { status: string; event: string },
+  currentMatch: MatchKind,
+  currentPreview: { status: string; event: string },
+): boolean =>
+  (matchRank(match) - matchRank(currentMatch) ||
+    Number(currentPreview.status === "active") -
+      Number(preview.status === "active") ||
+    (preview.event < currentPreview.event ? -1 : 1)) < 0;
 
 export interface LexicalEntry {
   word: { spelling: string };
