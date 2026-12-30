@@ -1,4 +1,5 @@
 import type { App } from "../app/context.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   rememberState,
@@ -289,6 +290,8 @@ export async function meaningSearchGroup(
           });
         const refresh = () => {
           group.setAttribute("aria-busy", String(loading));
+          for (const retry of rows.querySelectorAll<HTMLButtonElement>(".meaning-retry"))
+            retry.disabled = loading || expansion.busy();
           setStatus(
             `· ${displayed.size}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}`,
             `${displayed.size} meaning ${displayed.size === 1 ? "result" : "results"}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}.`,
@@ -296,16 +299,21 @@ export async function meaningSearchGroup(
           controls.replaceChildren();
           if (offset < result.hits.length) {
             controls.append(
-              p(`${result.hits.length - offset} more meaning results.`, "meta"),
+              p(loading ? "Loading more meaning results…" : `${result.hits.length - offset} more meaning results.`, "meta"),
             );
             for (const [label, limit] of [
               ["Show more", 20],
               ["Show all", 100],
             ] as const)
               controls.append(
-                button(label, () => {
-                  const moveFocus = controls.contains(document.activeElement);
-                  void expansion.run(() => reveal(limit, moveFocus));
+                button(label, async (event) => {
+                  if (loading || expansion.busy() || !live()) return;
+                  const moveFocus = expandFocus(event.currentTarget, controls, context.focus);
+                  const first = offset;
+                  await expansion.run(() => reveal(limit));
+                  const retry = Array.from(rows.children).slice(first)
+                    .map((slot) => slot.querySelector<HTMLButtonElement>(".meaning-retry")).find(Boolean);
+                  moveFocus(retry ?? rows.children[first]?.querySelector<HTMLElement>(".hw") ?? null);
                 }),
               );
             for (const control of controls.querySelectorAll("button"))
@@ -372,25 +380,23 @@ export async function meaningSearchGroup(
               `Meaning result unavailable: ${describe(error)}`,
               "notice",
             );
-            const retry = button("Retry reading", async () => {
+            const retry = button("Retry reading", async (event) => {
               if (loading || expansion.busy() || !live()) return;
+              const moveFocus = expandFocus(event.currentTarget, slot, context.focus);
               retry.disabled = true;
               await expansion.run(async () => {
                 await readRow(position, slot);
                 if (!live()) return;
                 remember();
                 refresh();
-                (
-                  slot.querySelector<HTMLElement>(".hw,button") ?? status
-                ).focus();
               });
-            });
+              moveFocus(slot.querySelector<HTMLElement>(".hw,button"));
+            }, { class: "btn meaning-retry", disabled: loading || expansion.busy() });
             slot.replaceChildren(notice, retry);
           }
         };
-        const reveal = async (limit: number, moveFocus = false) => {
+        const reveal = async (limit: number) => {
           if (loading || !live()) return;
-          const firstNew = offset;
           loading = true;
           refresh();
           try {
@@ -406,16 +412,6 @@ export async function meaningSearchGroup(
             if (live()) {
               remember();
               refresh();
-              if (moveFocus)
-                (
-                  rows.children[firstNew]?.querySelector<HTMLElement>(
-                    ".hw,button",
-                  ) ??
-                  controls.querySelector<HTMLElement>(
-                    "button:not(:disabled)",
-                  ) ??
-                  status
-                ).focus();
               expansion.changed();
             }
           }
@@ -451,7 +447,7 @@ export async function meaningSearchGroup(
         if (live()) {
           expansion.changed();
           if (focusAfter && document.activeElement === document.body)
-            (body.querySelector<HTMLElement>(".hw,button") ?? status).focus();
+            context.focus(body.querySelector<HTMLElement>(".hw,button") ?? status, { preventScroll: true });
         }
       }
     };
