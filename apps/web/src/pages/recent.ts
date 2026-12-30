@@ -375,7 +375,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       text: "Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.",
     }),
     el("p", { text: "New submissions can take time to appear." }),
-    el("p", { text: "This server uses its own history to find new words." }),
+    el("p", { text: "A word is new if this server had no definition of it before." }),
     el(
       "div",
       { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:center" },

@@ -922,3 +922,64 @@ test("recent filters use arrival order and site judgments", async (context) => {
   ({ service, coordinator } = openService(dir, () => clock.value, options));
   await assertNewWords();
 });
+
+test("first definition index skips an inert offline record on insert and upgrade", async (context) => {
+  const dir = await directory("jvc-recent-inert-");
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const clock = { value: 10_000 };
+  const writer = new Writer(clock);
+  const author = new Uint8Array(32).fill(86);
+  const root = new Uint8Array(32).fill(87);
+  const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
+  const options = { selectedView: view.envelope.id };
+  let { service, coordinator, path } = openService(dir, () => clock.value, options);
+  context.after(() => coordinator.close());
+  await writer.post(service, view, clock.value + 1000);
+
+  const inert = {
+    envelope: signHeader(author, {
+      version: 1,
+      issuer: identityFromSeed(author),
+      previous: [],
+      nonce: "1".padStart(32, "0"),
+      action: null,
+      content: null,
+    } as unknown as Header),
+    body: null,
+  };
+  const admitted = await service.admitMany([utf8(JSON.stringify(inert))]);
+  assert.equal(admitted.receipts[0].admission, "accepted");
+  assert.equal(admitted.receipts[0].interpretation, "inert");
+
+  const defined = writer.define(author, "jbovlackuinertaa", "defined after inert");
+  await writer.post(service, defined, clock.value + 2000);
+  const word = defined.envelope.header.action.word as string;
+  const check = async () => {
+    assert.notEqual(await coordinator.getEvent(inert.envelope.id), null);
+    assert.notEqual(await coordinator.getEvent(defined.envelope.id), null);
+    const db = new DatabaseSync(path);
+    try {
+      const indexed = db
+        .prepare("SELECT word, event FROM first_definitions ORDER BY position")
+        .all()
+        .map((row) => ({ word: String(row.word), event: String(row.event) }));
+      assert.deepEqual(indexed, [{ word, event: defined.envelope.id }]);
+    } finally {
+      db.close();
+    }
+    const { response, payload } = await readRecent(service, "?new=1");
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (payload.items as { event: string }[]).map(({ event }) => event),
+      [defined.envelope.id],
+    );
+  };
+  await check();
+
+  coordinator.close();
+  const old = new DatabaseSync(path);
+  old.exec("DROP TABLE IF EXISTS first_definitions");
+  old.close();
+  ({ service, coordinator } = openService(dir, () => clock.value, options));
+  await check();
+});

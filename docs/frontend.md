@@ -819,7 +819,7 @@ Recent submissions
 This list shows new definitions, revisions and rafsi claims in all languages. The newest arrivals appear first.
 Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.
 New submissions can take time to appear.
-This server uses its own history to find new words.
+A word is new if this server had no definition of it before.
 Include retired results
 New words
 Not yet reviewed by others

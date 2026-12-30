@@ -1314,7 +1314,7 @@ test("recent filters keep their choices across reload, Back and older pages", as
   await page.reload();
   for (const box of boxes) await expect(box).toBeChecked();
   await expect(page.getByText("newerword")).toBeVisible();
-  await expect(page.getByText("This server uses its own history to find new words.")).toBeVisible();
+  await expect(page.getByText("A word is new if this server had no definition of it before.")).toBeVisible();
   await expect.poll(() => fitsWidth(page)).toBe(true);
   await page.getByRole("button", { name: "Show older submissions" }).click();
   await expect(page.getByText("olderword")).toBeVisible();

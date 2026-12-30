@@ -24,6 +24,7 @@ import {
 import type { SqliteConnection } from "./sqlite.ts";
 import { eventLoopTurn, Slices } from "./event-loop.ts";
 import {
+  actionKind,
   extractHostSemanticRecord,
   hostRecordVersion,
   semanticProjectionVersion,
@@ -172,7 +173,7 @@ export class SqlRowsCoordinator {
   }
   private indexFirstDefinition(id: string, event: StoredEvent) {
     const { header, position } = event;
-    if (header.action.kind !== "definition.publish") return;
+    if (actionKind(header) !== "definition.publish") return;
     // The header names the word even if its body arrived late or was removed.
     const record = extractHostSemanticRecord(
       utf8(JSON.stringify({ id, header, signature: "" })),
