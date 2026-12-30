@@ -215,6 +215,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (dropRecords) clearRecordCache();
     const url = new URL(location.href);
     url.searchParams.set("fresh", "1");
+    context.closeReadNotice?.();
     navigate(url.href, { replace: true });
   };
   const personal = wantsRankingInputs(app);

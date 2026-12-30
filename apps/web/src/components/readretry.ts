@@ -95,8 +95,7 @@ export async function restorePlace(context: RenderContext, update: PageUpdate, p
     if (focus(target, { preventScroll: true }))
       scrollBy(0, (row || target).getBoundingClientRect().top - top);
   }
-  if (key && !same)
-    announce("The entry you were reading is unavailable here.");
+  if (key && !same) announce("The entry you were reading is unavailable here.");
 }
 
 const GAP = "Some parts may be missing.";
@@ -243,8 +242,7 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
       updating = true;
       const moved = watchPlace(signal);
       try {
-        const { snapshot, view, packages, packages_available, package_versions } =
-          await getManifest({ signal });
+        const { snapshot, view, packages, packages_available, package_versions } = await getManifest({ signal });
         const preservePlace = !moved.signal.aborted;
         if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
         const rows = entries(main);
