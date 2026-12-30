@@ -134,6 +134,7 @@ async function start() {
   const historyText = el("p");
   const historyLive = el("p", { class: "sr", "aria-live": "polite" });
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  let restoreFocus = false;
   const historyAction = button("Retry", () => own.retry());
   const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, historyAction);
   shell.notices.prepend(historyNotice);
@@ -151,14 +152,18 @@ async function start() {
     if (status.cause || historyNotice.hidden) historyLive.textContent = historyText.textContent;
     historyAction.hidden = !status.cause;
     historyNotice.hidden = false;
+    if (status.cause && restoreFocus && document.activeElement === document.body) historyAction.focus();
+    if (status.cause) restoreFocus = false;
   };
   const own: OwnState = new OwnState(store, session, () => offlineSigning.value, (status, previous) => {
     if (!status || status.cause) {
       clearTimeout(historyTimer);
       historyTimer = undefined;
       if (status) return showHistory(status);
+      restoreFocus = false;
     } else {
       if (!historyNotice.hidden && !previous?.cause) return showHistory(status);
+      restoreFocus ||= document.activeElement === historyAction;
       historyTimer ??= setTimeout(() => {
         historyTimer = undefined;
         if (own.loadStatus) showHistory(own.loadStatus);
