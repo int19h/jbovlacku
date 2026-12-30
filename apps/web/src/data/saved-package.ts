@@ -492,7 +492,11 @@ export function savedPackage(
 ): CachedPackage | null {
   if (value === undefined) return null;
   if (!isRecord(value)) throw new PackageValidationError();
-  if (value.version !== PACKAGE_VERSION) return null;
+  if (value.version !== PACKAGE_VERSION) {
+    if (Number.isInteger(value.version) ||
+        (value.version === undefined && Array.isArray(value.entries))) return null;
+    throw new PackageValidationError();
+  }
   if (
     (language !== undefined && !languageTag(language)) ||
     !fields(value, PACKAGE_FIELDS) ||
