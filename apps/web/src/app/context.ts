@@ -221,7 +221,10 @@ export class OwnState {
         });
       throw error;
     }).finally(() => { reads.delete(result); });
-    if (current && !options.offline) reads.add(result);
+    if (current && !options.offline) {
+      if (!reads.size && (!this.loadStatus || this.loadStatus.cause)) this.progress?.({});
+      reads.add(result);
+    }
     return result;
   }
   retry() {

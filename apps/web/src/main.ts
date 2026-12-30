@@ -21,7 +21,7 @@ import {
   type RenderContext,
   type Route,
 } from "./app/router.ts";
-import { OwnState, type App } from "./app/context.ts";
+import { OwnState, type App, type OwnProgress } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
 import { button, el, p, link, describe } from "./lib/dom.ts";
 import { searchPage } from "./pages/search.ts";
@@ -131,19 +131,21 @@ async function start() {
   await sessionLoad;
   applyTheme(session.preferences.theme);
   const shell = buildShell(root, session, delivery);
-  const historyText = el("p", { "aria-live": "polite" });
-  const retryHistory = button("Retry", () => own.retry(), { class: "btn" });
+  const historyText = el("p");
+  const historyLive = el("p", { class: "sr", "aria-live": "polite" });
+  let historyPending: OwnProgress | undefined;
+  let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  let historyRetried = false;
+  const stopHistoryTimer = () => { clearTimeout(historyTimer); historyTimer = historyPending = undefined; };
+  const clearHistory = (keepFocus = false) => {
+    stopHistoryTimer();
+    historyRetried = keepFocus;
+    historyNotice.hidden = true;
+    historyLive.textContent = "";
+  };
   let stopLoad: (() => void) | undefined;
   const stopHistory = button("Stop", () => stopLoad?.(), { class: "btn" });
-  const historyNotice = el("section", {
-    class: "notice", "aria-label": "Signing history",
-    style: "width:calc(100% - 40px);max-width:64rem;margin:16px auto",
-  }, historyText, retryHistory, stopHistory);
-  historyNotice.hidden = true;
-  shell.main.before(historyNotice);
-  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
-    historyNotice.hidden = !status;
-    if (!status) return;
+  const showHistory = (status: OwnProgress) => {
     const messages = [status.earlier
       ? status.cause ? "Earlier key history load stopped." : "Loading history from your earlier key."
       : status.cause ? "History load stopped." : "Loading your signing history."];
@@ -152,10 +154,27 @@ async function start() {
     if (status.cause) messages.push(status.cause);
     if (status.earlier) messages.push("Choices from this key wait until its history is ready.");
     else if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
+    const wasLoading = !historyNotice.hidden && retryHistory.hidden;
     historyText.textContent = messages.join(" ");
     retryHistory.hidden = !status.cause;
     stopLoad = status.stop;
     stopHistory.hidden = !stopLoad;
+    historyNotice.hidden = false;
+    if (status.cause || !wasLoading) historyLive.textContent = historyText.textContent;
+    if (status.cause && historyRetried && document.activeElement === document.body) retryHistory.focus();
+    if (status.cause) historyRetried = false;
+  };
+  const retryHistory = button("Retry", () => { clearHistory(document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
+  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory, stopHistory);
+  shell.notices.prepend(historyNotice);
+  shell.notices.after(historyLive);
+  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
+    if (!status) return clearHistory();
+    if (status.cause) { stopHistoryTimer(); return showHistory(status); }
+    if (!historyNotice.hidden && retryHistory.hidden) return showHistory(status);
+    if (!historyNotice.hidden) clearHistory();
+    historyPending = status;
+    historyTimer ??= setTimeout(() => { historyTimer = undefined; if (historyPending) showHistory(historyPending); }, 1000);
   });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   const ranker = new Ranker(store, session);
@@ -257,6 +276,7 @@ async function start() {
     const signal = controller.signal;
     const { again } = options;
     const update = takePageUpdate(options.restoringHistory);
+    if (!again && !update?.depth) shell.resetNoticeSpace();
     const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its
@@ -317,7 +337,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
-        watchReads(context, () => signer.signing > 0);
+        watchReads(context, shell.notices, () => signer.signing > 0);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -418,7 +438,7 @@ async function start() {
         );
         return;
       }
-      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0, page !== recentPage);
+      if (readingPages.has(page)) watchReads(context, shell.notices, () => signer.signing > 0, page !== recentPage);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {
