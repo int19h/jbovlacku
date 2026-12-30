@@ -1253,3 +1253,405 @@ test("a complete history with 65 branches still gives the branch limit", async (
     signatures: 0, queued: 0,
   });
 });
+
+async function seedSelectedHistory(
+  page: Page,
+  fill: number,
+  count: number,
+) {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(fill);
+  const identity = identityFromSeed(seed);
+  let previous: string[] = [];
+  const records = Array.from({ length: count }, (_, index) => {
+    const envelope = createEvent(
+      seed,
+      previous,
+      nonce(index + 1),
+      { kind: "judgment.set", value: "bless", target: target(index + 1) },
+      null,
+    ).envelope;
+    previous = [envelope.id];
+    return envelope;
+  });
+  const pages = [...records].sort(ordered);
+  await openHarness(page);
+  await page.evaluate(async (identity) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("keys", "selected", {
+      format: "jbovlacku-key-backup",
+      version: 1,
+      identity,
+      jwe: "fixture",
+    });
+  }, identity);
+  return { seed, identity, head: previous[0], pages };
+}
+
+async function watchHistoryLayoutAndSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const scope = window as any;
+    scope.historyWatch = { shown: 0, live: [] as string[], tops: [] as number[] };
+    const seen = new WeakMap<Element, string>();
+    const sample = () => {
+      const main = document.querySelector("main");
+      if (main && main.childElementCount > 0) {
+        const top = Math.round(main.getBoundingClientRect().top);
+        const tops: number[] = scope.historyWatch.tops;
+        if (tops[tops.length - 1] !== top) tops.push(top);
+      }
+      const notice = document.querySelector<HTMLElement>(
+        'section[aria-label="Signing history"]',
+      );
+      if (notice && !notice.hidden && notice.getBoundingClientRect().height > 0)
+        scope.historyWatch.shown++;
+      for (const el of document.querySelectorAll("[aria-live]")) {
+        const text = (el.textContent ?? "").trim();
+        const prev = seen.get(el) ?? "";
+        if (text !== prev) {
+          seen.set(el, text);
+          if (/(?:signing history|History load stopped)/i.test(text))
+            scope.historyWatch.live.push(text);
+        }
+      }
+    };
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden", "style", "class"],
+    });
+    const tick = () => {
+      sample();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+test("a short signing-history read shows nothing and moves nothing", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 96, 2);
+  await watchHistoryLayoutAndSpeech(page);
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    const index = after ? pages.findIndex((item) => item.id === after) + 1 : 0;
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: item ? [item] : [],
+        next: index + 1 < pages.length ? item.id : null,
+      },
+    });
+  });
+  await page.goto("/trust");
+  await expect(
+    page.getByText("Nobody yet.", { exact: false }).first(),
+  ).toBeVisible();
+  await page.waitForTimeout(150);
+  const watch = await page.evaluate(() => (window as any).historyWatch);
+  expect(watch.shown).toBe(0);
+  expect(watch.live).toEqual([]);
+  expect(watch.tops).toHaveLength(1);
+});
+
+test("a long signing-history read waits one second, speaks once, and moves nothing", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 97, 3);
+  await watchHistoryLayoutAndSpeech(page);
+  const releases: (() => void)[] = [];
+  const holds = [0, 1].map(
+    () => new Promise<void>((resolve) => releases.push(resolve)),
+  );
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    const index = after ? pages.findIndex((item) => item.id === after) + 1 : 0;
+    if (index === 1) await holds[0];
+    if (index === 2) await holds[1];
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: item ? [item] : [],
+        next: index + 1 < pages.length ? item.id : null,
+      },
+    });
+  });
+  const secondPage = page.waitForRequest(
+    (request) =>
+      request.url().includes("/activity?") &&
+      new URL(request.url()).searchParams.get("after") === pages[0].id,
+  );
+  await page.goto("/trust");
+  await secondPage;
+  const notice = page.getByRole("region", { name: "Signing history" });
+  const radio = page.getByRole("radio", { name: "Mine: site view + my choices" });
+  await expect(radio).toBeVisible();
+  const radioTopBefore = (await radio.boundingBox())!.y;
+  // Within the first second, the notice stays hidden.
+  await expect(notice).toBeHidden();
+  await expect(notice).toBeVisible({ timeout: 3000 });
+  await expect(notice).toContainText(
+    "Loading your signing history. Saved 1 record.",
+  );
+  expect(Math.abs((await radio.boundingBox())!.y - radioTopBefore)).toBeLessThanOrEqual(1);
+  const thirdPage = page.waitForRequest(
+    (request) =>
+      request.url().includes("/activity?") &&
+      new URL(request.url()).searchParams.get("after") === pages[1].id,
+  );
+  releases[0]();
+  await thirdPage;
+  await expect(notice).toContainText(
+    "Loading your signing history. Saved 2 records.",
+  );
+  expect(Math.abs((await radio.boundingBox())!.y - radioTopBefore)).toBeLessThanOrEqual(1);
+  const watchDuring = await page.evaluate(() => (window as any).historyWatch);
+  expect(watchDuring.live).toHaveLength(1);
+  releases[1]();
+  await expect(notice).toBeHidden();
+  await expect(
+    page.getByText("Nobody yet.", { exact: false }).first(),
+  ).toBeVisible();
+  expect(Math.abs((await radio.boundingBox())!.y - radioTopBefore)).toBeLessThanOrEqual(1);
+  const watchAfter = await page.evaluate(() => (window as any).historyWatch);
+  expect(watchAfter.tops).toHaveLength(1);
+});
+
+test("a signing-history read that stops within one second shows its cause and Retry at once", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 98, 2);
+  await watchHistoryLayoutAndSpeech(page);
+  let fail = true;
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    if (after && fail)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "History server temporarily unavailable." },
+      });
+    const index = after ? 1 : 0;
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [item],
+        next: index === 0 ? item.id : null,
+      },
+    });
+  });
+  const started = Date.now();
+  await page.goto("/trust");
+  const notice = page.getByRole("region", { name: "Signing history" });
+  await expect(notice).toBeVisible();
+  const elapsed = Date.now() - started;
+  expect(elapsed).toBeLessThan(950);
+  await expect(notice).toContainText("History load stopped. Saved 1 record.");
+  await expect(notice).toContainText("History server temporarily unavailable.");
+  await expect(notice.getByRole("button", { name: "Retry" })).toBeVisible();
+  const watch = await page.evaluate(() => (window as any).historyWatch);
+  expect(watch.tops).toHaveLength(1);
+  expect(
+    watch.live.some((line: string) =>
+      line.includes("History server temporarily unavailable."),
+    ),
+  ).toBe(true);
+  fail = false;
+  await notice.getByRole("button", { name: "Retry" }).click();
+  await expect(notice).toBeHidden();
+  await expect(
+    page.getByText("Nobody yet.", { exact: false }).first(),
+  ).toBeVisible();
+  const watchAfter = await page.evaluate(() => (window as any).historyWatch);
+  expect(watchAfter.tops).toHaveLength(1);
+});
+
+test("a press near the top of Trust succeeds while the signing-history notice comes and goes", async ({
+  page,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 99, 2);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    if (after) await hold;
+    const index = after ? 1 : 0;
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [item],
+        next: index === 0 ? item.id : null,
+      },
+    });
+  });
+  await page.goto("/trust");
+  const notice = page.getByRole("region", { name: "Signing history" });
+  const radio = page.getByRole("radio", { name: "Mine: site view + my choices" });
+  await expect(radio).toBeVisible();
+  await expect(radio).not.toBeChecked();
+  await expect(notice).toBeVisible({ timeout: 3000 });
+  const before = (await radio.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  release();
+  await expect(notice).toBeHidden();
+  await page.mouse.up();
+  await expect(radio).toBeChecked();
+  const after = (await radio.boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+});
+
+test("signing-history, rediscovered, and page-status notices coexist without covering each other or focus", async ({
+  page,
+  browserName,
+}) => {
+  const { identity, head, pages } = await seedSelectedHistory(page, 100, 3);
+  let failAt = 1;
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after");
+    const index = after ? pages.findIndex((item) => item.id === after) + 1 : 0;
+    if (index === failAt)
+      return route.fulfill({
+        status: 503,
+        json: { code: "busy", message: "History server busy." },
+      });
+    const item = pages[index];
+    return route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [item],
+        next: index + 1 < pages.length ? item.id : null,
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/(?:manifest|words\/)/, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "retry-after": "30" },
+      json: {
+        code: "starting",
+        message: "The server is starting. Try again soon.",
+        event: null,
+        field: null,
+      },
+    }),
+  );
+  await page.goto("/search?q=e&lang=en");
+  const hits = page.locator("main article.hit");
+  await expect(hits.nth(3)).toBeVisible();
+  const historyNotice = page.getByRole("region", { name: "Signing history" });
+  const pageNotice = page.getByRole("region", { name: "Page status" });
+  await expect(historyNotice).toBeVisible();
+  await expect(pageNotice).toContainText("The server is starting.");
+  const box = async (target: ReturnType<Page["locator"]>) =>
+    (await target.boundingBox())!;
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(async () => {
+      const hBox = await box(historyNotice);
+      const pBox = await box(pageNotice);
+      expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
+    }).toPass({ timeout: 2000 });
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+    if (process.env.JVC_HISTORY_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({
+        path: `${process.env.JVC_HISTORY_SCREENSHOTS}/both-notices-${width}.png`,
+      });
+    }
+    const lastLink = hits.last().locator(".hw");
+    await lastLink.focus();
+    await expect(async () => {
+      const focused = await box(lastLink);
+      const hBox = await box(historyNotice);
+      const pBox = await box(pageNotice);
+      expect(
+        focused.y + focused.height <= hBox.y + 1 ||
+          focused.y >= pBox.y + pBox.height,
+      ).toBe(true);
+    }).toPass({ timeout: 2000 });
+  }
+  // Trigger rediscovered notice via a real history retry while the page is in use.
+  await page.evaluate(() => scrollTo(0, 0));
+  const mainTopBefore = (await box(page.locator("main"))).y;
+  await page.evaluate(
+    async ({ identity, id }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("keys", `discarded:${id}`, {
+        id,
+        identity,
+        discardedAt: "2026-12-29T00:00:00.000Z",
+      });
+    },
+    { identity, id: pages[1].id },
+  );
+  failAt = 2;
+  await historyNotice.getByRole("button", { name: "Retry" }).click();
+  const recovered = page.getByRole("region", {
+    name: "Rediscovered public record",
+    exact: true,
+  });
+  await expect(recovered).toBeVisible();
+  await expect(historyNotice).toContainText("Saved 2 records.");
+  expect(
+    Math.abs((await box(page.locator("main"))).y - mainTopBefore),
+  ).toBeLessThanOrEqual(1);
+  await expect(async () => {
+    const rBox = await box(recovered);
+    const hBox = await box(historyNotice);
+    const pBox = await box(pageNotice);
+    expect(rBox.y + rBox.height).toBeLessThanOrEqual(hBox.y + 1);
+    expect(hBox.y + hBox.height).toBeLessThanOrEqual(pBox.y + 1);
+  }).toPass({ timeout: 2000 });
+  await recovered.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(recovered).toBeHidden();
+  expect(
+    Math.abs((await box(page.locator("main"))).y - mainTopBefore),
+  ).toBeLessThanOrEqual(1);
+  // In a low viewport (open phone keyboard), both notices stay static below main without overlapping.
+  await page.setViewportSize({ width: 390, height: 240 });
+  await expect(async () => {
+    const mBox = await box(page.locator("main"));
+    const pBox = await box(pageNotice);
+    const hBox = await box(historyNotice);
+    expect(mBox.y + mBox.height).toBeLessThanOrEqual(pBox.y + 1);
+    expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
+  }).toPass({ timeout: 2000 });
+});

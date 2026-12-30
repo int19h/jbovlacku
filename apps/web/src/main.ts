@@ -21,7 +21,7 @@ import {
   type RenderContext,
   type Route,
 } from "./app/router.ts";
-import { OwnState, type App } from "./app/context.ts";
+import { OwnState, type App, type OwnProgress } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
 import { button, el, p, link, describe } from "./lib/dom.ts";
 import { searchPage } from "./pages/search.ts";
@@ -128,24 +128,39 @@ async function start() {
   await sessionLoad;
   applyTheme(session.preferences.theme);
   const shell = buildShell(root, session, delivery);
-  const historyText = el("p", { "aria-live": "polite" });
-  const retryHistory = button("Retry", () => own.retry(), { class: "btn" });
-  const historyNotice = el("section", {
-    class: "notice", "aria-label": "Signing history",
-    style: "width:calc(100% - 40px);max-width:64rem;margin:16px auto",
-  }, historyText, retryHistory);
-  historyNotice.hidden = true;
-  shell.main.before(historyNotice);
-  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
-    historyNotice.hidden = !status;
-    if (!status) return;
+  const historyText = el("p");
+  const historyLive = el("p", { class: "sr", "aria-live": "polite" });
+  let historyPending: OwnProgress | undefined;
+  let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearHistory = (hide = true) => {
+    clearTimeout(historyTimer);
+    historyTimer = historyPending = undefined;
+    if (!hide) return;
+    historyNotice.hidden = true;
+    historyLive.textContent = "";
+  };
+  const showHistory = (status: OwnProgress) => {
     const messages = [status.cause ? "History load stopped." : "Loading your signing history."];
     if (status.saved !== undefined)
       messages.push(`Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`);
     if (status.cause) messages.push(status.cause);
     if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
+    const wasLoading = !historyNotice.hidden && retryHistory.hidden;
     historyText.textContent = messages.join(" ");
     retryHistory.hidden = !status.cause;
+    historyNotice.hidden = false;
+    if (status.cause || !wasLoading) historyLive.textContent = historyText.textContent;
+  };
+  const retryHistory = button("Retry", () => { clearHistory(); own.retry(); }, { class: "btn" });
+  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
+  shell.notices.append(historyNotice, historyLive);
+  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
+    if (!status) return clearHistory();
+    if (status.cause) { clearHistory(false); return showHistory(status); }
+    if (!historyNotice.hidden && retryHistory.hidden) return showHistory(status);
+    if (!historyNotice.hidden) clearHistory();
+    historyPending = status;
+    historyTimer ??= setTimeout(() => { historyTimer = undefined; if (historyPending) showHistory(historyPending); }, 1000);
   });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   const ranker = new Ranker(store, session);

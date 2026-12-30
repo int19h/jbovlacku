@@ -12,6 +12,7 @@ import type { OutboxItem } from "../data/store.ts";
 
 export interface Shell {
   main: HTMLElement;
+  notices: HTMLElement;
   status: HTMLElement;
   announce: (message: string) => void;
   searchInput: HTMLInputElement;
@@ -107,14 +108,28 @@ export function buildShell(
   );
   footer.append(footerInner);
   const recovered = el("section", {
-    class: "notice",
+    class: "shell-notice",
     "aria-label": "Rediscovered public record",
-    role: "region",
     "aria-live": "polite",
-    style: "margin:16px 20px",
+    hidden: true,
   });
-  recovered.hidden = true;
-  root.replaceChildren(header, recovered, main, status, footer);
+  const notices = el("div", { class: "shell-notices" }, recovered);
+  root.replaceChildren(header, main, notices, status, footer);
+  const keepVisible = () => {
+    const active = document.activeElement;
+    if (!notices.offsetHeight || !active || !root.contains(active) || notices.contains(active) ||
+        active.closest(".page-status, dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
+    const { top, bottom } = active.getBoundingClientRect();
+    const overlap = bottom - notices.getBoundingClientRect().top;
+    if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
+  };
+  new ResizeObserver(() => {
+    const next = notices.offsetHeight;
+    if (next) document.documentElement.style.setProperty("--shell-notices", `${next}px`);
+    else document.documentElement.style.removeProperty("--shell-notices");
+  }).observe(notices);
+  new MutationObserver(keepVisible).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+  root.addEventListener("focusin", () => requestAnimationFrame(keepVisible));
   const showRediscovery = async (identity = session.identity) => {
     if (!session.storageAvailable || !identity) return;
     const ids = await session.store
@@ -176,6 +191,7 @@ export function buildShell(
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     main,
+    notices,
     status,
     searchInput,
     announce(message: string) {
