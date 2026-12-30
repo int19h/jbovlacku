@@ -550,9 +550,22 @@ fn net(result: &Value, target: &str) -> Value {
 fn ranking_inputs_give_the_ranking_of_the_full_evaluation() {
     for calculation in EXACT {
         let full = evaluation(evaluation_json(calculation));
+        let ranker = jvc_runtime::PersonalRanker::new(
+            &serde_json::to_vec(&full.ranking_base()).unwrap(),
+        )
+        .unwrap();
         for (label, overlay) in overlays() {
             for word in words() {
                 let result = both(&full, &overlay, &word).unwrap();
+                let bytes = ranker
+                    .rank(
+                        &word,
+                        &serde_json::to_vec(&full.word_inputs(&word)).unwrap(),
+                        overlay.as_ref().map(|v| serde_json::to_vec(v).unwrap()),
+                        Some(64),
+                    )
+                    .unwrap();
+                assert_eq!(bytes, result.to_string(), "{calculation}, {label}, {word}");
                 let refused = [
                     "suspended issuer",
                     "suspended issuer by an old key",
@@ -984,6 +997,10 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
         let full = evaluation(value);
         let canon_w = canonical_converted_word();
         let alias_w = alias_converted_word();
+        let ranker = jvc_runtime::PersonalRanker::new(
+            &serde_json::to_vec(&full.ranking_base()).unwrap(),
+        )
+        .unwrap();
 
         for (label, overlay) in overlays() {
             let refused = [
@@ -1014,6 +1031,15 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
                         .unwrap()
                     };
                     let expected_bytes = rank_with(&full, &groups);
+                    let bytes = ranker
+                        .rank(
+                            word,
+                            &serde_json::to_vec(&inputs).unwrap(),
+                            overlay.as_ref().map(|v| serde_json::to_vec(v).unwrap()),
+                            Some(64),
+                        )
+                        .unwrap();
+                    assert_eq!(bytes.as_bytes(), expected_bytes);
                     let actual_bytes = rank_with(&small, &inputs.conversion_groups());
                     assert_eq!(
                         actual_bytes,

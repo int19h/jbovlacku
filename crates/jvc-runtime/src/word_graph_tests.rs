@@ -144,3 +144,96 @@ fn a_failed_rafsi_graph_keeps_the_starting_order_of_definitions() {
         assert_eq!(result["layers"], json!([[definition(2), definition(1)]]));
     }
 }
+
+#[test]
+fn two_words_share_credit_but_keep_their_own_verdicts() {
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en"]);
+        let base = source.ranking_base();
+        let ranker = PersonalRanker::new(&serde_json::to_vec(&base).unwrap()).unwrap();
+        let mut inputs = source.word_inputs(&word());
+        let mut results = Vec::new();
+        GRAPH_ATTEMPTS.set(0);
+        for n in 1..=2 {
+            let id = format!("jvw1:{n:064x}");
+            let bytes = serde_json::to_vec(&inputs).unwrap();
+            results.push(ranker.rank(&id, &bytes, None, Some(64)).unwrap());
+            inputs
+                .judgments
+                .get_mut(&definition(1))
+                .unwrap()
+                .insert("ann".into(), jvc_state::Judgment::Curse);
+        }
+        assert_ne!(results[0], results[1]);
+        assert_eq!(GRAPH_ATTEMPTS.get(), 1);
+    }
+}
+
+#[test]
+#[should_panic(expected = "incomplete context targets")]
+fn the_caller_must_supply_every_publication_of_the_word() {
+    let source = evaluation(PROFILES[0], &["en"]);
+    let context = jvc_state::Context {
+        kind: "definition".into(),
+        word: word(),
+        language: Some("en".into()),
+    };
+    jvc_state::evaluate_context_with_targets(&source, &context, [], &BTreeSet::new());
+}
+
+#[test]
+fn random_small_graphs_match_independent_word_calculations() {
+    let mut seed = 241u32;
+    let mut coin = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 31 == 1
+    };
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en", "fr"]);
+        for _ in 0..24 {
+            let mut base = source.ranking_base();
+            base.trust.retain(|_| coin());
+            let ranker = PersonalRanker::new(&serde_json::to_vec(&base).unwrap()).unwrap();
+            for n in 1..=4 {
+                let id = format!("jvw1:{n:064x}");
+                let mut inputs = source.word_inputs(&word());
+                for judgments in inputs.judgments.values_mut() {
+                    if coin() {
+                        judgments.insert("ann".into(), jvc_state::Judgment::Curse);
+                    }
+                    if coin() {
+                        judgments.insert("visitor".into(), jvc_state::Judgment::Bless);
+                    }
+                }
+                let evaluation = Evaluation::from_ranking_inputs(&base, &id, &inputs).unwrap();
+                let limit = Some(n % 3);
+                let expected = rank_word_state(&evaluation, &id, limit).unwrap();
+                let bytes = serde_json::to_vec(&inputs).unwrap();
+                let actual = ranker.rank(&id, &bytes, None, limit).unwrap();
+                assert_eq!(actual, expected.to_string());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_search_is_shared_across_words() {
+    let limits = Limits {
+        max_prefixes: 1,
+        ..Limits::default()
+    };
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en"]);
+        let base = source.ranking_base();
+        let inputs = source.word_inputs(&word());
+        GRAPH_ATTEMPTS.set(0);
+        for n in 1..=2 {
+            let id = format!("jvw1:{n:064x}");
+            let evaluation = Evaluation::from_ranking_inputs(&base, &id, &inputs).unwrap();
+            let result =
+                rank_word_with_limits(&evaluation, &id, None, &[], &limits, usize::MAX).unwrap();
+            assert_eq!(result["calculation"], Value::Null);
+        }
+        assert_eq!(GRAPH_ATTEMPTS.get(), 1);
+    }
+}
