@@ -53,7 +53,7 @@ function openService(
 }
 
 async function readRecent(service: DictionaryService, query = "") {
-  const response = await service.fetch(
+  const response = await service.fetchLocal(
     new Request(`http://localhost/api/v1/recent${query}`),
   );
   const payload = (await response.json()) as Record<string, unknown>;
@@ -270,7 +270,7 @@ test("B4 retired conflict and claim filters match search for that definition", a
 
   const searchIds = async (retired: boolean) => {
     const suffix = retired ? "&retired=1" : "";
-    const response = await service.fetch(
+    const response = await service.fetchLocal(
       new Request(
         `http://localhost/api/v1/search?q=${encodeURIComponent("b4gloss token")}&language=en${suffix}`,
       ),
@@ -568,7 +568,7 @@ test("B6 a paused evaluation hides a new row until restart and packages leave th
     [SERVER, SERVER],
   );
   const beforePackage = rows(path);
-  const packaged = await service.fetch(
+  const packaged = await service.fetchLocal(
     new Request("http://localhost/api/v1/packages/en"),
   );
   assert.equal(packaged.status, 200);

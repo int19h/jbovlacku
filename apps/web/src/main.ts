@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { shareKeyChanges, stopPosts } from "./data/api.ts";
+import { serverReadEvents, shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -314,6 +314,31 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
+    let viewNotice: HTMLElement | undefined;
+    serverReadEvents.addEventListener("unoffered-view", (event) => {
+      const view = (event as CustomEvent<string>).detail;
+      if (!context.live() || view !== session.preferences.view || viewNotice) return;
+      const back = button("Back to the server's view", async () => {
+        if (view !== session.preferences.view) return;
+        try {
+          await session.setPreferences({ view: null });
+        } catch {
+          return;
+        }
+        if (!context.live()) return;
+        const target = new URL(location.href);
+        target.searchParams.delete("after");
+        navigate(target.href, { replace: true, state: {} });
+      }, { class: "btn" });
+      viewNotice = el(
+        "section",
+        { class: "shell-notice", "aria-label": "View unavailable" },
+        p(`This server does not offer view ${view}.`),
+        back,
+      );
+      shell.notices.append(viewNotice);
+    }, { signal });
+    signal.addEventListener("abort", () => viewNotice?.remove(), { once: true });
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";

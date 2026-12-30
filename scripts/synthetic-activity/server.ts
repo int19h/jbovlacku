@@ -177,7 +177,7 @@ export async function startServer(directory: string, port: number, selectedView?
           return;
         }
         const request = new Request(`http://127.0.0.1:${port}${req.url}`, { method: req.method, headers: req.headers as HeadersInit, body: ["GET", "HEAD"].includes(req.method ?? "GET") ? undefined : body });
-        const response = await service.fetch(request);
+        const response = await service.fetchLocal(request);
         res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
         res.end(Buffer.from(await response.arrayBuffer()));
       } catch {

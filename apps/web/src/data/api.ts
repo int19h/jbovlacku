@@ -55,6 +55,8 @@ export class RequestError extends Error {
     public retryAt: number | null = retryAfterMs === null
       ? null
       : Date.now() + retryAfterMs,
+    public event: string | null = null,
+    public field: string | null = null,
   ) {
     super(message);
   }
@@ -326,10 +328,14 @@ async function readResponse(
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
     let code: string | null = null;
+    let event: string | null = null;
+    let field: string | null = null;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes));
       if (typeof parsed.message === "string") message = parsed.message;
       if (typeof parsed.code === "string") code = parsed.code;
+      if (typeof parsed.event === "string") event = parsed.event;
+      if (typeof parsed.field === "string") field = parsed.field;
     } catch {}
     const error = new RequestError(
       response.status,
@@ -337,7 +343,16 @@ async function readResponse(
       code,
       retryAt === null ? null : Math.max(0, retryAt - received),
       retryAt,
+      event,
+      field,
     );
+    if (
+      code === "resource_unavailable" && field === "view" &&
+      eventId(event) && localPeer(peer)
+    )
+      serverReadEvents.dispatchEvent(
+        new CustomEvent("unoffered-view", { detail: event }),
+      );
     if (code === "starting" && localPeer(peer) &&
         (!options.method || options.method === "GET"))
       serverReadEvents.dispatchEvent(new CustomEvent("starting", { detail: error }));
@@ -811,6 +826,10 @@ export async function getManifest(
     !isObject(value) ||
     !hashId(value.snapshot) ||
     (value.view !== undefined && !eventId(value.view)) ||
+    (value.served_views !== undefined &&
+      (!Array.isArray(value.served_views) ||
+        !value.served_views.every(eventId) ||
+        (!eventId(value.view) || !value.served_views.includes(value.view)))) ||
     (value.packages_available !== undefined &&
       typeof value.packages_available !== "boolean") ||
     !Array.isArray(value.packages) ||

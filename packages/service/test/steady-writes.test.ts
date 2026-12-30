@@ -336,7 +336,7 @@ for (const path of ["identities", "words"] as const)
     const name =
       path === "words" ? wordId(word) : (other.envelope as any).header.issuer;
     const view = (other.envelope as any).id;
-    const reading = h.service.fetch(
+    const reading = h.service.fetchLocal(
       new Request(
         `http://localhost/api/v1/${path}/${encodeURIComponent(name)}?snapshot=${last}&view=${view}`,
       ),

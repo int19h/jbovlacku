@@ -126,7 +126,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
     return service;
   };
   const read = async (path: string): Promise<any> => {
-    const response = await service.fetch(
+    const response = await service.fetchLocal(
       new Request("http://local.invalid/api/v1" + path),
     );
     assert.equal(response.status, 200, await response.clone().text());

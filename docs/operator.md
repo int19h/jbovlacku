@@ -73,6 +73,11 @@ An unrecognized proxy that forwards no client header can look like one ordinary 
 Build and run the server either from the [container package](development.md#container-package) or from the [standalone app](development.md#standalone-app) bundle (`npm run build` and `npm run start:built`).
 To load an existing dictionary proposal before the first start, follow [initial Lensisku data](development.md#initial-lensisku-data).
 
+The public API offers only the view selected by `JVC_VIEW` or by the loader.
+The `served_views` list in `GET /api/v1/manifest` shows this offer.
+A read that names another view gets HTTP 503 with `resource_unavailable` and `field: "view"`. It starts no evaluation.
+Readers can still fetch signed records, bodies and accepted history. They can use Mine in the browser with the server's view.
+
 The server keeps at most two live evaluations. Each starts a ranking worker on first demand.
 One calculation runs at a time across the server. Up to eight readers can wait, including readers of the same word.
 After one second a reader can see the definitions without the ranking. A later visit can use the finished answer.
@@ -95,6 +100,7 @@ A ready server accepts requests. If it cannot use a saved evaluation, it compute
 Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
 An open page that got this answer says that the server is starting, and reads itself again when the evaluation is there. The answer tells you nothing about whether a word has definitions.
 
+The server starts to restore or rebuild the current evaluation when its worker stops.
 After a write, the server evaluates the new state beside the requests. A record counts in the public view at the latest after the running evaluation and one more.
 Writes that come without a pause do not stop this. They cost one evaluation after the other, and the server saves an evaluation at most once a minute.
 

@@ -49,7 +49,11 @@ import {
   Slices,
   type Parts,
 } from "./event-loop.ts";
-import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
+import {
+  EvaluationWorkerLost,
+  type EvaluationRuntime,
+  type EvaluationSession,
+} from "./evaluation.ts";
 import {
   AssistanceService,
   AssistanceError,
@@ -467,6 +471,7 @@ const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
   public parts: PartStore;
   private sourceUrl: string;
+  private readonly servedViews: ReadonlySet<string>;
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
@@ -502,7 +507,7 @@ export class DictionaryService {
         (
           await this.semantic!.profiles(
             await this.semanticContext(
-              null,
+              await this.interpretedSnapshot(null),
               this.options.selectedView ?? zeroView,
             ),
           )
@@ -516,10 +521,9 @@ export class DictionaryService {
     await this.backgroundSemantic?.close();
   }
   private async semanticContext(
-    snapshotId: string | null,
+    snapshot: Snapshot,
     view: string,
   ): Promise<SearchContext> {
-    const snapshot = await this.interpretedSnapshot(snapshotId);
     this.identifier(view, "jve1:");
     await this.requireView(snapshot, view);
     const evaluation = await this.evaluation(snapshot, view);
@@ -532,7 +536,9 @@ export class DictionaryService {
   }
   /** Host diagnostics use the same binding calculation as search. */
   async semanticBindings(snapshot: string, view: string) {
-    return expectedAssociations(await this.semanticContext(snapshot, view));
+    return expectedAssociations(
+      await this.semanticContext(await this.interpretedSnapshot(snapshot), view),
+    );
   }
   async drainSemanticQueries() {
     await this.semantic?.drain();
@@ -560,6 +566,7 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    this.servedViews = new Set([options.selectedView ?? zeroView]);
     if (!SERVER_NAME.test(options.serverId))
       throw new Error(
         "JVC_SERVER_ID must be 1 to 128 characters from ASCII ! through ~.",
@@ -1199,6 +1206,7 @@ export class DictionaryService {
             recoveredId,
             recoveredId === metadata.snapshot ? metadata.revision : undefined,
           );
+          this.watchCompletedSession();
           if (this.options.asyncMaterialization)
             await this.prepareKeptState();
         }
@@ -1242,10 +1250,12 @@ export class DictionaryService {
     this.pendingMaterialization = snapshot;
     if (this.background) return;
     this.background = (async () => {
+      let retried: string | undefined;
       while (this.pendingMaterialization && !this.evaluationStopping) {
         this.pendingMaterialization = undefined;
+        let target: Snapshot | undefined;
         try {
-          const target = (await this.current()).snapshot;
+          target = (await this.current()).snapshot;
           if (!this.canBuild(target)) {
             // A read of an old page holds the slot. Take the newest state after it.
             this.pendingMaterialization = target;
@@ -1265,6 +1275,14 @@ export class DictionaryService {
         } catch (error) {
           this.backgroundError = error;
           this.options.reportError?.(error);
+          if (
+            error instanceof EvaluationWorkerLost &&
+            target &&
+            target.snapshot !== retried
+          ) {
+            retried = target.snapshot;
+            this.pendingMaterialization ??= target;
+          }
         }
       }
     })().finally(() => {
@@ -1959,6 +1977,7 @@ export class DictionaryService {
             this.options.reportError?.(error);
           }
           this.retireSupersededSessions();
+          this.watchCompletedSession();
           try {
             await this.collectParts();
           } catch (error) {
@@ -2120,6 +2139,19 @@ export class DictionaryService {
     if (!value.startsWith(prefix) || !idPattern.test(value))
       throw new ApiError(400, "identifier", "Identifier is invalid.");
   }
+  private readView(value: string | null, offered?: ReadonlySet<string>): string {
+    const view = value ?? this.options.selectedView ?? zeroView;
+    this.identifier(view, "jve1:");
+    if (offered && !offered.has(view))
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "This server does not offer that view.",
+        view,
+        "view",
+      );
+    return view;
+  }
   private async requireView(snapshot: Snapshot, view: string): Promise<void> {
     const event = snapshot.events.get(view);
     if (!event || actionKind(event.header) !== "view.publish")
@@ -2196,6 +2228,23 @@ export class DictionaryService {
     }
     this.prunePackageRecords();
   }
+  private watchCompletedSession() {
+    const snapshot = this.completed?.snapshot;
+    if (!snapshot) return;
+    const view = this.options.selectedView ?? zeroView;
+    const key = snapshot.snapshot + "|" + view;
+    const session = this.sessions.get(key);
+    if (!session?.onLoss) return;
+    const repair = () => {
+      if (
+        this.completed?.snapshot === snapshot &&
+        this.sessions.get(key) === session
+      )
+        this.repairSession(snapshot, view);
+    };
+    session.onLoss(repair);
+    if (session.isAvailable?.() === false) repair();
+  }
   private repairSession(snapshot: Snapshot, view: string) {
     const key = snapshot.snapshot + "|" + view;
     if (
@@ -2266,6 +2315,7 @@ export class DictionaryService {
         this.buildWaiter?.();
         this.sessionRepairs.delete(key);
         this.retireSupersededSessions();
+        this.watchCompletedSession();
       });
     this.sessionRepairs.set(key, repair);
   }
@@ -2356,8 +2406,8 @@ export class DictionaryService {
         this.inFlightEvaluations.has(key)
       )
         return cached;
-      // Completed state remains valid when its ranking runtime stops.
-      this.repairSession(snapshot, view);
+      // Node repairs the current worker on loss. Local runtimes can lack notifications.
+      if (!this.sessions.get(key)?.onLoss) this.repairSession(snapshot, view);
       return cached;
     }
     if (this.inFlightEvaluations.size >= 2 || this.buildWaiter)
@@ -2417,6 +2467,7 @@ export class DictionaryService {
       () => {
         this.inFlightEvaluations.delete(key);
         this.buildWaiter?.();
+        this.watchCompletedSession();
       },
       () => {
         this.inFlightEvaluations.delete(key);
@@ -2426,6 +2477,7 @@ export class DictionaryService {
           this.failedPackageEvaluations.delete(key);
           this.retiredSessions.delete(key);
         }
+        this.watchCompletedSession();
       },
     );
     return result;
@@ -3185,7 +3237,18 @@ export class DictionaryService {
       reader.releaseLock();
     }
   }
-  async fetch(request: Request, network = "local"): Promise<Response> {
+  fetch(request: Request, network = "local"): Promise<Response> {
+    return this.respond(request, network, this.servedViews);
+  }
+  /** For local fixtures that compare views. Public adapters use fetch. */
+  fetchLocal(request: Request, network = "local"): Promise<Response> {
+    return this.respond(request, network);
+  }
+  private async respond(
+    request: Request,
+    network: string,
+    offered?: ReadonlySet<string>,
+  ): Promise<Response> {
     const origin = request.headers.get("origin");
     let response: Response;
     try {
@@ -3197,7 +3260,7 @@ export class DictionaryService {
       ) {
         throw new ApiError(403, "origin", "Origin is not permitted.");
       }
-      response = await this.route(request, network);
+      response = await this.route(request, network, offered);
     } catch (error) {
       if (
         error instanceof ApiError ||
@@ -3282,7 +3345,7 @@ export class DictionaryService {
       throw new ApiError(400, "path", "Request path encoding is invalid.");
     }
   }
-  private async recent(url: URL): Promise<Response> {
+  private async recent(url: URL, view: string): Promise<Response> {
     const parsed = recentRequest(url.searchParams);
     if (!parsed.ok)
       throw new ApiError(parsed.status, parsed.code, parsed.message);
@@ -3296,8 +3359,6 @@ export class DictionaryService {
         "The recent list is unavailable.",
       );
     const snapshot = await this.readSnapshot(null);
-    const view = this.options.selectedView ?? zeroView;
-    this.identifier(view, "jve1:");
     await this.requireView(snapshot, view);
     const evaluation = await this.evaluation(snapshot, view);
     if (!evaluation.available)
@@ -3368,7 +3429,11 @@ export class DictionaryService {
       next: collected.next === null ? null : String(collected.next),
     });
   }
-  private async route(request: Request, network: string): Promise<Response> {
+  private async route(
+    request: Request,
+    network: string,
+    offered?: ReadonlySet<string>,
+  ): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
       return json({ status: "live" });
@@ -3379,6 +3444,7 @@ export class DictionaryService {
       return json({ status: "ready" });
     }
     const path = url.pathname.replace(/^\/api\/v1/, "");
+    const readView = () => this.readView(url.searchParams.get("view"), offered);
     if (!url.pathname.startsWith("/api/v1/"))
       throw new ApiError(404, "missing", "API route is unavailable.");
     if (request.method === "OPTIONS")
@@ -3431,6 +3497,7 @@ export class DictionaryService {
         201,
       );
     }
+    if (request.method === "POST" && path === "/assist") readView();
     const assistance = await this.assistance.route(
       request,
       path,
@@ -3492,8 +3559,9 @@ export class DictionaryService {
       const language = this.language(fields.language);
       this.identifier(fields.snapshot, "sha256:");
       this.identifier(fields.profile, "sha256:");
-      await this.readSnapshot(fields.snapshot);
-      const context = await this.semanticContext(fields.snapshot, fields.view);
+      const view = this.readView(fields.view, offered);
+      const snapshot = await this.readSnapshot(fields.snapshot);
+      const context = await this.semanticContext(snapshot, view);
       if (!this.semantic)
         throw new ApiError(
           503,
@@ -3641,7 +3709,7 @@ export class DictionaryService {
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");
-    if (path === "/recent") return this.recent(url);
+    if (path === "/recent") return this.recent(url, readView());
     if (path === "/embedding-profiles") {
       if (
         [...url.searchParams.keys()].some(
@@ -3656,11 +3724,11 @@ export class DictionaryService {
       const language = url.searchParams.has("language")
         ? this.language(url.searchParams.get("language"))
         : undefined;
-      await this.readSnapshot(url.searchParams.get("snapshot"));
-      const context = await this.semanticContext(
+      const view = readView();
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView,
       );
+      const context = await this.semanticContext(snapshot, view);
       return json({
         profiles: (await this.semantic?.profiles(context, language)) ?? [],
       });
@@ -3704,6 +3772,7 @@ export class DictionaryService {
       });
     }
     if (path === "/manifest") {
+      readView();
       const snapshot = await this.readSnapshot(null);
       const packages = await this.packages(snapshot);
       const packagesAvailable = packages.effectiveDefinitions !== null;
@@ -3711,6 +3780,7 @@ export class DictionaryService {
       return json({
         snapshot: snapshot.snapshot,
         view: this.options.selectedView ?? zeroView,
+        ...(offered && { served_views: [...offered] }),
         packages_available: packagesAvailable,
         logical_inventory: snapshot.logical_inventory,
         manifest: snapshot.manifest,
@@ -3825,6 +3895,7 @@ export class DictionaryService {
     }
     if (path.startsWith("/packages/")) {
       const language = this.language(this.decodePath(path.slice(10)));
+      readView();
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -3871,9 +3942,7 @@ export class DictionaryService {
           "Query must contain 1 through 16384 bytes.",
         );
       const language = this.language(url.searchParams.get("language"));
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      this.identifier(view, "jve1:");
+      const view = readView();
       // Retired results are excluded unless the caller asks for them with retired=1.
       const retiredFlag = url.searchParams.get("retired");
       if (retiredFlag !== null && retiredFlag !== "1")
@@ -3998,12 +4067,10 @@ export class DictionaryService {
           "spelling",
           "Spelling does not match the requested word identifier.",
         );
+      const view = readView();
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
       const evaluation = await this.evaluation(snapshot, view);
       if (!evaluation.available)
@@ -4178,12 +4245,10 @@ export class DictionaryService {
           "The descriptor does not match the requested virtual definition.",
         );
       const { base, conversion } = descriptor;
+      const view = readView();
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
       if (!snapshot.events.has(base))
         throw new ApiError(404, "missing", "Event is unavailable.", base);
@@ -4258,12 +4323,10 @@ export class DictionaryService {
       });
     }
     if (path === "/ranking-base") {
+      const view = readView();
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
       const evaluation = await this.evaluation(snapshot, view);
       const key = snapshot.snapshot + "|" + view;
@@ -4365,15 +4428,11 @@ export class DictionaryService {
           );
         return this.acceptedEnvelopePage(url, identity);
       }
+      const view = accepted ? "" : readView();
       const snapshot = accepted
         ? await this.snapshot(url.searchParams.get("snapshot"))
         : await this.readSnapshot(url.searchParams.get("snapshot"));
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      if (!accepted) {
-        this.identifier(view, "jve1:");
-        await this.requireView(snapshot, view);
-      }
+      if (!accepted) await this.requireView(snapshot, view);
       const own = snapshot.events.issuerIds(identity);
       if (section === "activity") {
         let evaluation: Evaluation | null = null;
@@ -4539,12 +4598,10 @@ export class DictionaryService {
           "account",
           "Account must be a positive safe integer.",
         );
+      const view = readView();
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
-      const view =
-        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
-      this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
       const evaluation = await this.evaluation(snapshot, view);
       if (!evaluation.available)

@@ -515,7 +515,7 @@ async function host(checkpoints?: CheckpointStore) {
   const admit = (...events: { envelope: unknown; body: unknown }[]) =>
     send(service, ...events);
   const read = async (path: string, from = service) => {
-    const response = await from.fetch(
+    const response = await from.fetchLocal(
       new Request("http://localhost/api/v1" + path),
     );
     assert.equal(response.status, 200, await response.clone().text());

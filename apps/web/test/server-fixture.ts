@@ -10,6 +10,7 @@ import {
   initializeCore,
   createEvent,
 } from "../../../packages/core/src/index.ts";
+import { DictionaryService } from "../../../packages/service/src/service.ts";
 import { FilePartStore } from "../../../apps/server/src/storage.ts";
 import { admit, buildFixture } from "./seed.ts";
 /**
@@ -263,6 +264,8 @@ process.env.JVC_AI_KEY_FILE = keyPath;
 process.env.JVC_AI_PROVIDER_NAME = "Local browser fixture";
 process.env.JVC_AI_MODEL = "mock-browser-model";
 process.env.JVC_VIEW = view.envelope.id;
+// Profile tests intentionally compare views through this loopback fixture.
+DictionaryService.prototype.fetch = DictionaryService.prototype.fetchLocal;
 await import("../../../apps/server/src/main.ts");
 for (let attempt = 0; attempt < 200; attempt++) {
   try {

@@ -1441,14 +1441,14 @@ test("view preflight rejects invented, wrong-kind, absent, and invalid views wit
   reads = 0;
   for (const view of ["jve1:" + "f".repeat(64), plain.envelope.id])
     assert.equal(
-      (await service.fetch(request(`/search?q=klama&language=en&view=${view}`)))
+      (await service.fetchLocal(request(`/search?q=klama&language=en&view=${view}`)))
         .status,
       404,
     );
   assert.equal(reads, 0);
   for (const view of [absent.envelope.id, invalid.envelope.id])
     assert.equal(
-      (await service.fetch(request(`/search?q=klama&language=en&view=${view}`)))
+      (await service.fetchLocal(request(`/search?q=klama&language=en&view=${view}`)))
         .status,
       422,
     );
@@ -1456,7 +1456,7 @@ test("view preflight rejects invented, wrong-kind, absent, and invalid views wit
   for (const view of views.slice(1))
     assert.equal(
       (
-        await service.fetch(
+        await service.fetchLocal(
           request(`/search?q=klama&language=en&view=${view.envelope.id}`),
         )
       ).status,
@@ -1538,7 +1538,7 @@ test("alternate views evict older configured snapshots while preserving the late
   );
   assert.equal(
     (
-      await service.fetch(
+      await service.fetchLocal(
         request(`/search?q=klama&language=en&view=${alternate.envelope.id}`),
       )
     ).status,
@@ -1546,7 +1546,7 @@ test("alternate views evict older configured snapshots while preserving the late
   );
   assert.equal(service.evaluationCache.get(currentKey), current);
   assert.equal(
-    (await service.fetch(request("/search?q=klama&language=en"))).status,
+    (await service.fetchLocal(request("/search?q=klama&language=en"))).status,
     200,
   );
   assert.equal(service.evaluationCache.get(currentKey), current);
@@ -1648,7 +1648,7 @@ test("a signed view selects its calculation profile, and the bounds view keeps i
   const { service } = await instance(64);
   const { events, view, fixture, selection } =
     await buildFixture("http://localhost");
-  const selectionResponse = await service.fetch(
+  const selectionResponse = await service.fetchLocal(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1656,15 +1656,15 @@ test("a signed view selects its calculation profile, and the bounds view keeps i
     }),
   );
   assert.ok(selectionResponse.ok, await selectionResponse.text());
-  assert.ok((await service.fetch(request("/events", view))).ok);
+  assert.ok((await service.fetchLocal(request("/events", view))).ok);
   for (const admitted of events)
     if (admitted !== view) {
-      const response = await service.fetch(request("/events", admitted));
+      const response = await service.fetchLocal(request("/events", admitted));
       assert.ok(response.ok, await response.text());
     }
   const rank = async (chosen: string): Promise<any> =>
     (
-      await service.fetch(
+      await service.fetchLocal(
         request(
           `/words/${encodeURIComponent(fixture.words.dunda)}?view=${encodeURIComponent(chosen)}&reviewers=1`,
         ),
@@ -1718,7 +1718,7 @@ test("a signed view selects its calculation profile, and the bounds view keeps i
     for (const score of word.scores) assert.equal(score.direct_reviewers, 3);
   // The server's selected bounds view is unchanged by the scenario.
   const cukta: any = await (
-    await service.fetch(
+    await service.fetchLocal(
       request(
         `/words/${encodeURIComponent(fixture.words.cukta)}?view=${encodeURIComponent(fixture.views.bounds)}`,
       ),
@@ -1782,7 +1782,7 @@ test("signed float views admit without enabling ranking jobs", async () => {
   const row = rows.find(
     (row: { name: string }) => row.name === "f64-contract-0",
   );
-  const admitted = await service.fetch(
+  const admitted = await service.fetchLocal(
     request("/events", {
       envelope: JSON.parse(row.envelope),
       body: JSON.parse(row.body),
@@ -1792,7 +1792,7 @@ test("signed float views admit without enabling ranking jobs", async () => {
   assert.equal((await admitted.json()).body_status, "present");
   const { wordId } = await import("../../core/src/index.ts");
   const id = wordId({ language: "jbo", spelling: "klama" });
-  const response = await service.fetch(
+  const response = await service.fetchLocal(
     request(`/words/${id}?view=${JSON.parse(row.envelope).id}&inputs=1`),
   );
   assert.equal(response.status, 200);
@@ -1803,11 +1803,11 @@ test("signed float views admit without enabling ranking jobs", async () => {
   assert.deepEqual(omitted.layers, []);
   assert.ok(omitted.ranking_inputs);
   const capabilities = await (
-    await service.fetch(request("/capabilities"))
+    await service.fetchLocal(request("/capabilities"))
   ).json();
   assert.equal(capabilities.features.ranking_jobs, undefined);
-  assert.equal((await service.fetch(request("/ranking-jobs"))).status, 404);
-  assert.equal((await service.fetch(request("/ranking-jobs", {}))).status, 405);
+  assert.equal((await service.fetchLocal(request("/ranking-jobs"))).status, 404);
+  assert.equal((await service.fetchLocal(request("/ranking-jobs", {}))).status, 405);
 });
 
 test("capabilities report default and configured source_url and reject invalid policy or source URLs", async () => {

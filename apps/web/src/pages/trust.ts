@@ -502,7 +502,7 @@ async function siteView(
   main.append(el("h2", { class: "section", text: "Site view" }));
   const view = await loaded;
   if (!context.live()) return;
-  main.append(viewChooser(app, view.id, context));
+  main.append(viewChooser(app, view.id, Boolean(view.body), context));
   if (!view.body) {
     main.append(
       p(view.error ?? "The site view body is unavailable.", "notice"),
@@ -625,7 +625,7 @@ async function siteView(
           "meta",
         ),
         p(
-          "You can use another retained signed view by its exact event ID in the chooser above. That choice pins that version. Browsing the earlier versions of a view and following the later changes of another view need a view history endpoint that this server does not expose yet.",
+          "You can choose a signed view that this server offers by its exact event ID. That choice pins that version. Browsing the earlier versions of a view and following the later changes of another view need a view history endpoint that this server does not expose yet.",
           "meta",
         ),
       ];
@@ -692,24 +692,27 @@ async function makePublic(
 }
 
 /**
- * The signed view the reader uses, by event ID. The server's selected view is
- * the default. Another retained view can be chosen by its ID; that is the only
- * way to change the calculation profile, because a view names its profile.
+ * The reader can choose a signed view that this server offers.
  */
-function viewChooser(app: App, current: string, context: RenderContext) {
+function viewChooser(
+  app: App,
+  current: string,
+  available: boolean,
+  context: RenderContext,
+) {
   const box = el("div", { class: "card small", style: "margin:8px 0 12px" });
   const prefs = app.session.preferences;
   box.append(
     el(
       "p",
       {},
-      text("Signed view in use: "),
+      text(available ? "Signed view in use: " : "Chosen signed view: "),
       el("span", { class: "fingerprint", text: current || "unknown" }),
     ),
     p(
       prefs.view
         ? "You chose this view by its event ID. The server's own selected view stays available."
-        : "This is the server's selected view. You can use another retained signed view by its event ID. Each signed view names its calculation profile, so this is how a profile is chosen.",
+        : "This is the server's selected view. You can enter the ID of a signed view that this server offers.",
       "meta",
     ),
   );
@@ -734,6 +737,8 @@ function viewChooser(app: App, current: string, context: RenderContext) {
     status.textContent = "Checking the view…";
     try {
       const manifest = await getManifest({ signal: context.signal });
+      if (manifest.served_views && !manifest.served_views.includes(id))
+        throw new Error(`This server does not offer view ${id}.`);
       const record = await loadRecord<ViewBody>(id, manifest.snapshot, {
         signal: context.signal,
         readSnapshot: null,

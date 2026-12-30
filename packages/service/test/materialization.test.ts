@@ -3,6 +3,8 @@ import { before, test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
 import { DatabaseSync } from "node:sqlite";
 import { SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import {
@@ -10,6 +12,7 @@ import {
   createEvent,
   identityFromSeed,
   wordId,
+  virtualDefinitionId,
   utf8,
   evaluateSession,
   canonicalize,
@@ -51,6 +54,11 @@ const read = async (service: DictionaryService, path: string) => {
   assert.equal(response.status, 200, await response.clone().text());
   return response.json() as Promise<any>;
 };
+const readLocal = async (service: DictionaryService, path: string) => {
+  const response = await service.fetchLocal(request(path));
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json() as Promise<any>;
+};
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -76,6 +84,7 @@ async function fixture(
   checkpoints?: MemoryCheckpoints,
   checkpointIntervalMs: number | null = 0,
   includeSelectedView = true,
+  evaluationRuntime?: NodeEvaluationRuntime,
 ) {
   const bytes = new Map<string, Uint8Array>();
   const reads: string[] = [];
@@ -93,6 +102,7 @@ async function fixture(
     serverId: "async-test",
     policyUrl: "https://example.invalid/policy",
     asyncMaterialization: true,
+    evaluationRuntime,
     checkpoints,
     coreVersion: "test-artifact:1",
     ...(checkpointIntervalMs === null ? {} : { checkpointIntervalMs }),
@@ -199,6 +209,115 @@ function judgment(
     null,
   );
 }
+
+test("unoffered reads refuse before evaluation, package work, or a held publication", { timeout: 10000 }, async () => {
+  const { service, view, definition, profile } = await fixture();
+  const listed = view.envelope.id;
+  const old = (await read(service, "/manifest")).snapshot;
+  const alternate = createEvent(
+    seed, [profile.envelope.id], "a".repeat(32),
+    { kind: "view.publish", parents: [] },
+    { ...(view.body as object), name: "Other view", roots: [] },
+  );
+  await service.admitMany([utf8(JSON.stringify(alternate))]);
+  await service.flushMaterialization();
+  const current = (await read(service, "/manifest")).snapshot;
+  const unlisted = alternate.envelope.id;
+  const descriptor = {
+    base: definition.envelope.id,
+    conversion: "se" as const,
+    rule: "place-conversion-v1" as const,
+  };
+  const identity = identityFromSeed(seed);
+  const wordPath = "/words/" + wordId(word);
+  const paths = [
+    wordPath + "?spelling=klama&inputs=1",
+    "/virtual-definitions/" + virtualDefinitionId(descriptor) + "?" + new URLSearchParams(descriptor),
+    "/ranking-base",
+    "/search?q=go&language=en",
+    "/search",
+    "/embedding-profiles",
+    "/search/semantic",
+    "/identities/" + identity,
+    "/identities/" + identity + "/activity",
+    "/account-control?origin=https://example.invalid&account=1",
+    "/recent",
+    "/manifest",
+    "/packages/en?version=2",
+    "/assist",
+  ];
+  const call = (path: string, view: string, snapshot?: string) => {
+    const url = new URL(request(path).url);
+    const pins = { view, ...(snapshot && { snapshot }) };
+    const post = ["/search", "/search/semantic", "/assist"].includes(path);
+    let body: object | undefined;
+    if (path === "/search") body = { q: "go", language: "en", ...pins };
+    else if (path === "/search/semantic")
+      body = { query: "go", language: "en", profile: "sha256:" + "1".repeat(64),
+        limit: 10, snapshot: snapshot ?? current, ...pins };
+    else for (const [key, value] of Object.entries(pins)) url.searchParams.set(key, value);
+    return service.fetch(new Request(url, post ? {
+      method: "POST",
+      ...(body && { body: JSON.stringify(body) }),
+      headers: { "content-type": "application/json" },
+    } : {}));
+  };
+  const counters = service as any;
+  const originalEvaluate = counters.computeEvaluation.bind(service);
+  const held = deferred();
+  const started = deferred();
+  let starts = 0;
+  counters.computeEvaluation = async (...args: any[]) => {
+    starts++;
+    if (starts === 1) {
+      started.resolve();
+      await held.promise;
+    }
+    return originalEvaluate(...args);
+  };
+  await service.admitMany([utf8(JSON.stringify(
+    judgment(definition.envelope.id, "4", [alternate.envelope.id], "bless"),
+  ))]);
+  await started.promise;
+  try {
+    const results = [];
+    for (const path of paths) {
+      for (const snapshot of [undefined, old]) {
+        const response = await call(path, unlisted, snapshot);
+        results.push([path, snapshot === old, response.status, await response.json()]);
+      }
+    }
+    const manifest = await read(service, "/manifest");
+    assert.equal(manifest.snapshot, current);
+    for (const [path, historical, status, value] of results) {
+      assert.equal(status, 503, String(path));
+      assert.deepEqual(value, {
+        code: "resource_unavailable",
+        message: "This server does not offer that view.",
+        event: unlisted,
+        field: "view",
+      }, String(path) + " historical=" + historical);
+    }
+    assert.deepEqual(manifest.served_views, [listed]);
+    for (const path of paths) {
+      for (const snapshot of [undefined, old]) {
+        const response = await call(path, listed, snapshot);
+        const value = await response.json();
+        assert.notEqual(value.field, "view", path);
+        if (value.view) assert.equal(value.view, listed, path);
+      }
+    }
+    assert.equal(starts, 1, "only the held write starts an evaluation");
+    for (const path of [
+      "/events/" + unlisted,
+      "/bodies/" + alternate.envelope.header.content!.hash,
+      "/identities/" + identity + "/activity?accepted=1",
+    ]) assert.equal((await call(path, unlisted)).status, 200, path);
+  } finally {
+    held.resolve();
+    await service.flushMaterialization();
+  }
+});
 
 test("accepted lifecycle history stays readable while evaluation is held open", async () => {
   const { service, coordinator, profile } = await fixture();
@@ -615,6 +734,80 @@ test("publication keeps an active ranking runtime until that read finishes", asy
   }
   assert.ok((await reading).definitions.includes(definition.envelope.id));
   assert.equal(released, true);
+});
+
+test("startup retries a lost worker without a public read", { timeout: 10000 }, async () => {
+  const source = await fixture();
+  const wasm = await readFile(new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url));
+  let starts = 0;
+  const runtime = new NodeEvaluationRuntime(wasm, {
+    workerFactory(workerData) {
+      if (++starts === 1) return new Worker("process.exit(1)", { eval: true });
+      return new Worker(
+        new URL("../../../apps/server/src/evaluation-worker.ts", import.meta.url),
+        { workerData, execArgv: ["--experimental-transform-types"] },
+      );
+    },
+  });
+  const service = new DictionaryService(source.objects, source.coordinator, {
+    ...source.options,
+    evaluationRuntime: runtime,
+  });
+  try {
+    await service.flushMaterialization();
+    assert.equal(starts, 2);
+    const manifest = await read(service, "/manifest");
+    assert.equal(manifest.view, source.view.envelope.id);
+    assert.equal(manifest.snapshot, source.coordinator.state.snapshot);
+    assert.equal(manifest.packages_available, true);
+  } finally {
+    await service.prepareEvaluationShutdown();
+    await runtime.close();
+  }
+});
+
+test("the completed Node worker recovers before a reader asks", { timeout: 10000 }, async () => {
+  const wasm = await readFile(new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url));
+  const workers: Worker[] = [];
+  const runtime = new NodeEvaluationRuntime(wasm, {
+    workerFactory(workerData) {
+      const worker = new Worker(
+        new URL("../../../apps/server/src/evaluation-worker.ts", import.meta.url),
+        { workerData, execArgv: ["--experimental-transform-types"] },
+      );
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const { service, coordinator, definition, view } =
+    await fixture(new MemoryCheckpoints(), 0, true, runtime);
+  const entered = deferred();
+  const release = deferred();
+  const restore = runtime.restore.bind(runtime);
+  runtime.restore = async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return restore(...args);
+  };
+  const key = coordinator.state.snapshot + "|" + view.envelope.id;
+  const internals = service as any;
+  try {
+    assert.equal(workers.length, 1);
+    await workers[0].terminate();
+    await entered.promise;
+    const result = await read(service, "/words/" + wordId(word));
+    assert.ok(result.definitions.includes(definition.envelope.id));
+    assert.deepEqual(result.scores, []);
+    release.resolve();
+    await internals.sessionRepairs.get(key);
+    assert.equal(workers.length, 2);
+    assert.ok((await read(service, "/words/" + wordId(word))).scores.length > 0);
+  } finally {
+    release.resolve();
+    await internals.sessionRepairs.get(key);
+    await service.prepareEvaluationShutdown();
+    await runtime.close();
+  }
 });
 
 test("completed reads survive worker death while a pinned replacement restores", async () => {
@@ -1141,7 +1334,7 @@ test("a public clear pins both configured slots until publication and then relea
   const configuredKey = before + "|" + service.options.selectedView;
   const alternatePath =
     "/words/" + wordId(word) + "?view=" + alternate.envelope.id;
-  assert.equal((await read(service, alternatePath)).snapshot, before);
+  assert.equal((await readLocal(service, alternatePath)).snapshot, before);
   const internals = service as any;
   assert.equal(internals.evaluationCache.size, 2);
   const entered = deferred();
@@ -1174,15 +1367,15 @@ test("a public clear pins both configured slots until publication and then relea
     assert.deepEqual([...internals.sessionUses], []);
     assert.deepEqual([...internals.inFlightPackages], [pending]);
     assert.deepEqual([...internals.sessionRepairs], []);
-    assert.equal((await read(service, "/manifest")).snapshot, before);
+    assert.equal((await readLocal(service, "/manifest")).snapshot, before);
     assert.equal(
-      (await read(service, "/words/" + wordId(word))).snapshot,
+      (await readLocal(service, "/words/" + wordId(word))).snapshot,
       before,
     );
-    const receipt = await read(service, "/receipts/" + clear.envelope.id);
+    const receipt = await readLocal(service, "/receipts/" + clear.envelope.id);
     assert.equal(receipt.snapshot, null);
     assert.deepEqual(receipt.reasons, ["index_lag", "evaluation_pending"]);
-    const busy = await service.fetch(request(alternatePath));
+    const busy = await service.fetchLocal(request(alternatePath));
     assert.equal(busy.status, 503);
     assert.equal(
       ((await busy.json()) as any).message,
@@ -1192,14 +1385,14 @@ test("a public clear pins both configured slots until publication and then relea
     gate.resolve();
     await service.flushMaterialization();
     assert.equal(
-      (await read(service, "/receipts/" + clear.envelope.id)).snapshot,
+      (await readLocal(service, "/receipts/" + clear.envelope.id)).snapshot,
       pending,
     );
     assert.deepEqual([...internals.inFlightPackages], []);
     assert.deepEqual([...internals.inFlightEvaluations], []);
     assert.deepEqual([...internals.sessionUses], []);
     assert.equal(internals.sessions.has(configuredKey), false);
-    assert.equal((await read(service, alternatePath)).snapshot, pending);
+    assert.equal((await readLocal(service, alternatePath)).snapshot, pending);
     assert.equal(internals.evaluationCache.has(configuredKey), false);
     assert.equal(internals.evaluationCache.size, 2);
     assert.equal(internals.sessions.size, 2);
@@ -1249,7 +1442,7 @@ test("a failed publication releases its configured protection for a retained alt
   assert.deepEqual([...internals.failedPackageEvaluations], [failedKey]);
   const pinned = "?snapshot=" + before;
   assert.equal(
-    (await read(service, "/words/" + wordId(word) + pinned)).snapshot,
+    (await readLocal(service, "/words/" + wordId(word) + pinned)).snapshot,
     before,
   );
   const alternatePath =
@@ -1261,7 +1454,7 @@ test("a failed publication releases its configured protection for a retained alt
     return session.rankWord(wordId(word));
   });
   try {
-    const busy = await service.fetch(request(alternatePath));
+    const busy = await service.fetchLocal(request(alternatePath));
     assert.equal(busy.status, 503);
     assert.equal(internals.sessions.get(failedKey), session);
     assert.equal(internals.sessionUses.get(failedKey), 1);
@@ -1269,7 +1462,7 @@ test("a failed publication releases its configured protection for a retained alt
     lease.resolve();
     await ranking;
   }
-  assert.equal((await read(service, alternatePath)).snapshot, before);
+  assert.equal((await readLocal(service, alternatePath)).snapshot, before);
   assert.equal(internals.evaluationCache.has(failedKey), false);
   assert.equal(internals.sessions.has(failedKey), false);
   assert.equal(internals.failedPackageEvaluations.size, 0);
@@ -1300,10 +1493,10 @@ test("a failed publication releases its configured protection for a retained alt
     await entered.promise;
     assert.equal(internals.failedPackageEvaluations.size, 0);
     assert.equal(internals.inFlightPackages.has(latest), true);
-    assert.equal((await service.fetch(request(alternatePath))).status, 503);
+    assert.equal((await service.fetchLocal(request(alternatePath))).status, 503);
     assert.equal(internals.evaluationCache.has(latestKey), true);
     assert.equal(
-      (await read(service, "/words/" + wordId(word) + pinned)).snapshot,
+      (await readLocal(service, "/words/" + wordId(word) + pinned)).snapshot,
       before,
     );
   } finally {
@@ -1311,7 +1504,7 @@ test("a failed publication releases its configured protection for a retained alt
     await rebuilding;
   }
   assert.equal(coordinator.state.materialized_snapshot, latest);
-  assert.equal((await read(service, "/receipts/" + previous)).snapshot, latest);
+  assert.equal((await readLocal(service, "/receipts/" + previous)).snapshot, latest);
   assert.equal(internals.failedPackageEvaluations.size, 0);
   assert.deepEqual([...internals.sessionUses], []);
   assert.equal(internals.evaluationCache.size, 2);
@@ -1344,9 +1537,9 @@ test("a rebuilt historical configured view does not protect an idle slot from th
   const latest = coordinator.state.snapshot!;
   const alternatePath =
     "/words/" + wordId(word) + "?view=" + alternate.envelope.id;
-  await read(service, alternatePath);
+  await readLocal(service, alternatePath);
   assert.equal(
-    (await read(service, "/words/" + wordId(word) + "?snapshot=" + before))
+    (await readLocal(service, "/words/" + wordId(word) + "?snapshot=" + before))
       .snapshot,
     before,
   );
@@ -1371,14 +1564,14 @@ test("a rebuilt historical configured view does not protect an idle slot from th
   );
   try {
     await entered.promise;
-    assert.equal((await service.fetch(request(alternatePath))).status, 503);
+    assert.equal((await service.fetchLocal(request(alternatePath))).status, 503);
     assert.equal(internals.sessions.get(historicalKey), session);
     assert.equal(internals.sessionUses.get(historicalKey), 1);
   } finally {
     gate.resolve();
     assert.equal((await reading).snapshot, before);
   }
-  assert.equal((await read(service, alternatePath)).snapshot, latest);
+  assert.equal((await readLocal(service, alternatePath)).snapshot, latest);
   assert.equal(
     internals.evaluationCache.has(latest + "|" + service.options.selectedView),
     true,
@@ -1426,9 +1619,9 @@ for (const runtime of [false, true]) {
     assert.equal(coordinator.state.position, position);
     const path = "/words/" + wordId(word);
     const alternatePath = path + "?view=" + alternate.envelope.id;
-    assert.equal((await read(service, alternatePath)).snapshot, latest);
+    assert.equal((await readLocal(service, alternatePath)).snapshot, latest);
     assert.equal(
-      (await read(service, path + "?snapshot=" + historical)).snapshot,
+      (await readLocal(service, path + "?snapshot=" + historical)).snapshot,
       historical,
     );
     const internals = service as any;
@@ -1452,17 +1645,17 @@ for (const runtime of [false, true]) {
       await gate.promise;
       return rank(...args);
     };
-    const reading = read(service, path + "?snapshot=" + historical);
+    const reading = readLocal(service, path + "?snapshot=" + historical);
     try {
       await entered.promise;
-      assert.equal((await service.fetch(request(alternatePath))).status, 503);
+      assert.equal((await service.fetchLocal(request(alternatePath))).status, 503);
       assert.equal(internals.sessionUses.get(historicalKey), 1);
       assert.equal(internals.sessions.get(historicalKey), session);
     } finally {
       gate.resolve();
       assert.equal((await reading).snapshot, historical);
     }
-    assert.equal((await read(service, alternatePath)).snapshot, latest);
+    assert.equal((await readLocal(service, alternatePath)).snapshot, latest);
     assert.equal(internals.evaluationCache.has(historicalKey), false);
     assert.equal(internals.evaluationCache.has(completedKey), true);
     assert.equal(internals.evaluationCache.size, 2);
@@ -1529,16 +1722,16 @@ for (const runtime of [false, true]) {
       const path = "/words/" + wordId(word);
       const alternatePath = path + "?view=" + alternate.envelope.id;
       assert.equal(
-        (await read(service, path + "?snapshot=" + historical)).snapshot,
+        (await readLocal(service, path + "?snapshot=" + historical)).snapshot,
         historical,
       );
-      assert.equal((await read(service, path)).snapshot, latest);
-      assert.equal((await read(service, alternatePath)).snapshot, latest);
+      assert.equal((await readLocal(service, path)).snapshot, latest);
+      assert.equal((await readLocal(service, alternatePath)).snapshot, latest);
       assert.equal(
-        (await read(service, path + "?snapshot=" + historical)).snapshot,
+        (await readLocal(service, path + "?snapshot=" + historical)).snapshot,
         historical,
       );
-      assert.equal((await read(service, alternatePath)).snapshot, latest);
+      assert.equal((await readLocal(service, alternatePath)).snapshot, latest);
       const internals = service as any;
       assert.equal(internals.completed.snapshot.snapshot, latest);
       assert.equal(
@@ -1671,7 +1864,7 @@ for (const runtime of [false, true]) {
         );
         const path = "/words/" + wordId(word);
         assert.equal(
-          (await read(service, path + "?snapshot=" + historical)).snapshot,
+          (await readLocal(service, path + "?snapshot=" + historical)).snapshot,
           historical,
         );
         assert.ok(revisionReads.includes(completed));
@@ -1683,7 +1876,7 @@ for (const runtime of [false, true]) {
         assert.deepEqual([...internals.inFlightEvaluations], []);
         assert.deepEqual([...internals.inFlightPackages], []);
         assert.deepEqual([...internals.sessionUses], []);
-        const response = await service.fetch(
+        const response = await service.fetchLocal(
           request(
             path + "?snapshot=" + completed + "&view=" + alternate.envelope.id,
           ),
@@ -1751,7 +1944,7 @@ test("an alternate reader keeps its lease while a write waits and releases it fo
   const before = coordinator.state.snapshot!;
   const alternatePath =
     "/words/" + wordId(word) + "?view=" + alternate.envelope.id;
-  await read(service, alternatePath);
+  await readLocal(service, alternatePath);
   const key = before + "|" + alternate.envelope.id;
   const internals = service as any;
   const session = internals.sessions.get(key);
@@ -1763,7 +1956,7 @@ test("an alternate reader keeps its lease while a write waits and releases it fo
     await gate.promise;
     return rank(...args);
   };
-  const reading = read(service, alternatePath);
+  const reading = readLocal(service, alternatePath);
   try {
     await entered.promise;
     const next = judgment(
@@ -1791,7 +1984,7 @@ test("an alternate reader keeps its lease while a write waits and releases it fo
       coordinator.state.snapshot,
     );
     assert.equal(
-      (await read(service, alternatePath)).snapshot,
+      (await readLocal(service, alternatePath)).snapshot,
       coordinator.state.snapshot,
     );
     assert.equal(internals.evaluationCache.size, 2);

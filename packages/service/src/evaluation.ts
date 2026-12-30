@@ -8,6 +8,8 @@ import type {
 
 type Result<T> = T | Promise<T>;
 
+export class EvaluationWorkerLost extends Error {}
+
 /** The host can run authenticated core sessions outside the request thread. */
 export interface EvaluationRuntime {
   create(options: EvaluationSessionOptions): Result<EvaluationBuilder>;
@@ -20,6 +22,7 @@ export interface EvaluationRuntime {
 export interface EvaluationSession {
   readonly state: Evaluation;
   isAvailable?(): boolean;
+  onLoss?(notify: () => void): void;
   rankWord(
     word: string,
     reviewers?: number,
