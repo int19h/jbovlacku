@@ -227,6 +227,9 @@ The card shows the status to every reader and shows the author the saved choice,
 `/recent` shows that log to a reader with no key and no downloaded package.
 The footer and an empty search link to it. A local package does not remove that empty-search link.
 A nonempty query does not add that link. The page shows at most 20 matches, dates use UTC, and retired rows stay hidden until the reader asks for them.
+Readers can combine the retired filter with `New words` and `Not yet reviewed by others`.
+The first filter uses this server's arrival order across languages and imports. The second uses valid judgments from other people in the site view.
+The address keeps the filter choices when a reader reloads the page or goes back.
 
 ## Keys, identities, and delivery
 

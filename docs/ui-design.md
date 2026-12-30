@@ -225,9 +225,8 @@ No official badge appears. No identity, key prompt, or general activity feed pre
 The page is `/recent`. The home page stays the search page.
 The main column uses the search width of 40rem.
 The heading, the introduction, the time note, and the delay note use the sentences in the frontend guide.
-The controls are the checkbox `Include retired results` and the button `Refresh`.
-The checkbox is off until the reader turns it on. The address is then `/recent?retired=1`.
-Back and Forward restore that choice.
+The controls are the checkboxes `Include retired results`, `New words`, and `Not yet reviewed by others`, and the button `Refresh`.
+The checkboxes start off. The address keeps the choices when the reader reloads or uses Back or Forward.
 Each row links the kind, the spelling, and the signing key.
 A claim row also links the rafsi.
 The seen time uses `YYYY-MM-DD HH:mm UTC`.

@@ -334,6 +334,35 @@ test("a backup straight after an offline load has no accepted snapshot and resto
   assert.equal(again.logical_inventory, saved.logical_inventory);
 });
 
+test("recent filters keep the first definition across imports and restore", async (context) => {
+  const { work, directory, open, writer } = await sourceDirectory(context);
+  const { service } = open();
+  const known = writer.define(author, "bajra", "A local definition of an imported word.", [], "gismu");
+  const first = writer.define(author, "jbovlackuarchive", "A new word.");
+  const second = writer.define(author, "jbovlackuarchive", "Another definition.");
+  for (const event of [known, first, second]) await writer.post(service, event);
+  await writer.post(service, writer.sign(curator, {
+    kind: "judgment.set", target: second.envelope.id, value: "bless",
+  }));
+  const filters = "/api/v1/recent?retired=1&new=1&unreviewed=1";
+  const reviewFilter = "/api/v1/recent?unreviewed=1";
+  const expected = await answers(service, [filters, reviewFilter]);
+  const ids = (page: unknown) =>
+    (page as { items: { event: string }[] }).items.map((row) => row.event);
+  assert.deepEqual(ids(expected[0]), [first.envelope.id]);
+  assert.deepEqual(ids(expected[1]), [first.envelope.id, known.envelope.id]);
+
+  const archive = join(work, "recent.backup");
+  const destination = join(work, "recent-restored");
+  await createBackup(directory, archive);
+  await restoreArchive(archive, destination);
+  const restored = open(destination);
+  assert.deepEqual(await answers(restored.service, [filters, reviewFilter]), expected);
+  const later = writer.define(author, "bajra", "A definition after restore.", [], "gismu");
+  await writer.post(restored.service, later);
+  assert.deepEqual(await answers(restored.service, [filters]), [expected[0]]);
+});
+
 test("an empty dictionary without a view, a policy or a ledger survives the round trip", async (context) => {
   const work = await scratch(context);
   await mkdir(join(work, "source"));

@@ -187,7 +187,12 @@ function renderItem(item: Item) {
 
 export async function recentPage(route: Route, context: RenderContext, _app: App) {
   const { main } = context;
-  const retired = route.params.get("retired") === "1";
+  const filters = [
+    ["retired", "Include retired results"],
+    ["new", "New words"],
+    ["unreviewed", "Not yet reviewed by others"],
+  ] as const;
+  const enabled = filters.filter(([name]) => route.params.get(name) === "1");
   context.title("Recent submissions");
   main.className = "surface-search";
   const above = el("div", { class: "meta", role: "status", "aria-live": "polite" });
@@ -203,7 +208,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
 
   const query = (after: string | null) => {
     const params = new URLSearchParams();
-    if (retired) params.set("retired", "1");
+    for (const [name] of enabled) params.set(name, "1");
     if (after) params.set("after", after);
     const text = params.toString();
     return text ? `?${text}` : "";
@@ -317,7 +322,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       }
       // Retired entries alone also give an empty list without the box.
       const none =
-        !retired &&
+        enabled.length === 0 &&
         (!append || !shown.size) &&
         !parsed.items.length &&
         parsed.next === null &&
@@ -356,12 +361,19 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       text: "Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.",
     }),
     el("p", { text: "New submissions can take time to appear." }),
+    el("p", { text: "This server uses its own history to find new words." }),
     el(
       "div",
       { style: "display:flex;flex-wrap:wrap;gap:12px;align-items:center" },
-      checkbox("Include retired results", retired, (on) => {
-        navigate(on ? "/recent?retired=1" : "/recent");
-      }),
+      ...filters.map(([name, label]) =>
+        checkbox(label, route.params.get(name) === "1", (on) => {
+          const params = new URLSearchParams(route.params);
+          if (on) params.set(name, "1");
+          else params.delete(name);
+          const query = params.toString();
+          navigate(query ? `/recent?${query}` : "/recent");
+        }),
+      ),
       button("Refresh", () => {
         void load(null, "replace");
       }),
