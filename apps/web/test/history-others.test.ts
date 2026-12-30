@@ -146,8 +146,12 @@ for (const depth of [1, 2]) {
       expect(attempt.parents).toEqual([acceptance.id]);
       expect(attempt.failure).toContain("Finish loading history from your earlier key");
     }
+    if (depth === 2) {
+      await notice.getByRole("button", { name: "Stop" }).click();
+      await expect(notice).toContainText("You stopped the history load.");
+    }
     release();
-    await expect(notice).toContainText("The test server stopped answering.");
+    if (depth === 1) await expect(notice).toContainText("The test server stopped answering.");
     await expect(notice.getByRole("button", { name: "Retry" })).toBeVisible();
     stop = false;
     await page.reload();

@@ -439,15 +439,14 @@ export async function handoverPage(
   };
   const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
     const { peers } = configuredPeers(app);
-    const { history, knowledge, fetched, homeFailure } = await readLifecycleHistory(
+    const { history, knowledge, fetched, stopped } = await readLifecycleHistory(
       app.store, old.identity, peers, app.offlineSigning.value ? null : app.own.load.bind(app.own), signal, progress,
     );
     let existingTransfer: Gathered["existingTransfer"] = null;
     let compromised: string | null = null;
-    let blocked = homeFailure ?? null;
-    for (const k of knowledge)
-      if (scanIncomplete(k))
-        blocked ??= `${k.peer.label}: ${k.status}. The ordinary handover needs a complete scan of every configured peer.`;
+    let blocked = stopped
+      ? `${stopped.peer.label}: ${stopped.status}. The ordinary handover needs a complete scan of every configured peer.`
+      : null;
     if (!history.complete)
       blocked ??=
         'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.';
@@ -510,8 +509,9 @@ export async function handoverPage(
         app.store, existingTransfer.successor, peers, app.own.load.bind(app.own), signal, progress,
       );
       const successorHistory = successor.history;
-      const stopped = [...knowledge, ...successor.knowledge].find((k) => k.outcome !== "complete");
-      const cause = stopped ? `${stopped.peer.label}: ${stopped.status}` : successor.homeFailure;
+      const failed = stopped ?? successor.stopped ??
+        [...knowledge, ...successor.knowledge].find((peer) => unanswered(peer));
+      const cause = failed && `${failed.peer.label}: ${failed.status}`;
       if (!peers.length || cause)
         recoveryBlocked = `${cause ? cause + ". " : ""}Recovery needs a complete answer from every configured peer. An unanswered or incomplete peer blocks it.`;
       if (transferIds.size !== 1)

@@ -108,7 +108,7 @@ export async function readLifecycleHistory(
   const resume = order.findIndex((peer) => historyPeer(peer) === pending?.peer);
   if (resume > 0) order.unshift(...order.splice(resume, 1));
   const knowledge = new Map<Peer, PeerKnowledge>();
-  let homeFailure: string | undefined;
+  let stopped: PeerKnowledge | undefined;
   for (const peer of order) {
     let answered = false;
     let changed = false;
@@ -142,7 +142,7 @@ export async function readLifecycleHistory(
         (error instanceof RequestError || error instanceof TransportError);
       result.outcome = unanswered ? "unreachable" : "partial";
       result.status = unanswered ? cause : `incomplete: ${cause}`;
-      if (readHome && atHome) homeFailure = result.status;
+      if (!unanswered || (readHome && atHome)) stopped ??= result;
     } finally {
       if (changed && !(atHome && readHome)) store.onOwnBranchSaved?.(identity);
     }
@@ -150,7 +150,7 @@ export async function readLifecycleHistory(
   }
   const history = await loadOwnHistory(store, identity, { offline: true, signal });
   return {
-    history, homeFailure, knowledge: peers.map((peer) => knowledge.get(peer)!),
+    history, stopped, knowledge: peers.map((peer) => knowledge.get(peer)!),
     fetched: history.events.size - before.events.size,
   };
 }

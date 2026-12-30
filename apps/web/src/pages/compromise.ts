@@ -623,12 +623,12 @@ export async function compromisePage(
   const gather = (identity: string) => checkHistory(async (signal, progress) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const { history: current, knowledge, homeFailure } = await readLifecycleHistory(
+    const { history: current, knowledge, stopped } = await readLifecycleHistory(
       app.store, identity, offline ? [] : peers, offline ? null : app.own.load.bind(app.own), signal, progress,
     );
-    const stopped = knowledge.find((peer) => peer.outcome !== "complete");
-    if (stopped || homeFailure)
-      throw new Error(`${stopped ? stopped.peer.label + ": " + stopped.status : homeFailure}. A compromise notice needs a complete scan of every configured peer.`);
+    const failed = stopped ?? knowledge.find((peer) => peer.outcome !== "complete");
+    if (failed)
+      throw new Error(`${failed.peer.label}: ${failed.status}. A compromise notice needs a complete scan of every configured peer.`);
     if (!current.complete) throw new Error(MISSING_HISTORY);
     const heads = current.storedHeads;
     return {
