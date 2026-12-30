@@ -97,6 +97,9 @@ for (const kind of ["word", "search", "definition"] as const)
         "is a book containing work",
       );
     await expect(page.locator("main .score:not(.unavailable)")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /^(Retry reading|Use the site view)$/ }),
+    ).toHaveCount(0);
     await notice
       .getByRole("button", { name: "Back to the server's view" })
       .click();

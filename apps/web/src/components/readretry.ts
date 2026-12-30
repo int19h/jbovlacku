@@ -27,6 +27,7 @@ export function appendReadRetry(
   context: RenderContext,
   announce: (message: string) => void,
 ): boolean {
+  if (error instanceof RequestError && error.unofferedView) return true;
   const attempt = context.readRetryAttempt ?? 0;
   if (attempt > 0) {
     const message = `Still unavailable after retry ${attempt}.`;

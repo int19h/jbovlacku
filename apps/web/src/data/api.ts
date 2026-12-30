@@ -60,6 +60,12 @@ export class RequestError extends Error {
   ) {
     super(message);
   }
+  get unofferedView(): string | null {
+    return this.code === "resource_unavailable" &&
+      this.field === "view" && eventId(this.event)
+      ? this.event
+      : null;
+  }
 }
 /** A network or timeout failure where the request outcome is unknown. */
 export class TransportError extends Error {
@@ -250,7 +256,8 @@ function objectBytesWithDeadline(path: string, limit: number, options: RequestOp
   return readResponse(path, limit, options).catch((error: unknown) => {
     const expired = error instanceof RequestError && error.code === "snapshot_expired";
     if (expired ||
-        (error instanceof RequestError && error.code === "resource_unavailable") ||
+        (error instanceof RequestError &&
+          error.code === "resource_unavailable" && !error.unofferedView) ||
         (error instanceof TransportError && error.kind === "timeout")) {
       const snapshot =
         options.readSnapshot === undefined && (!options.method || options.method === "GET")
@@ -346,12 +353,9 @@ async function readResponse(
       event,
       field,
     );
-    if (
-      code === "resource_unavailable" && field === "view" &&
-      eventId(event) && localPeer(peer)
-    )
+    if (error.unofferedView && localPeer(peer))
       serverReadEvents.dispatchEvent(
-        new CustomEvent("unoffered-view", { detail: event }),
+        new CustomEvent("unoffered-view", { detail: error.unofferedView }),
       );
     if (code === "starting" && localPeer(peer) &&
         (!options.method || options.method === "GET"))
