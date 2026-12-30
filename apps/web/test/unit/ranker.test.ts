@@ -1770,3 +1770,31 @@ for (const change of ["identity", "choices"]) {
     assert.notEqual(ranking.overlay, overlayDigest(worker.messages[0]!.overlay));
   });
 }
+
+for (const groupedFirst of [true, false]) {
+  test(`plain and grouped reads do not share a running or timed out job, grouped first = ${groupedFirst}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const started = gate();
+    const slow = new FakeWorker(() => { started.release(); return null; });
+    const next = new FakeWorker();
+    const ranker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: null },
+      async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+      () => slow.terminated ? next : slow,
+    );
+    const read = (withSpelling: boolean) => ranker.rank(word("1"), {
+      ...makeWordResponse(hash("a")), withSpelling,
+    });
+    const first = assert.rejects(read(groupedFirst), /took too long/);
+    await started.wait;
+    const second = read(!groupedFirst);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(60_000);
+    await first;
+    assert.equal((await second).scores.length, 1);
+    await assert.rejects(read(groupedFirst), /took too long/);
+    await read(!groupedFirst);
+    assert.equal(next.messages.length, 1);
+  });
+}

@@ -4,6 +4,7 @@
  */
 import { describeProfile } from "../model/profiles.ts";
 import {
+  type VirtualDescriptor,
   STATE_EXPORT_VERSION,
   canonicalize,
   canonicalizeStorageWrapper,
@@ -925,7 +926,81 @@ function statusAccountFields(value: Record<string, unknown>): boolean {
       return false;
   }
 }
-export function validateWord(value: unknown, id: string): WordResponse {
+function checkScore(score: unknown, invalid: () => Error) {
+  if (
+    !isObject(score) ||
+    typeof score.target !== "string" ||
+    !interval(score.support) ||
+    !interval(score.opposition) ||
+    !interval(score.net) ||
+    !Number.isSafeInteger(score.direct_reviewers) ||
+    !["active", "deprecated", "conflicted", "unavailable"].includes(
+      String(score.status),
+    )
+  )
+    throw invalid();
+  if (score.reviewers !== undefined) {
+    if (
+      !Array.isArray(score.reviewers) ||
+      score.reviewers.length > 64 ||
+      typeof score.reviewers_complete !== "boolean" ||
+      !score.reviewers.every(
+        (r) =>
+          isObject(r) &&
+          identityId(r.identity) &&
+          (r.verdict === "bless" || r.verdict === "curse") &&
+          (r.weight === null || interval(r.weight)) &&
+          (r.root === null || rational(r.root)) &&
+          typeof r.blocked === "boolean" &&
+          Array.isArray(r.incoming) &&
+          r.incoming.every(identityId) &&
+          Number.isSafeInteger(r.incoming_count) &&
+          typeof r.incoming_complete === "boolean" &&
+          typeof r.multiple_routes === "boolean",
+      )
+    )
+      throw invalid();
+  }
+}
+
+export interface ExactConversion {
+  snapshot: string;
+  view: string;
+  id: string;
+  descriptor: VirtualDescriptor;
+  base_body: string;
+  status: { eligibility: "eligible" | "inactive" | "unavailable"; reasons: string[] };
+  calculation: WordResponse["calculation"];
+  score: WordResponse["scores"][number] | null;
+  ranking_failure?: string;
+}
+
+export async function getConversion(
+  id: string, descriptor: VirtualDescriptor, signal: AbortSignal, snapshot?: string,
+) {
+  const query = new URLSearchParams({ ...descriptor });
+  const view = preferredView;
+  if (view) query.set("view", view);
+  if (snapshot) query.set("snapshot", snapshot);
+  const result = await api<ExactConversion>(
+    `/virtual-definitions/${encodeURIComponent(id)}?${query}`, { signal },
+  );
+  const invalid = () => new Error("The server returned an invalid conversion response.");
+  if (result.id !== id || !hashId(result.snapshot) || !eventId(result.view) ||
+      (view && result.view !== view) || (snapshot && result.snapshot !== snapshot) ||
+      result.descriptor.base !== descriptor.base || result.descriptor.conversion !== descriptor.conversion ||
+      result.descriptor.rule !== descriptor.rule || !hashId(result.base_body))
+    throw invalid();
+  if (result.score) {
+    checkScore(result.score, invalid);
+    if (result.score.target !== id) throw invalid();
+    if (!result.calculation || !describeProfile(result.calculation.algorithm).known)
+      result.score = null;
+  }
+  return result;
+}
+
+export function validateWord(value: unknown, id: string, withSpelling = false): WordResponse {
   const invalid = () =>
     new Error("The server returned an invalid word response.");
   if (
@@ -970,44 +1045,15 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
     previous = status.event;
   }
-  for (const score of value.scores) {
-    if (
-      !isObject(score) ||
-      typeof score.target !== "string" ||
-      !interval(score.support) ||
-      !interval(score.opposition) ||
-      !interval(score.net) ||
-      !Number.isSafeInteger(score.direct_reviewers) ||
-      !["active", "deprecated", "conflicted", "unavailable"].includes(
-        String(score.status),
-      )
-    )
+  const virtuals = new Set<string>();
+  if (withSpelling) {
+    if (!Array.isArray(value.virtuals) || !Array.isArray(value.virtual_statuses))
       throw invalid();
-    if (score.reviewers !== undefined) {
-      if (
-        !Array.isArray(score.reviewers) ||
-        score.reviewers.length > 64 ||
-        typeof score.reviewers_complete !== "boolean" ||
-        !score.reviewers.every(
-          (r) =>
-            isObject(r) &&
-            identityId(r.identity) &&
-            (r.verdict === "bless" || r.verdict === "curse") &&
-            (r.weight === null || interval(r.weight)) &&
-            (r.root === null || rational(r.root)) &&
-            typeof r.blocked === "boolean" &&
-            Array.isArray(r.incoming) &&
-            r.incoming.every(identityId) &&
-            Number.isSafeInteger(r.incoming_count) &&
-            typeof r.incoming_complete === "boolean" &&
-            typeof r.multiple_routes === "boolean",
-        )
-      )
-        throw invalid();
-    }
+    for (const reference of value.virtuals) virtuals.add(reference.id);
   }
+  for (const score of value.scores) checkScore(score, invalid);
   for (const layer of value.layers)
-    if (!Array.isArray(layer) || !layer.every(eventId)) throw invalid();
+    if (!Array.isArray(layer) || !layer.every((id) => eventId(id) || virtuals.has(id))) throw invalid();
   for (const assignment of value.assignments)
     if (
       !isObject(assignment) ||
@@ -1018,6 +1064,7 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
   void id;
   const word = value as unknown as WordResponse;
+  if (withSpelling) word.withSpelling = true;
   // A calculation profile this client does not know gives no scores and no
   // order. The name stays visible, and nothing substitutes another calculation.
   if (word.calculation && !describeProfile(word.calculation.algorithm).known)
@@ -1066,6 +1113,7 @@ export function getWord(
     snapshot?: string;
     view?: string | null;
     fresh?: boolean;
+    spelling?: string;
     reviewers?: boolean;
     inputs?: boolean;
   } = {},
@@ -1082,6 +1130,7 @@ export function getWord(
   const query = new URLSearchParams();
   if (snapshot) query.set("snapshot", snapshot);
   if (view) query.set("view", view);
+  if (options.spelling) query.set("spelling", options.spelling);
   if (options.reviewers) query.set("reviewers", "1");
   if (withInputs) query.set("inputs", "1");
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
@@ -1098,7 +1147,7 @@ export function getWord(
         limit,
       );
     })().then((value) => {
-      const word = validateWord(value, id);
+      const word = validateWord(value, id, query.has("spelling"));
       // A pinned read must answer for that pin. Otherwise its evidence
       // links would name another snapshot or view.
       if (
