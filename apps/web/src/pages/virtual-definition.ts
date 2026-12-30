@@ -80,11 +80,11 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       return unavailable(status.reasons.includes("conflicted")
         ? "The status of the base definition is in conflict."
         : status.reasons.includes("not_selected") ? "This view did not select the base definition."
-        : "This conversion is unavailable in this view.");
+        : "This conversion is unavailable in this view and snapshot.");
     if (source.envelope.header.action.kind !== "definition.publish" ||
         source.envelope.header.content?.hash !== exact.base_body ||
         virtualDefinitionId(descriptor) !== id)
-      return unavailable("This link does not identify a valid place conversion.");
+      return unavailable("The browser could not verify this conversion.");
 
     const content = convertDefinition<ConvertedContent>(source.body, conversion);
     const key = wordId(content.word);
@@ -122,7 +122,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       const word = await getWord(key, { spelling, snapshot, view, inputs: true, signal });
       if (!context.live()) return;
       if (!word.virtuals?.some((v) => v.id === id)) {
-        noRank = "Personal scores are unavailable for this spelling.";
+        noRank = "Personal scores are unavailable for this conversion in this view and snapshot.";
         updateDefinitionScore(block, { score: null, unavailable: true, calculation: null });
         block.after(p(noRank, "small"));
         return;
@@ -143,9 +143,9 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
   } catch (error) {
     if (!context.live()) return;
     if (error instanceof RequestError && error.status === 404)
-      return unavailable("The base definition is missing from this snapshot.");
+      return unavailable("This conversion is not in this snapshot.");
     if (error instanceof RequestError && error.status === 422)
-      return unavailable("This record cannot supply that conversion.");
+      return unavailable("This conversion is not available for this record and view.");
     unavailable(`We could not read this conversion. ${describe(error)}`);
     main.append(button("Try again", retry));
   }
