@@ -86,8 +86,6 @@ export interface Suggestion {
     seed: number | null;
   };
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
-  log?: Record<string, unknown>;
-  log_json?: string;
 }
 export interface AssistanceRecord {
   id: string;
@@ -97,8 +95,6 @@ export interface AssistanceRecord {
   fingerprint: string;
   requested: Current;
   result: Suggestion | null;
-  /** Legacy object logs migrate before the draft is cloned or saved. */
-  log: Record<string, unknown> | null;
   log_json?: string;
   log_id?: string;
   error: string | null;
@@ -252,8 +248,8 @@ export function validateSuggestion(
   value: unknown,
   operation: Operation,
   revision: string,
-): Suggestion {
-  const s = value as Suggestion;
+) {
+  const s = value as Suggestion & { log?: Record<string, unknown> };
   if (
     !s ||
     s.operation !== operation ||
@@ -317,7 +313,7 @@ export function validateSuggestion(
   // Provider metadata can exceed the browser's structured-clone nesting limit.
   // Keep it as JSON text before cloning the ordinary proposal fields.
   return {
-    ...structuredClone({
+    result: structuredClone({
       operation: s.operation,
       draft_revision: s.draft_revision,
       proposals: s.proposals,
@@ -670,10 +666,6 @@ function replaceSourceAiNotes(
   row: GismuRowState,
   notes: RichText,
 ): Set<number> {
-  if (!row.aiNoteGroup)
-    throw new Error(
-      "Identify the earlier AI notes or choose No earlier AI notes before accepting this source.",
-    );
   // Direct edits that bypass the ordinary editor also become authored text.
   const before = sourceNotes(row);
   editSourceNotes(row, before);
@@ -783,15 +775,6 @@ export function applySource(
     row.sourceReview = row.sourceReview?.filter((mark) =>
       sourceReviewMatches(row, mark),
     );
-  // Keep legacy editor summaries in sync without deriving note ownership from prefixes.
-  const paragraphValue = (label: string) =>
-    source.notes.find(
-      (paragraph) =>
-        typeof paragraph[0] === "string" &&
-        paragraph[0].startsWith(`${label}: `),
-    )?.[0] as string | undefined;
-  row.sense = paragraphValue("Sense")?.slice(7) ?? "";
-  row.note = paragraphValue("Note")?.slice(6) ?? "";
   row.notesStale = false;
   if (!row.wordIpaNullOriginal) delete old.wordIpaNullOriginal;
   Object.assign(old, row);
@@ -855,20 +838,11 @@ export function restorePatches(draft: Draft, record: AssistanceRecord): number {
       restored: (string | number)[][];
     }
   >();
-  const patches =
-    record.patches ??
-    Object.keys(record.after ?? {}).map((k) => ({
-      path: [k],
-      before: (record.before as Record<string, unknown>)[k],
-      after: (record.after as Record<string, unknown>)[k],
-    }));
-  for (const patch of patches) {
+  for (const patch of record.patches!) {
     let path = patch.path;
     let sourceUndo: ReturnType<typeof sourceUndos.get>;
     if (path[0] === "gismu" && path[1] === "rows" && path.length > 2) {
-      const sourceId =
-        record.after?.gismu?.rows[Number(path[2])]?.id ??
-        (record.key.startsWith("source-") ? record.key.slice(7) : undefined);
+      const sourceId = record.after?.gismu?.rows[Number(path[2])]?.id;
       if (sourceId) {
         const index =
           draft.gismu?.rows.findIndex((row) => row.id === sourceId) ?? -1;
@@ -1042,32 +1016,6 @@ export function mappingKind(explanation: RichText): string | null {
 export type Mapping = NonNullable<
   Current["frame"]
 >["places"][number]["derivation"][number];
-/** Older partial records used a key without the exact definition. */
-export function mappingRecordMatches(
-  record: AssistanceRecord,
-  key: string,
-  legacyKey: string,
-  mapping: Mapping,
-): boolean {
-  if (record.key === key) return true;
-  if (record.key !== legacyKey) return false;
-  for (const patch of record.patches ?? []) {
-    if (patch.path.at(-1) !== "derivations" || !Array.isArray(patch.after))
-      continue;
-    const before = Array.isArray(patch.before) ? patch.before : [];
-    for (const added of patch.after) {
-      if (before.some((old) => semanticKey(old) === semanticKey(added)))
-        continue;
-      if (
-        added.word === mapping.word.spelling &&
-        added.place === mapping.place &&
-        added.definition === mapping.definition
-      )
-        return true;
-    }
-  }
-  return false;
-}
 /** A rejected partial proposal leaves the complete author draft untouched. */
 export function applyMapping(draft: Draft, index: number, derivation: Mapping) {
   const baseline = assistanceProblems(draft);
@@ -1083,54 +1031,9 @@ export function applyMapping(draft: Draft, index: number, derivation: Mapping) {
   checkAssistanceDraft(candidate, baseline);
   draft.places = candidate.places;
 }
-/** Older mapping records copied the parent result and complete log. */
-function shareLegacyMappingLogs(records: AssistanceRecord[]) {
-  for (const record of records) {
-    const parentKey = record.key.split(":mapping:")[0];
-    if (parentKey === record.key || record.log_id || !record.result) continue;
-    const revision = record.result.draft_revision;
-    const parent = records.find(
-      (other) =>
-        other.key === parentKey && other.result?.draft_revision === revision,
-    );
-    if (!parent) continue;
-    record.log_id = parent.id;
-    record.log = null;
-    delete record.log_json;
-    record.result = null;
-  }
-}
-/** Store raw metadata once as text. Native clones then see a shallow graph. */
-function compactRecordLog(record: AssistanceRecord) {
-  const raw = record.result?.log ?? record.log;
-  const encoded =
-    record.result?.log_json ??
-    record.log_json ??
-    (raw ? compactJson(raw) : undefined);
-  if (encoded !== undefined) record.log_json = encoded;
-  record.log = null;
-  if (record.result) {
-    delete record.result.log;
-    delete record.result.log_json;
-  }
-}
-/** Migrate old logs before any native structured clone traverses them. */
-export function cloneAssistance(ai: AssistanceData): AssistanceData {
-  const copy = {
-    ...ai,
-    records: ai.records.map((record) => ({
-      ...record,
-      result: record.result ? { ...record.result } : null,
-    })),
-  };
-  shareLegacyMappingLogs(copy.records);
-  for (const record of copy.records) compactRecordLog(record);
-  return structuredClone(copy);
-}
 /** Retain one recent run and one accepted Undo for each action. */
 export function retainAssistance(draft: Draft) {
   if (!draft.ai) return;
-  shareLegacyMappingLogs(draft.ai.records);
   const latest = new Map<string, AssistanceRecord>();
   const accepted = new Map<string, AssistanceRecord>();
   const sourceKeys = new Set(
@@ -1155,11 +1058,9 @@ export function retainAssistance(draft: Draft) {
     }
   }
   draft.ai.records = draft.ai.records.filter((r) => retained.has(r));
-  for (const record of draft.ai.records) compactRecordLog(record);
 }
 export function storeAssistanceRecord(draft: Draft, record: AssistanceRecord) {
   draft.ai ??= { records: [] };
-  compactRecordLog(record);
   draft.ai.records.push(record);
   retainAssistance(draft);
 }
@@ -1174,10 +1075,6 @@ export function assistanceLog(
 ): Record<string, unknown> {
   if (record.log_json !== undefined)
     return JSON.parse(record.log_json) as Record<string, unknown>;
-  if (record.log) return record.log;
-  if (record.result?.log_json !== undefined)
-    return JSON.parse(record.result.log_json) as Record<string, unknown>;
-  if (record.result?.log) return record.result.log;
   const parent = draft?.ai?.records.find((r) => r.id === record.log_id);
   return parent ? assistanceLog(parent) : {};
 }
@@ -1189,7 +1086,7 @@ export function assistanceLogJson(
   if (record.log_json !== undefined) return record.log_json;
   const parent = draft?.ai?.records.find((r) => r.id === record.log_id);
   if (parent) return assistanceLogJson(parent);
-  return compactJson(assistanceLog(record));
+  return "{}";
 }
 export type LogRow = {
   kind: "heading" | "text" | "code" | "link";
@@ -1235,15 +1132,13 @@ export function assistanceLogRows(
   for (const file of Array.isArray(log.prompt_files) ? log.prompt_files : []) {
     if (
       typeof file === "string" &&
-      /^[a-zA-Z0-9_./-]+$/.test(file) &&
+      /^\/api\/v1\/assist\/prompts\/[a-zA-Z0-9_./-]+$/.test(file) &&
       !file.includes("..")
     )
       rows.push({
         kind: "link",
         text: file,
-        href: file.startsWith("/api/v1/assist/prompts/")
-          ? file
-          : `https://github.com/int19h/jbovlacku/blob/main/${file.startsWith("prompts/") ? "" : "prompts/"}${file}`,
+        href: file,
       });
   }
   text(

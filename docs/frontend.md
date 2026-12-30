@@ -1525,10 +1525,7 @@ An author edit to an AI paragraph removes that paragraph from the group, so late
 An unrelated edit preserves ownership of identical AI paragraphs when their copy count stays unchanged.
 Adding or removing identical copies makes their ownership ambiguous, so the app treats those paragraphs as authored text.
 
-If group information is absent, the preview requires the author to identify the earlier AI paragraphs or choose “No earlier AI notes”.
-Acceptance waits for that choice. The app never infers paragraph ownership from a `Sense: ` or `Note: ` prefix.
-The choice establishes private group information for this draft. Group information and review marks never enter signed records or assistance requests and responses.
-That private choice alone never marks a suggestion stale. Row comparisons use current values after a weight preset change.
+Group information and review marks stay in the draft. Row comparisons use current values after a weight preset change.
 
 The From field reads a recognized kind prefix from the derivation explanation after reload.
 A human explanation without such a prefix shows no kind label. The app never infers a kind from its prose.

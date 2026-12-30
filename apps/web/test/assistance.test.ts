@@ -37,7 +37,7 @@ const log = {
   reasoning_effort: "medium",
   provider: "Mock provider",
   prompt_version: "test-v1",
-  prompt_files: ["type.task.txt"],
+  prompt_files: ["/api/v1/assist/prompts/type.task.txt"],
   started_at: "2026-10-22T12:00:00Z",
   duration_ms: 25,
   answers: 2,
@@ -548,7 +548,7 @@ test("consent precedes sending, suggestions need acceptance, and private logs ex
   );
   expect(await logDialog.locator("img,script").count()).toBe(0);
   await expect(
-    logDialog.getByRole("link", { name: "type.task.txt" }),
+    logDialog.getByRole("link", { name: "/api/v1/assist/prompts/type.task.txt" }),
   ).toHaveAttribute("href", /prompts\/type.task.txt/);
   const mdDownload = page.waitForEvent("download");
   await logDialog.getByRole("button", { name: "Export as Markdown" }).click();
@@ -1039,6 +1039,7 @@ test("source requests cover each language and retain empty rows, pronunciation, 
         preset: null,
         rows: [
           {
+            id: "english",
             language: "en",
             name: "English",
             word: "",
@@ -1047,6 +1048,7 @@ test("source requests cover each language and retain empty rows, pronunciation, 
             weight: { numerator: "1", denominator: "1" },
           },
           {
+            id: "japanese",
             language: "ja",
             name: "Japanese",
             word: "",
@@ -1122,16 +1124,19 @@ test("source requests cover each language and retain empty rows, pronunciation, 
     .getByRole("button", { name: "Undo Suggest source for Japanese" })
     .click();
   expect((await stored(page)).gismu.rows[0].word).toBe("book");
-  expect((await stored(page)).gismu.rows[0].note).toBe(
-    "The whole word is the stem.\nA second note line is kept.",
-  );
+  const englishNotes = [
+    ["Sense: written work"],
+    ["Note: The whole word is the stem.\nA second note line is kept."],
+  ];
+  const source = (await stored(page)).gismu.rows[0];
+  expect(source.notes).toEqual(englishNotes);
+  expect(source).not.toHaveProperty("sense");
+  expect(source).not.toHaveProperty("note");
   const exported = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export draft", exact: true }).click();
   const file = await exported;
   const savedExport = JSON.parse(await readFile((await file.path())!, "utf8"));
-  expect(savedExport.gismu.rows[0].note).toBe(
-    "The whole word is the stem.\nA second note line is kept.",
-  );
+  expect(savedExport.gismu.rows[0].notes).toEqual(englishNotes);
 });
 
 test("browser requests reach the Node service and a mocked provider with a correction", async ({
@@ -1793,8 +1798,9 @@ test("source preview preserves omitted values and replaces only the tracked AI n
   await page
     .getByRole("button", { name: "Suggest again", exact: true })
     .click();
-  const next = await sourceSuggestion(page, false);
-  await next.getByRole("button", { name: "Use this", exact: true }).click();
+  await sourceSuggestion(page, false);
+  await page.reload();
+  await panel.getByRole("button", { name: "Use this", exact: true }).click();
   await expectRichText(
     page.getByLabel("Source notes for English", { exact: true }),
     "Authored first\n\nSense: edited by author\n\nAuthored last",
@@ -1900,55 +1906,6 @@ test("a reordered unchanged source applies to its stable private row after compa
     ["other-source", "unchanged"],
     ["source-review-row", "book"],
   ]);
-});
-
-test("legacy source notes require an explicit earlier AI group choice", async ({
-  page,
-}) => {
-  await mockAssistant(page, {
-    sourceEdits: [{ notes: [["Note: replacement"]] }],
-  });
-  await sourceDraft(page, {
-    notes: [["Sense: authored prefix"], ["Note: old AI"]],
-  });
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const value = (await store.get("drafts", "current")) as any;
-    delete value.gismu.rows[0].aiNoteGroup;
-    await store.put("drafts", "current", value);
-  });
-  await page.reload();
-  const panel = await sourceSuggestion(page);
-  await expect(
-    panel.getByRole("button", { name: "Use this", exact: true }),
-  ).toBeDisabled();
-  await panel
-    .getByRole("checkbox", {
-      name: "Earlier AI paragraph 2: Note: old AI",
-      exact: true,
-    })
-    .check();
-  await panel
-    .getByRole("button", {
-      name: "Use the selected earlier AI notes",
-      exact: true,
-    })
-    .click();
-  await expect(
-    panel.getByRole("checkbox", {
-      name: "I reviewed the newer fields and want to replace them",
-      exact: true,
-    }),
-  ).toHaveCount(0);
-  await expect(panel).not.toContainText(
-    "The draft changed while this suggestion was made.",
-  );
-  await panel.getByRole("button", { name: "Use this", exact: true }).click();
-  await expectRichText(
-    page.getByLabel("Source notes for English", { exact: true }),
-    "Sense: authored prefix\n\nNote: replacement",
-  );
 });
 
 test("a changed suggested word reviews retained identical values and original IPA input through reload and undo", async ({
@@ -2113,9 +2070,8 @@ test("operator-disabled assistance hides saved AI decorations and preserves acce
         seed: null,
       },
       usage: null,
-      log,
     },
-    log,
+    log_json: JSON.stringify(log),
     error: null,
     state: "accepted",
     patches: [],
@@ -2147,8 +2103,12 @@ test("operator-disabled assistance hides saved AI decorations and preserves acce
           word_ipa: "bʊk",
           stem: "book",
           ipa: "bʊk",
-          sense: "written work",
-          note: "Accepted source note.",
+          id: "english",
+          notes: [["Sense: written work"], ["Note: Accepted source note."]],
+          aiNoteGroup: [
+            { index: 0, paragraph: ["Sense: written work"] },
+            { index: 1, paragraph: ["Note: Accepted source note."] },
+          ],
         },
       ],
       candidates: "source-letters",
@@ -2164,7 +2124,7 @@ test("operator-disabled assistance hides saved AI decorations and preserves acce
         accepted("places-glosses", "places-glosses", [
           { path: "/frame", value: places },
         ]),
-        accepted("source-0-eng", "gismu-sources", [
+        accepted("source-english", "gismu-sources", [
           { path: "/formation/sources", value: [] },
         ]),
       ],
@@ -2473,6 +2433,7 @@ test("source assistance sends the edited pronunciation without inventing missing
         preset: null,
         rows: [
           {
+            id: "english",
             language: "en",
             name: "English",
             word: "book",
@@ -2481,6 +2442,7 @@ test("source assistance sends the edited pronunciation without inventing missing
             ipa: "stem pronunciation",
             word_ipa: null,
             notes: [["Stem: a note cannot invent the missing stem"]],
+            aiNoteGroup: [],
           },
         ],
         candidates: "source-letters",
@@ -2834,7 +2796,7 @@ test("failed log Markdown matches the dialog and preserves string requests and c
   expect(markdown).toContain(
     "````text\nSystem prompt\n```\nA literal fence.\n````",
   );
-  expect(markdown).toContain("[type.task.txt]");
+  expect(markdown).toContain("[/api/v1/assist/prompts/type.task.txt]");
   expect(markdown).toContain("never published");
 });
 
@@ -2897,7 +2859,7 @@ test("an accepted partial mapping keeps Undo and one log after the panel is dism
   const data = await stored(page);
   const mapping = data.ai.records.find((r: any) => r.key.includes(":mapping:"));
   expect(mapping.result).toBeNull();
-  expect(mapping.log).toBeNull();
+  expect(mapping.log).toBeUndefined();
   expect(mapping.log_json).toBeUndefined();
   expect(mapping.log_id).toBe(
     data.ai.records.find((r: any) => r.key === "places-glosses").id,
@@ -2948,7 +2910,7 @@ test("completed deep logs survive acceptance, reload, and both log exports", asy
   });
   expect(persisted).toEqual([
     {
-      log: null,
+      log: undefined,
       jsonType: "string",
       nestedLog: undefined,
       nestedJson: undefined,
@@ -2988,60 +2950,6 @@ test("completed deep logs survive acceptance, reload, and both log exports", asy
   expect(depth(exported.exchanges[0].attempts[0].tool_calls[0].unknown)).toBe(
     10000,
   );
-});
-
-test("a saved draft converts legacy deep logs before the next storage clone", async ({
-  page,
-}) => {
-  await page.goto("/search");
-  const outcome = await page.evaluate(async () => {
-    const { newDraft } = await import(String("/src/model/draft.ts"));
-    const { DraftSaver, loadDraft } = await import(String("/src/pages/wizard/common.ts"));
-    const legacy: any = newDraft();
-    legacy.ai = {
-      records: [
-        {
-          id: "old-log",
-          key: "definition",
-          label: "Definition",
-          operation: "definition",
-          fingerprint: "old",
-          requested: {},
-          result: null,
-          log: JSON.parse(
-            `{"unknown":${"[".repeat(10000)}"old leaf"${"]".repeat(10000)}}`,
-          ),
-          error: null,
-          state: "done",
-        },
-      ],
-    };
-    let storedType: string | null = null;
-    const app: any = {
-      session: { storageAvailable: true },
-      store: {
-        savedDrafts: async () => [],
-        get: async () => legacy,
-        saveDraft: async (_key: string, value: any) => {
-          const saved = structuredClone(value);
-          storedType = typeof saved.ai.records[0].log_json;
-        },
-      },
-    };
-    const loaded = await loadDraft(app);
-    if (loaded) {
-      const saver = new DraftSaver(app, loaded);
-      loaded.meaning = "A new edit.";
-      saver.touch();
-      await saver.flush();
-    }
-    return {
-      loaded: loaded !== null,
-      storedType,
-      rawLog: loaded?.ai?.records[0].log,
-    };
-  });
-  expect(outcome).toEqual({ loaded: true, storedType: "string", rawLog: null });
 });
 
 for (const failure of [undefined, "The mock service failed."]) {

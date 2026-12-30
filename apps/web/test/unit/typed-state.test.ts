@@ -278,7 +278,6 @@ function invariants(draft: Draft) {
   }
   const state = draft.lujvo;
   if (!state) return;
-  assert.equal(state.restoredEvidence, undefined);
   assert.equal(
     new Set(state.restoredEvidenceHistory?.map((entry) => entry.spelling)).size,
     state.restoredEvidenceHistory?.length ?? 0,
@@ -897,30 +896,6 @@ test("keyed profile history survives other typed words", () => {
   }
 });
 
-test("older Undo snapshots keep newer keyed profile evidence", () => {
-  const before = fixture("BAU,CLA", "ordinary", "cll");
-  const old = { spelling: "BAU,CLA", profile: "cll" as const };
-  before.lujvo!.restoredEvidence = old;
-  before.lujvo!.restoredEvidenceHistory = [{ ...old, profile: "extended" }];
-  const record = {
-    key: "lujvo",
-    before,
-    after: structuredClone(before),
-  } as AssistanceRecord;
-  const draft = fixture("BAU,CLA", "revision", "cll");
-  draft.ai = { records: [record] } as Draft["ai"];
-  const migrated = normalizeDraft(draft);
-  for (const state of [
-    migrated.ai!.records[0].before!.lujvo,
-    migrated.ai!.records[0].after!.lujvo,
-  ]) {
-    assert.equal(state!.restoredEvidence, undefined);
-    assert.deepEqual(state!.restoredEvidenceHistory, [
-      { ...old, profile: "extended" },
-    ]);
-  }
-});
-
 test("empty published rows start a complete signed restoration after reopen, reload and typo correction", () => {
   for (const spelling of ["bangu'y'ismu", "sairzba"])
     for (const typo of [false, true]) {
@@ -1451,7 +1426,6 @@ test("private restoration and release fields never enter published compound evid
   assert.ok(body, JSON.stringify(problems));
   assert.equal(state.restoredReleased, true);
   for (const field of [
-    "restoredEvidence",
     "restoredEvidenceHistory",
     "restoredReleased",
     "restoredJoinParts",

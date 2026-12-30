@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { initializeCore } from "../../../../packages/core/src/index.ts";
 import * as builders from "../../src/model/builders.ts";
-import { newDraft, normalizeDraft } from "../../src/model/draft.ts";
 import type { GismuRowState } from "../../src/model/builders.ts";
 import type { FormationSource } from "../../src/model/types.ts";
 
@@ -78,39 +77,6 @@ test("formation sources open as distinct scoring rows without invented pronuncia
   assert.deepEqual(rows.map(builders.formationSource), sources);
 });
 
-test("legacy source keys and undo snapshots migrate to stable row IDs once", () => {
-  const before = {
-    ...builders.newGismuState(),
-    rows: [row(), { ...row(), language: "zh" }],
-  };
-  const after = structuredClone(before);
-  after.rows[1].word = "书";
-  const stored = newDraft({
-    gismu: after,
-    ai: {
-      records: [
-        {
-          id: "record",
-          key: "source-1-zh",
-          state: "accepted",
-          operation: "gismu-sources",
-          before: { gismu: before },
-          after: { gismu: after },
-        } as never,
-      ],
-    },
-  });
-  const draft = normalizeDraft(stored);
-  const id = draft.gismu!.rows[1].id;
-  assert.equal(typeof id, "string");
-  assert.equal(draft.ai!.records[0].key, `source-${id}`);
-  assert.equal(draft.ai!.records[0].before!.gismu!.rows[1].id, id);
-  assert.equal(draft.ai!.records[0].after!.gismu!.rows[1].id, id);
-  const loaded = normalizeDraft(JSON.parse(JSON.stringify(draft)));
-  assert.equal(loaded.gismu!.rows[1].id, id);
-  assert.equal(loaded.ai!.records[0].key, `source-${id}`);
-});
-
 test("manual evidence retains an IPA input when the source word is unknown", () => {
   const input = { format: "ipa" as const, text: "ˈbʊk" };
   const formation = builders.manualFormation(
@@ -118,35 +84,6 @@ test("manual evidence retains an IPA input when the source word is unknown", () 
     "",
   );
   assert.deepEqual(formation?.sources[0].input, input);
-});
-
-test("legacy source undo migrates after an earlier language row was already removed", () => {
-  const before = {
-    ...builders.newGismuState(),
-    rows: [row(), { ...row(), language: "zh", word: "old" }],
-  };
-  const after = structuredClone(before);
-  after.rows[1].word = "书";
-  const stored = newDraft({
-    gismu: { ...after, rows: [after.rows[1]] },
-    ai: {
-      records: [
-        {
-          id: "old-record",
-          key: "source-1-zh",
-          state: "accepted",
-          operation: "gismu-sources",
-          before: { gismu: before },
-          after: { gismu: after },
-        } as never,
-      ],
-    },
-  });
-  const normalized = normalizeDraft(stored);
-  const id = normalized.gismu!.rows[0].id;
-  assert.equal(normalized.ai!.records[0].key, `source-${id}`);
-  assert.equal(normalized.ai!.records[0].before!.gismu!.rows[1].id, id);
-  assert.equal(normalized.ai!.records[0].after!.gismu!.rows[1].id, id);
 });
 
 test("source comparison ignores key order and optional nulls but keeps exact evidence text", () => {

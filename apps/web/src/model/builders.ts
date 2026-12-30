@@ -73,8 +73,6 @@ export interface LujvoState {
   restoredProfile?: MorphologyProfile;
   /** Release lasts until a new restoration from signed evidence with no rows. */
   restoredReleased?: true;
-  /** Single-entry evidence in old Undo snapshots. */
-  restoredEvidence?: { spelling: string; profile: MorphologyProfile };
   /** Exact spelling keys retain profiles across visits to other typed words. */
   restoredEvidenceHistory?: { spelling: string; profile: MorphologyProfile }[];
   components: LujvoComponentState[];
@@ -115,14 +113,12 @@ export function rememberLujvoEvidence(
   ];
 }
 export interface GismuRowState extends TypedFields {
-  /** Stable browser identity. Older drafts receive it when they open. */
+  /** Stable identity within a draft. */
   id?: string;
-  sense?: string;
-  note?: string;
   /** Supplementary evidence, retained without parsing it into signed fields. */
   notes?: RichText;
   notesStale?: boolean;
-  /** Absent on older drafts until the author identifies earlier AI paragraphs. */
+  /** The exact paragraphs last accepted from a source suggestion. */
   aiNoteGroup?: { index: number; paragraph: RichText[number] }[];
   /** Retained evidence that the author must approve for a changed source word. */
   sourceReview?: SourceReview[];
@@ -151,7 +147,6 @@ export interface SourceReview {
 /** Copy a source row and keep null pronunciation provenance. */
 export function normalizeSourceRow(row: GismuRowState): GismuRowState {
   const canonical = { ...row };
-  canonical.id ||= sourceRowId();
   if (canonical.word_ipa === undefined || canonical.word_ipa?.trim())
     delete canonical.wordIpaNullOriginal;
   return canonical;
@@ -161,7 +156,7 @@ export function sourceRowId(): string {
   return `s${crypto.randomUUID()}`;
 }
 export function sourceRowKey(row: GismuRowState): string {
-  return `source-${(row.id ||= sourceRowId())}`;
+  return `source-${row.id}`;
 }
 /** Open signed evidence without guessing scoring letters or pronunciation. */
 export function sourceRowsFromFormation(
@@ -173,6 +168,7 @@ export function sourceRowsFromFormation(
   return sources.map((source, index) =>
     normalizeSourceRow({
       ...structuredClone(source),
+      id: sourceRowId(),
       name: source.language,
       input: source.input?.format === "lojbanized" ? source.input.text : "",
       inputOriginal: structuredClone(source.input ?? null),
@@ -204,18 +200,6 @@ export function alternativeSourceRow(row: GismuRowState): GismuRowState {
     weight: row.weight ? { ...row.weight } : null,
     aiNoteGroup: [],
   };
-}
-/** The author identifies earlier AI notes without relying on paragraph prefixes. */
-export function setSourceAiNoteGroup(row: GismuRowState, indexes: number[]) {
-  const notes = sourceNotes(row);
-  if (indexes.some((index) => !Number.isInteger(index) || !notes[index]))
-    throw new Error("Choose existing paragraphs for the earlier AI notes.");
-  row.aiNoteGroup = [...new Set(indexes)]
-    .sort((a, b) => a - b)
-    .map((index) => ({
-      index,
-      paragraph: structuredClone(notes[index]),
-    }));
 }
 const sameValue = (left: unknown, right: unknown) =>
   JSON.stringify(left) === JSON.stringify(right);
@@ -664,13 +648,7 @@ export function rational(value: { numerator: string; denominator: string }) {
 }
 /** Keep supplementary notes separate from pronunciation and private stem fields. */
 export function sourceNotes(row: GismuRowState) {
-  if (row.notes) return structuredClone(row.notes);
-  return [
-    ["Sense", row.sense],
-    ["Note", row.note],
-  ]
-    .filter(([, value]) => value)
-    .map(([label, value]) => [`${label}: ${value}`]);
+  return structuredClone(row.notes ?? []);
 }
 /** Keep source evidence separate from the letters used for scoring. */
 export function formationSource(raw: GismuRowState): FormationSource {
@@ -739,9 +717,8 @@ export function formationSourcesFromRows(
     .map(normalizeSourceRow)
     .filter(
       (row) =>
-        [row.word, row.input, row.sense, row.note].some((value) =>
-          value?.trim(),
-        ) ||
+        !!row.word.trim() ||
+        !!row.input.trim() ||
         !!row.word_ipa?.trim() ||
         Object.hasOwn(row, "inputOriginal") ||
         !!row.notes?.length,

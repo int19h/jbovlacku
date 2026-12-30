@@ -19,7 +19,6 @@ import {
   manualFormation,
   newGismuState,
   resolveSourceReview,
-  setSourceAiNoteGroup,
   sourceReviewMarks,
   sourceRowsFromFormation,
 } from "../../src/model/builders.ts";
@@ -238,7 +237,7 @@ test("fingerprints ignore ownership and review metadata while retaining values a
   delete row.aiNoteGroup;
   const target = captureSourceTarget(draft, row.id!);
   const fingerprint = draftFingerprint(draft);
-  setSourceAiNoteGroup(row, []);
+  row.aiNoteGroup = [];
   row.sourceReview = [{ field: "stem", word: "earlier", value: "book" }];
   (row as any).wordIpaNullOriginal = true;
   (draft as any).retainedWordIpaNullSources = [0];
@@ -277,7 +276,7 @@ for (const aiIndex of [0, 1]) {
     const draft = example();
     const row = draft.gismu!.rows[0];
     row.notes = [["Note: same"], ["Note: same"], ["Other authored note"]];
-    setSourceAiNoteGroup(row, [aiIndex]);
+    row.aiNoteGroup = [{ index: aiIndex, paragraph: row.notes![aiIndex] }];
     editSourceNotes(row, [
       ["Note: same"],
       ["Note: same"],
@@ -307,7 +306,7 @@ for (const aiIndex of [0, 1]) {
   test(`adding an identical copy demotes ambiguous AI ownership at index ${aiIndex}`, () => {
     const row = example().gismu!.rows[0];
     row.notes = [["Note: same"], ["Note: same"], ["Other"]];
-    setSourceAiNoteGroup(row, [aiIndex]);
+    row.aiNoteGroup = [{ index: aiIndex, paragraph: row.notes![aiIndex] }];
     editSourceNotes(row, [
       ["Note: same"],
       ["Note: same"],

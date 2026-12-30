@@ -1136,7 +1136,7 @@ async function mockHeldEnterAssistant(page: Page) {
     reasoning_effort: "medium",
     provider: "Mock provider",
     prompt_version: "test-v1",
-    prompt_files: ["type.task.txt"],
+    prompt_files: ["/api/v1/assist/prompts/type.task.txt"],
     started_at: "2026-10-22T12:00:00Z",
     duration_ms: 25,
     answers: 1,

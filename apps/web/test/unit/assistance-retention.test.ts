@@ -28,12 +28,11 @@ function record(
     fingerprint: "",
     requested: assistance.currentDraft(newDraft()),
     result: null,
-    log: { exchanges: [] },
     error: null,
     state,
   };
 }
-test("retention keeps the latest run and accepted Undo, and stores a result log once", () => {
+test("retention keeps the latest run and accepted Undo", () => {
   const draft = newDraft();
   const accepted = record("accepted", "accepted");
   const latest = record("latest", "dismissed");
@@ -51,13 +50,7 @@ test("retention keeps the latest run and accepted Undo, and stores a result log 
     ["accepted", "latest"],
   );
   const done = record("done", "done");
-  done.result = {
-    log: { secret: "private log" },
-  } as unknown as assistance.Suggestion;
-  (assistance as any).storeAssistanceRecord(draft, done);
-  assert.equal(done.result!.log, undefined);
-  assert.equal(done.log, null);
-  assert.deepEqual(JSON.parse(done.log_json!), { secret: "private log" });
+  assistance.storeAssistanceRecord(draft, done);
   assert.deepEqual(
     draft.ai.records.map((r) => r.id),
     ["accepted", "done"],
@@ -87,8 +80,8 @@ test("mapping additions use frame and reference checks before changing the draft
 test("log Markdown uses the displayed rows and fences untrusted content safely", () => {
   const r = record("failure", "failed");
   r.error = "No usable answer. Try again or fill the rows in by hand.";
-  r.log = {
-    prompt_files: ["type.task.txt"],
+  r.log_json = JSON.stringify({
+    prompt_files: ["/api/v1/assist/prompts/type.task.txt"],
     exchanges: [
       {
         task: "type",
@@ -99,7 +92,7 @@ test("log Markdown uses the displayed rows and fences untrusted content safely",
         ],
       },
     ],
-  };
+  });
   const promptHeading = assistance
     .assistanceLogRows(r)
     .find(
@@ -120,11 +113,11 @@ test("log Markdown uses the displayed rows and fences untrusted content safely",
 test("save metadata does not serialize private log exchanges", () => {
   const draft = newDraft();
   const r = record("latest", "done");
-  r.log = {
-    toJSON: () => {
-      throw new Error("Private exchanges were serialized.");
+  Object.defineProperty(r, "log_json", {
+    get() {
+      throw new Error("Private exchanges were read.");
     },
-  };
+  });
   draft.ai = { records: [r] };
   assert.doesNotThrow(() =>
     JSON.stringify(assistance.assistanceSaveKey(draft.ai)),
@@ -186,88 +179,6 @@ test("retention drops removed source rows and bounds recent dynamic keys", () =>
   assistance.retainAssistance(draft);
   assert.equal(draft.ai.records.length, 32);
   assert.equal(draft.ai.records[0].id, "8");
-});
-
-test("legacy mapping Undo resolves its exact definition without colliding with another occurrence", () => {
-  const r = record("legacy-mapping", "accepted");
-  r.key = "places-glosses:mapping:1:klama:2";
-  const mapping = {
-    word: { language: "jbo", spelling: "klama" },
-    definition: `jve1:${"a".repeat(64)}`,
-    place: 2,
-    explanation: [],
-  } as assistance.Mapping;
-  r.patches = [
-    {
-      path: ["places", "0", "derivations"],
-      before: [],
-      after: [
-        {
-          word: "klama",
-          definition: mapping.definition,
-          place: 2,
-          explanation: [],
-        },
-      ],
-    },
-  ];
-  assert.equal(
-    assistance.mappingRecordMatches(
-      r,
-      `${r.key}:${mapping.definition}`,
-      r.key,
-      mapping,
-    ),
-    true,
-  );
-  assert.equal(
-    assistance.mappingRecordMatches(r, `${r.key}:`, r.key, {
-      ...mapping,
-      definition: null,
-    }),
-    false,
-  );
-});
-
-test("legacy partial records share the parent log after loading", () => {
-  const draft = newDraft();
-  const parent = record("parent", "dismissed");
-  parent.key = "places-glosses";
-  parent.result = {
-    draft_revision: "request-one",
-    log: { exchanges: ["large exchange"] },
-  } as unknown as assistance.Suggestion;
-  parent.log = { exchanges: ["large exchange"] };
-  const child = {
-    ...structuredClone(parent),
-    id: "child",
-    key: "places-glosses:mapping:1:klama:2",
-    state: "accepted" as const,
-  };
-  draft.ai = { records: [parent, child] };
-  assistance.retainAssistance(draft);
-  assert.equal(child.log_id, parent.id);
-  assert.equal(child.result, null);
-  assert.equal(child.log, null);
-  assert.equal(parent.result.log, undefined);
-  assert.equal(child.log_json, undefined);
-  assert.deepEqual(
-    assistance.assistanceLog(child, draft),
-    JSON.parse(parent.log_json!),
-  );
-});
-
-test("legacy deep logs migrate before draft cloning and retain the public raw shape", () => {
-  const logText = `{"exchanges":[{"attempts":[{"response":{"unknown":${"[".repeat(10000)}"leaf"${"]".repeat(10000)}}}]}]}`;
-  const r = record("legacy-deep", "done");
-  r.log = JSON.parse(logText);
-  r.result = { log: r.log } as unknown as assistance.Suggestion;
-  const draft = normalizeDraft(newDraft({ ai: { records: [r] } }));
-  assert.equal(draft.ai!.records[0].log, null);
-  assert.equal(draft.ai!.records[0].result!.log, undefined);
-  assert.equal(draft.ai!.records[0].log_json, logText);
-  assert.doesNotThrow(() => structuredClone(draft));
-  assert.equal(assistance.assistanceLogJson(draft.ai!.records[0]), logText);
 });
 
 test("accepting an AI type matching detection makes it an explicit author choice", () => {

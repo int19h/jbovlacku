@@ -22,7 +22,6 @@ import {
   manualFormation,
   sourceRowsFromFormation,
   formationSource,
-  setSourceAiNoteGroup,
   editSourceNotes,
   sourceReviewMarks,
   resolveSourceReview,
@@ -144,7 +143,10 @@ test("AI note replacement preserves authored order, demotes edits and supports e
     ["Sense: old AI"],
     ["After"],
   ];
-  setSourceAiNoteGroup(row, [1, 3]);
+  row.aiNoteGroup = [
+    { index: 1, paragraph: ["Note: old AI"] },
+    { index: 3, paragraph: ["Sense: old AI"] },
+  ];
   applySource(
     draft,
     "row",
@@ -174,16 +176,10 @@ test("AI note replacement preserves authored order, demotes edits and supports e
   assert.deepEqual(row.aiNoteGroup, []);
 });
 
-test("legacy note ownership needs an explicit choice and signed notes start as authored", () => {
+test("notes from signed sources start as authored", () => {
   const draft = example();
   const row = draft.gismu!.rows[0];
-  delete row.aiNoteGroup;
   row.notes = [["Sense: authored prefix"]];
-  assert.throws(
-    () => applySource(draft, "row", suggestion({ notes: [] })),
-    /earlier AI notes/i,
-  );
-  setSourceAiNoteGroup(row, []);
   applySource(draft, "row", suggestion({ notes: [["Note: new"]] }));
   assert.deepEqual(row.notes, [["Sense: authored prefix"], ["Note: new"]]);
   const reopened = sourceRowsFromFormation([formationSource(row)])[0];
@@ -196,7 +192,7 @@ for (const aiIndex of [0, 1]) {
     const draft = example();
     const row = draft.gismu!.rows[0];
     row.notes = [["Note: same"], ["Note: same"]];
-    setSourceAiNoteGroup(row, [aiIndex]);
+    row.aiNoteGroup = [{ index: aiIndex, paragraph: row.notes![aiIndex] }];
     applySource(draft, "row", suggestion({ notes: [["Note: replacement"]] }));
     assert.deepEqual(
       row.notes,
@@ -209,7 +205,7 @@ for (const aiIndex of [0, 1]) {
     const draft = example();
     const row = draft.gismu!.rows[0];
     row.notes = [["Note: same"], ["Note: same"]];
-    setSourceAiNoteGroup(row, [aiIndex]);
+    row.aiNoteGroup = [{ index: aiIndex, paragraph: row.notes![aiIndex] }];
     editSourceNotes(row, [["Note: same"]]);
     assert.deepEqual(row.aiNoteGroup, []);
     applySource(draft, "row", suggestion({ notes: [] }));
