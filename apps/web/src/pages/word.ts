@@ -833,7 +833,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     : null;
   // Without a key there are no judgments of yours, which is not a failure.
   const judgmentsReason = own
-    ? ""
+    ? own.earlier ? "This order uses the judgments available when this page opened. Earlier choices may still be loading." : ""
     : app.session.identity ||
         !app.session.storageAvailable ||
         keySavedLater === null

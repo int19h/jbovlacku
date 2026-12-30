@@ -1,10 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createEvent, identityFromSeed, initializeCore } from "../../../packages/core/src/index.ts";
-import { corePath, createSuccessor, fixture, PASSPHRASE, tickHandoverApprovals } from "./helpers.ts";
-
-import type { OwnHistory } from "../src/data/history.ts";
-import type { SignedGroup } from "../src/app/actions.ts";
+import { corePath, createSuccessor, fixture, PASSPHRASE, settledWord, tickHandoverApprovals } from "./helpers.ts";
 
 const snapshot = "sha256:" + "a".repeat(64);
 const newer = "sha256:" + "b".repeat(64);
@@ -19,13 +16,24 @@ const expired = { status: 410, json: { code: "snapshot_expired", message: "The s
 test.beforeAll(async () => initializeCore(await readFile("packages/core/generated/jvc_runtime_bg.wasm")));
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
-function judgments(key: Uint8Array, length: number, parents: string[] = []) {
+function judgments(key: Uint8Array, length: number, parents: string[] = [], first = target) {
   const records: Record[] = [];
   for (let n = 0; n < length; n++)
     records.push(createEvent(key, n ? [records[n - 1].id] : parents, nonce(n + 1), {
-      kind: "judgment.set", target: n === 0 ? target : "jve1:" + nonce(n).repeat(2), value: "bless",
+      kind: "judgment.set", target: n === 0 ? first : "jve1:" + nonce(n).repeat(2), value: "bless",
     }, null).envelope);
   return records;
+}
+
+async function followLink(page: Page, href: string) {
+  await page.evaluate((href) => {
+    const link = document.createElement("a");
+    link.href = href;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }, href);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === href);
 }
 
 async function freshKey(page: Page) {
@@ -58,7 +66,10 @@ for (const depth of [1, 2]) {
     const current = await freshKey(page);
     const old = identityFromSeed(seed(151));
     const middle = identityFromSeed(seed(152));
-    const oldRecords = judgments(seed(151), 130);
+    const { cukta1, cukta2, cukta3 } = fixture().definitions;
+    const [middleTarget, currentTarget, oldTarget] = [cukta1, cukta2, cukta3].sort();
+    const choice = depth === 2 ? oldTarget : target;
+    const oldRecords = judgments(seed(151), 130, [], choice);
     const transfer = createEvent(seed(151), [oldRecords.at(-1)!.id], nonce(1000), {
       kind: "identity.transfer", successor: depth === 1 ? current.identity : middle,
     }, null).envelope;
@@ -67,13 +78,12 @@ for (const depth of [1, 2]) {
     let n = 1100;
     do {
       later = createEvent(seed(151), [transfer.id], nonce(n++), {
-        kind: "judgment.set", target, value: "curse",
+        kind: "judgment.set", target: choice, value: "curse",
       }, null).envelope;
     } while (later.id <= lastAncestor);
     const middleRoot = createEvent(seed(152), [], nonce(1002), {
       kind: "identity.accept", transfer: transfer.id,
     }, null).envelope;
-    const middleTarget = fixture().definitions.cukta1;
     const middleChoice = createEvent(seed(152), [middleRoot.id], nonce(1004), {
       kind: "judgment.set", target: middleTarget, value: "bless",
     }, null).envelope;
@@ -103,10 +113,19 @@ for (const depth of [1, 2]) {
       const prepared = core.prepareSigning(current.identity, [acceptance.id], "7".repeat(32), action, body);
       return core.finishSigning(prepared, new Uint8Array(await crypto.subtle.sign("Ed25519", key, prepared.signing_bytes)));
     }, { current, acceptance, corePath, passphrase: PASSPHRASE }) : null;
+    const currentChoice = native && await page.evaluate(async ({ current, id, currentTarget, passphrase }) => {
+      const { unlockKey } = await import(String("/src/data/keys.ts"));
+      const { signWith } = await import(String("/src/data/lifecycle.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().setPreferences({ myJudgmentsFirst: true, firstSignatureAcknowledged: true });
+      return (await signWith(await unlockKey(current, passphrase), current.identity, [id], {
+        kind: "judgment.set", target: currentTarget, value: "bless",
+      })).envelope;
+    }, { current, id: native.envelope.id, currentTarget, passphrase: PASSPHRASE });
     const byKey = new Map<string, Record[]>([
       [old, [...oldRecords, transfer, later]],
       [middle, [middleRoot, middleChoice, second]],
-      [current.identity, native ? [acceptance, native.envelope] : [acceptance]],
+      [current.identity, native && currentChoice ? [acceptance, native.envelope, currentChoice] : [acceptance]],
     ]);
     const cuts: (string | null)[] = [];
     let stop = true;
@@ -146,7 +165,18 @@ for (const depth of [1, 2]) {
         next: remaining.length > envelopes.length ? envelopes.at(-1)!.id : null,
       } });
     });
-    await page.goto(depth === 2 ? "/word/cukta?lang=en" : "/trust");
+    if (depth === 2) {
+      await page.route("**/api/v1/words/**", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), calculation: null, layers: [], scores: [] } });
+      });
+      await page.route("**/api/v1/events", (route) => route.fulfill(busy));
+      await page.goto("/identity");
+      await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+      await page.getByRole("button", { name: "Unlock", exact: true }).click();
+      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
+      await followLink(page, "/word/cukta?lang=en");
+    } else await page.goto("/trust");
     const notice = page.getByRole("region", { name: "Signing history" });
     await expect(notice).toContainText("Loading history from your earlier key.");
     await expect(notice).toContainText("Saved 128 records.");
@@ -180,8 +210,9 @@ for (const depth of [1, 2]) {
     if (browserName === "chromium" && depth === 1)
       await page.screenshot({ path: info.outputPath("earlier-key-390.png") });
 
-    {
-      const attempt = await page.evaluate(async ({ corePath, current, target, passphrase, depth, middleTarget }) => {
+    const endorse = (id: string) => page.locator(`article.definition[data-key="${id}"]`).getByRole("button", { name: "Endorse" });
+    if (depth === 1) {
+      const attempt = await page.evaluate(async ({ corePath, current, target, passphrase }) => {
         await (await import(corePath)).initializeCore();
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const { Signer } = await import(String("/src/app/actions.ts"));
@@ -197,23 +228,24 @@ for (const depth of [1, 2]) {
         const failure = await signer.sign([{
           action: { kind: "judgment.set", target, value: "curse" }, body: null, checkHistory() {},
         }]).then(() => "", (error: Error) => error.message);
-        const changed = depth === 2 && await signer.sign([{
-          action: { kind: "judgment.set", target: middleTarget, value: "clear" }, body: null,
-          checkHistory(history: OwnHistory) {
-            const { events } = history;
-            if (![...events.values()].some((event: any) => event.header.action.target === middleTarget))
-              throw new Error("The middle choice is unknown.");
-          },
-        }]).then((group: SignedGroup) => { group.action.release(); return "signed"; }, (error: Error) => error.message);
-        return { parents: JSON.parse(fixed.items[0].transport).envelope.header.previous, failure, changed };
-      }, { corePath, current, target, passphrase: PASSPHRASE, depth, middleTarget });
-      expect(attempt.parents).toEqual([native?.envelope.id ?? acceptance.id]);
+        return { parents: JSON.parse(fixed.items[0].transport).envelope.header.previous, failure };
+      }, { corePath, current, target, passphrase: PASSPHRASE });
+      expect(attempt.parents).toEqual([acceptance.id]);
       expect(attempt.failure).toContain("Finish loading history from your earlier key");
-      if (depth === 2) expect.soft(attempt.changed).toBe("signed");
-    }
-    if (depth === 2) {
+    } else {
+      await expect.soft(page.getByText(/Earlier choices may still be loading/)).toBeVisible({ timeout: 2500 });
+      await followLink(page, "/trust");
+      await followLink(page, "/word/cukta?lang=en");
+      for (const id of [middleTarget, currentTarget])
+        await expect.soft(endorse(id)).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
+      // The next read must paint the clear while the earlier page is still held.
+      await endorse(middleTarget).click();
+      await expect.soft(endorse(middleTarget)).toHaveAttribute("aria-pressed", "false", { timeout: 2500 });
+      await expect.soft(endorse(middleTarget)).toBeEnabled({ timeout: 2500 });
+      expect.soft(cuts).toHaveLength(2);
       await notice.getByRole("button", { name: "Stop" }).click();
-      await expect(notice).toContainText("You stopped the history load.");
+      await expect.soft(notice).toContainText("Earlier key history load stopped.", { timeout: 2500 });
+      await expect.soft(endorse(currentTarget)).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
     }
     release();
     if (depth === 1) await expect(notice).toContainText("The test server stopped answering.");
@@ -229,11 +261,18 @@ for (const depth of [1, 2]) {
         complete: history.complete, choice: deriveRegisters(history, target).judgments.get(target),
         later: history.events.has(later), links: history.inherited?.size,
       };
-    }, { corePath, current, target, later: later.id });
+    }, { corePath, current, target: choice, later: later.id });
     expect(result).toEqual({
       complete: true, choice: { known: true, value: "bless", conflicted: false, events: [oldRecords[0].id] },
       later: false, links: depth,
     });
+    if (depth === 2) {
+      await page.reload();
+      await settledWord(page);
+      const ordered = await page.locator("article.definition").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.key));
+      expect(ordered.indexOf(oldTarget)).toBeLessThan(ordered.indexOf(middleTarget));
+      await expect(page.getByText(/Earlier choices may still be loading/)).toHaveCount(0);
+    }
     expect(cuts.slice(0, 3)).toEqual([null, [...byKey.get(old)!].sort(ordered)[127].id, cuts[1]]);
     expect(await countSaved(page, old)).toBe(131);
     expect(cuts).not.toContain(lastAncestor);
@@ -376,7 +415,7 @@ for (const mode of ["slow", "lost", "expired", "lost after expiry"] as const) {
   });
 }
 
-test("an approved offline handover stops when the home server answers then disappears", async ({ page }) => {
+test("an approved handover stops when the home server answers then disappears", async ({ page }) => {
   const backup = await freshKey(page);
   const [parent, head] = await page.evaluate(async ({ backup, corePath, passphrase, target }) => {
     await (await import(corePath)).initializeCore();
@@ -393,8 +432,8 @@ test("an approved offline handover stops when the home server answers then disap
   let checking = false;
   let captures = 0;
   await page.route("**/api/v1/identity-heads/**", (route) =>
-    checking && ++captures === 1
-      ? route.fulfill({ json: { snapshot, identity: backup.identity, heads: [head.id], next: null } })
+    !checking || ++captures === 1
+      ? route.fulfill({ json: { snapshot, identity: backup.identity, heads: [checking ? head.id : parent.id], next: null } })
       : route.fulfill(busy),
   );
   await page.route("**/api/v1/identities/**/activity**", (route) => route.fulfill(expired));
@@ -404,10 +443,8 @@ test("an approved offline handover stops when the home server answers then disap
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
-  await page.getByText("Offline signing", { exact: true }).click();
-  await page.getByLabel("Sign from history saved in this browser only").check();
   await page.getByRole("link", { name: "Start", exact: true }).click();
-  await expect(known).toContainText("did not answer");
+  await expect(known).toContainText("One known head");
   await createSuccessor(page);
   await tickHandoverApprovals(page);
   await page.evaluate(() => {
@@ -450,6 +487,58 @@ test("an online theft notice requires the mirror's answer", async ({ page }) => 
   await expect(page.locator("main")).toContainText("A compromise notice needs a complete scan of every configured peer.");
   await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
 });
+
+for (const gap of [false, true]) {
+  test(`offline lifecycle checks keep ${gap ? "a saved home gap" : "an unanswered home server"} unfinished`, async ({ page }) => {
+    const { identity } = await freshKey(page);
+    const [parent, child] = await page.evaluate(async ({ corePath, passphrase }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { signWith } = await import(String("/src/data/lifecycle.ts"));
+      const { unlockKey } = await import(String("/src/data/keys.ts"));
+      const store = new LocalStore();
+      await store.setPreferences({ peers: [
+        { id: "self", base: "/api/v1", label: "this server" },
+        { id: "mirror", base: "/mirror/api/v1", label: "Mirror" },
+      ] });
+      await (await import(corePath)).initializeCore();
+      const backup = await store.get("keys", "selected");
+      const key = await unlockKey(backup, passphrase);
+      const action = { kind: "identity.merge" };
+      const { envelope: parent } = await signWith(key, backup.identity, [], action);
+      const { envelope: child } = await signWith(key, backup.identity, [parent.id], action);
+      return [parent, child];
+    }, { corePath, passphrase: PASSPHRASE });
+    let requests = 0;
+    let newest = false;
+    await page.route("**/api/v1/identity-heads/**", (route) => {
+      requests++;
+      const mirror = route.request().url().includes("/mirror/");
+      if (!mirror && !gap) return route.fulfill(busy);
+      return route.fulfill({ json: { identity, snapshot, heads: mirror ? [] : [newest ? child.id : parent.id], next: null } });
+    });
+    await page.route("**/api/v1/{identities/**/activity,events/*}**", (route) => {
+      requests++;
+      return newest ? route.fulfill(busy) : route.fulfill({ json: { identity, snapshot, history: "accepted", envelopes: [parent], next: null } });
+    });
+    await page.goto("/identity/transfer");
+    const known = page.getByRole("region", { name: "Known history", exact: true });
+    await expect(known).toContainText(gap ? "One known head" : "The test server stopped answering");
+    if (gap) {
+      newest = true;
+      await page.reload();
+      await expect(known).toContainText("incomplete:");
+    }
+    await followLink(page, "/identity");
+    await page.getByText("Offline signing", { exact: true }).click();
+    await page.getByLabel("Sign from history saved in this browser only").check();
+    const before = requests;
+    await followLink(page, "/identity/transfer");
+    await expect.soft(known).toContainText("This browser has not finished loading", { timeout: 2500 });
+    await followLink(page, `/identity/compromise?key=${encodeURIComponent(identity)}`);
+    await expect.soft(page.locator("main")).toContainText("This browser has not finished loading", { timeout: 2500 });
+    expect(requests).toBe(before);
+  });
+}
 
 test("handover still requires a head discarded during the second server check", async ({ page }) => {
   const backup = await freshKey(page);
@@ -537,56 +626,76 @@ test("Stop and Retry stay with the home check while the mirror answers", async (
   await expect(region).toContainText("One known head");
 });
 
-test("mirror lifecycle records name the mirror and link to its acceptance", async ({ page }) => {
-  const { identity } = await freshKey(page);
-  const { root, transfer, accept, notice } = await page.evaluate(async ({ corePath, passphrase }) => {
-    await (await import(corePath)).initializeCore();
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { createKey, unlockKey } = await import(String("/src/data/keys.ts"));
-    const { signWith } = await import(String("/src/data/lifecycle.ts"));
-    const store = new LocalStore();
-    await store.setPreferences({ peers: [
-      { id: "self", base: "/api/v1", label: "this server" },
-      { id: "mirror", base: "/mirror/api/v1", label: "Mirror" },
-    ] });
-    const backup = await store.get("keys", "selected");
-    const key = await unlockKey(backup, passphrase);
-    const next = await createKey(passphrase);
-    const { envelope: root } = await signWith(key, backup.identity, [], { kind: "identity.merge" });
-    const { envelope: transfer } = await signWith(key, backup.identity, [root.id], { kind: "identity.transfer", successor: next.backup.identity });
-    const { envelope: accept } = await signWith(next.key, next.backup.identity, [], { kind: "identity.accept", transfer: transfer.id });
-    const { envelope: notice } = await signWith(key, backup.identity, [transfer.id], { kind: "identity.compromise", safe: [] });
-    return { root, transfer, accept, notice };
-  }, { corePath, passphrase: PASSPHRASE });
-  let malformed = true;
-  await page.route("**/api/v1/identity-heads/**", (route) => {
-    const url = new URL(route.request().url());
-    const who = decodeURIComponent(url.pathname.split("/").at(-1)!);
-    if (url.pathname.startsWith("/mirror") && malformed) return route.fulfill({ json: {} });
-    const heads = url.pathname.startsWith("/mirror") ? [who === identity ? notice.id : accept.id] : [];
-    return route.fulfill({ json: { snapshot, identity: who, heads, next: null } });
+for (const home of [true, false]) {
+  test(`lifecycle records from ${home ? "home" : "the mirror"} link to the acceptance`, async ({ page }) => {
+    const { identity } = await freshKey(page);
+    const { root, transfer, accept, notice } = await page.evaluate(async ({ corePath, passphrase }) => {
+      await (await import(corePath)).initializeCore();
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { createKey, unlockKey } = await import(String("/src/data/keys.ts"));
+      const { signWith } = await import(String("/src/data/lifecycle.ts"));
+      const store = new LocalStore();
+      await store.setPreferences({ peers: [
+        { id: "self", base: "/api/v1", label: "this server" },
+        { id: "mirror", base: "/mirror/api/v1", label: "Mirror" },
+      ] });
+      const backup = await store.get("keys", "selected");
+      const key = await unlockKey(backup, passphrase);
+      const next = await createKey(passphrase);
+      const { envelope: root } = await signWith(key, backup.identity, [], { kind: "identity.merge" });
+      const { envelope: transfer } = await signWith(key, backup.identity, [root.id], { kind: "identity.transfer", successor: next.backup.identity });
+      const { envelope: accept } = await signWith(next.key, next.backup.identity, [], { kind: "identity.accept", transfer: transfer.id });
+      const { envelope: notice } = await signWith(key, backup.identity, [transfer.id], { kind: "identity.compromise", safe: [] });
+      return { root, transfer, accept, notice };
+    }, { corePath, passphrase: PASSPHRASE });
+    let malformed = !home;
+    await page.route("**/api/v1/identity-heads/**", (route) => {
+      const url = new URL(route.request().url());
+      const who = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      const mirror = url.pathname.startsWith("/mirror");
+      if (mirror && malformed) return route.fulfill({ json: {} });
+      const heads = mirror === home ? [] : [who === identity ? home ? transfer.id : notice.id : accept.id];
+      return route.fulfill({ json: { snapshot, identity: who, heads, next: null } });
+    });
+    await page.route("**/api/v1/identities/**/activity**", (route) => {
+      const url = new URL(route.request().url());
+      const who = decodeURIComponent(url.pathname.split("/").at(-2)!);
+      const remaining = (who === identity ? [root, transfer, ...home ? [] : [notice]] : [accept]).sort(ordered)
+        .filter((event) => event.id > (url.searchParams.get("after") ?? ""));
+      const envelopes = remaining.slice(0, 1);
+      return route.fulfill({ json: { snapshot, identity: who, history: "accepted", envelopes,
+        next: remaining.length > 1 ? envelopes[0].id : null } });
+    });
+    const known = page.getByRole("region", { name: "Known history", exact: true });
+    await page.goto("/identity/transfer");
+    if (!home) {
+      await expect(known).toContainText("Mirror: incomplete:");
+      await expect(known).not.toContainText("Mirror: did not answer");
+      malformed = false;
+      await known.getByRole("button", { name: "Retry" }).click();
+      await expect(known).toContainText("A transfer by this key already exists on Mirror");
+      await expect(known).toContainText("A compromise notice by this key exists on Mirror");
+      await expect(known).toContainText("Mirror: authenticated acceptance");
+    }
+    const accepted = known.getByRole("link", { name: accept.id });
+    const paths = `**/api/v1/events/${encodeURIComponent(accept.id)}**`;
+    await page.context().route(paths, (route) => route.fulfill({ json: accept }));
+    await expect(accepted).toBeVisible({ timeout: 4000 });
+    await expect(known.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    if (home) {
+      await accepted.click();
+      await expect(page.locator("main h1")).toHaveText("Signed identity.accept record", { timeout: 2500 });
+    } else {
+      await expect(accepted).toHaveAttribute("target", "_blank", { timeout: 2500 });
+      const popup = page.waitForEvent("popup", { timeout: 4000 });
+      await accepted.click();
+      const mirror = await popup;
+      await expect(mirror).toHaveURL(new URL(`/mirror/api/v1/events/${encodeURIComponent(accept.id)}`, page.url()).href);
+      await expect(mirror.locator("body")).toContainText(accept.id);
+      await mirror.close();
+    }
   });
-  await page.route("**/mirror/api/v1/identities/**/activity**", (route) => {
-    const url = new URL(route.request().url());
-    const who = decodeURIComponent(url.pathname.split("/").at(-2)!);
-    const remaining = (who === identity ? [root, transfer, notice] : [accept]).sort(ordered)
-      .filter((event) => event.id > (url.searchParams.get("after") ?? ""));
-    const envelopes = remaining.slice(0, 1);
-    return route.fulfill({ json: { snapshot, identity: who, history: "accepted", envelopes,
-      next: remaining.length > 1 ? envelopes[0].id : null } });
-  });
-  const known = page.getByRole("region", { name: "Known history", exact: true });
-  await page.goto("/identity/transfer");
-  await expect(known).toContainText("Mirror: incomplete:");
-  await expect(known).not.toContainText("Mirror: did not answer");
-  malformed = false;
-  await known.getByRole("button", { name: "Retry" }).click();
-  await expect(known).toContainText("A transfer by this key already exists on Mirror");
-  await expect(known).toContainText("A compromise notice by this key exists on Mirror");
-  await expect(known).toContainText("Mirror: authenticated acceptance");
-  await expect(known.getByRole("link", { name: accept.id })).toHaveAttribute("href", new URL(`/mirror/api/v1/events/${encodeURIComponent(accept.id)}`, page.url()).href);
-  await expect(known.getByRole("button", { name: "Retry" })).toHaveCount(0);
-});
+}
 
 test("both lifecycle saves reject heads that changed after the read", async ({ page }) => {
   const old = await freshKey(page);
@@ -647,9 +756,10 @@ test("reaching the transfer leaves no unfinished read of the earlier key", async
     return {
       retained: history.events.has(transfer),
       pending: !!(await store.get("keys", ownLoadKey(identity)))?.pending,
+      complete: !!(await store.get("keys", ownLoadKey(identity)))?.complete,
       staged: (await store.list("meta")).some((entry: any) => entry?.pending),
     };
   }, { corePath, identity, transfer: transfer.id });
   expect(pages).toBe(1);
-  expect(result).toEqual({ retained: true, pending: false, staged: false });
+  expect(result).toEqual({ retained: true, pending: false, complete: false, staged: false });
 });

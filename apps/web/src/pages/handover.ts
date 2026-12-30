@@ -28,10 +28,10 @@ import {
   shortIdentity,
 } from "../lib/format.ts";
 import { redraw } from "../lib/redraw.ts";
-import { navigate, type RenderContext, type Route } from "../app/router.ts";
+import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
-import type { OwnHistory } from "../data/history.ts";
+import { historyPeer, type OwnHistory } from "../data/history.ts";
 import {
   readLifecycleHistory,
   LifecycleConflictError,
@@ -81,7 +81,7 @@ interface Gathered {
   existingTransfer: { id: string; successor: string; peer: string } | null;
   compromised: string | null;
   transfer: Envelope | null;
-  acceptances: { id: string; peer: string; href?: string }[];
+  acceptances: { id: string; peer: string; href?: string; external: boolean }[];
   retryRecovery?: boolean;
   recoveryBlocked: string | null;
   /** Why the ordinary handover is blocked, or null. */
@@ -447,9 +447,10 @@ export async function handoverPage(
     } else app.announce(message);
   };
   const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
-    const { peers } = configuredPeers(app);
+    const offline = app.offlineSigning.value;
+    const peers = offline ? [] : configuredPeers(app).peers;
     const { history, knowledge, fetched, stopped, evidence } = await readLifecycleHistory(
-      app.store, old.identity, peers, !app.offlineSigning.value, signal, progress,
+      app.store, old.identity, peers, !offline, signal, progress,
     );
     if (stopped?.outcome === "unreachable") throw new Error(stopped.status + ".");
     let existingTransfer: Gathered["existingTransfer"] = null;
@@ -503,7 +504,7 @@ export async function handoverPage(
         tx.onerror = () => {};
       });
       const successor = await readLifecycleHistory(
-        app.store, existingTransfer.successor, peers, true, signal, progress,
+        app.store, existingTransfer.successor, peers, !offline, signal, progress,
       );
       const successorHistory = successor.history;
       const failed = stopped ?? successor.stopped ??
@@ -538,8 +539,10 @@ export async function handoverPage(
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
         ) {
-          const { label, href } = successor.evidence(event.id);
-          acceptances.push({ id: event.id, peer: label, href });
+          const { label, source } = successor.evidence(event.id);
+          const external = !!source && historyPeer(source) !== historyPeer();
+          const href = source && (external ? `${source.base}/events/${encodeURIComponent(event.id)}` : routes.definition(event.id));
+          acceptances.push({ id: event.id, peer: label, href, external });
         }
       if (
         !successorHistory.complete ||
@@ -691,7 +694,7 @@ export async function handoverPage(
           "p",
           { class: "small" },
           text(`${found.peer}: authenticated acceptance `),
-          found.href ? link(found.id, found.href, { class: "touch-link" }) : text(found.id),
+          found.href ? link(found.id, found.href, { class: "touch-link", ...(found.external && { target: "_blank", rel: "noopener" }) }) : text(found.id),
         ),
       );
     if (g.recoveryBlocked) {

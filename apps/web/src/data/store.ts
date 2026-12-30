@@ -1346,7 +1346,7 @@ export class LocalStore {
     records: CheckedOwn[],
     frontier: string[] | undefined,
     signal: AbortSignal,
-    pages?: { scope: string; revision?: string; partial: boolean },
+    pages?: { scope: string; revision?: string },
   ): Promise<OwnLoad> {
     const db = await this.database;
     signal.throwIfAborted();
@@ -1369,7 +1369,7 @@ export class LocalStore {
           return tx.abort();
         }
         try {
-          saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier && !pages?.partial ? true : state.complete });
+          saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier && !pages ? true : state.complete });
           if (pages) {
             meta.delete(pages.scope);
             meta.delete(pageRows(pages.scope));

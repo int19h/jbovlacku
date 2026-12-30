@@ -472,6 +472,7 @@ test("a partial online read lasts for one page", async () => {
   const server = home(current);
   server.events = [];
   const { own } = ownState(current, browser(current, current.events));
+  await own.history(true);
   const first = await own.trust();
   assert.equal(first?.history.snapshot, snapshot);
   assert.equal(first?.history.complete, false);

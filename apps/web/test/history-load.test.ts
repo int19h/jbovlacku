@@ -1219,7 +1219,7 @@ test("an interrupted chain waits for history in both offline signing paths", asy
   await page.getByRole("link", { name: "Start", exact: true }).click();
   const knownHistory = page.getByRole("region", { name: "Known history", exact: true });
   const handoverNotice = knownHistory.locator(".notice");
-  await expect(handoverNotice).toContainText("The ordinary handover needs a complete scan");
+  await expect(handoverNotice).toContainText("This browser has not finished loading this key's history.");
   await expect(handoverNotice).not.toContainText("more than 64 branches");
   await expect(knownHistory).not.toContainText(/known heads|separate device branches/);
   await page.locator('header a[href="/identity"]').click();

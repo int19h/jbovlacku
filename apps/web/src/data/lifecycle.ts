@@ -101,8 +101,8 @@ export async function readLifecycleHistory(
   signal: AbortSignal,
   progress: (peer: Peer, saved: number) => void,
 ) {
-  const readSaved = (committed: boolean) => loadOwnHistory(store, identity, { offline: true, committed, signal });
-  const before = await readSaved(true);
+  const readSaved = () => loadOwnHistory(store, identity, { offline: true, committed: true, signal });
+  const before = await readSaved();
   const atHome = (peer: Peer) => historyPeer(peer) === historyPeer();
   const order = home && !peers.some(atHome) ? [selfPeer, ...peers] : peers;
   const results = await Promise.all(order.map(async (peer): Promise<PeerKnowledge> => {
@@ -135,7 +135,7 @@ export async function readLifecycleHistory(
     }
     return result;
   }));
-  const history = await readSaved(order.length > 0);
+  const history = order.length ? await readSaved() : before;
   const sources = new Map<string, Peer>();
   for (const result of results) {
     if (result.heads.some((id) => !history.events.has(id))) {
@@ -153,7 +153,7 @@ export async function readLifecycleHistory(
       const source = sources.get(id);
       return {
         label: before.events.has(id) ? "this browser" : source?.label ?? "this device during the check",
-        href: source && `${source.base}/events/${encodeURIComponent(id)}`,
+        source,
       };
     },
     stopped: results.find((k) => k.outcome === "partial") ??
