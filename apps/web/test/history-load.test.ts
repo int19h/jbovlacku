@@ -595,98 +595,106 @@ async function browserSign(
   );
 }
 
-test("the history notice shows progress and a retry after a stopped page", async ({
-  page,
-  browserName,
-}) => {
-  await initializeCore(
-    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
-  );
-  const seed = new Uint8Array(32).fill(91);
-  const identity = identityFromSeed(seed);
-  const parent = createEvent(
-    seed,
-    [],
-    nonce(1),
-    { kind: "judgment.set", value: "bless", target: target(1) },
-    null,
-  ).envelope;
-  const child = createEvent(
-    seed,
-    [parent.id],
-    nonce(2),
-    { kind: "judgment.set", value: "bless", target: target(2) },
-    null,
-  ).envelope;
-  const [first, last] = [parent, child].sort(ordered);
-  await openHarness(page);
-  await page.evaluate(async (identity) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("keys", "selected", {
-      format: "jbovlacku-key-backup",
-      version: 1,
-      identity,
-      jwe: "fixture",
-    });
-  }, identity);
-  let fail = true;
-  let release!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/api/v1/identity-heads/**", (route) =>
-    route.fulfill({
-      json: { snapshot, identity, heads: [child.id], next: null },
-    }),
-  );
-  await page.route("**/api/v1/identities/**/activity?**", async (route) => {
-    const after = new URL(route.request().url()).searchParams.get("after");
-    if (after && fail) {
-      await hold;
-      return route.abort();
-    }
-    return route.fulfill({
-      json: {
+for (const leave of [false, true]) {
+  test(leave ? "leaving handover stops its history notice" : "the history notice shows progress and a retry after a stopped page", async ({
+    page,
+    browserName,
+  }) => {
+    await initializeCore(
+      await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+    );
+    const seed = new Uint8Array(32).fill(91);
+    const identity = identityFromSeed(seed);
+    const parent = createEvent(
+      seed,
+      [],
+      nonce(1),
+      { kind: "judgment.set", value: "bless", target: target(1) },
+      null,
+    ).envelope;
+    const child = createEvent(
+      seed,
+      [parent.id],
+      nonce(2),
+      { kind: "judgment.set", value: "bless", target: target(2) },
+      null,
+    ).envelope;
+    const [first, last] = [parent, child].sort(ordered);
+    await openHarness(page);
+    await page.evaluate(async (identity) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("keys", "selected", {
+        format: "jbovlacku-key-backup",
+        version: 1,
         identity,
-        snapshot,
-        history: "accepted",
-        envelopes: after ? [last] : [first],
-        next: after ? null : first.id,
-      },
-    });
-  });
-  await page.goto("/trust");
-  const notice = page.getByRole("region", { name: "Signing history" });
-  const capture = async (state: string) => {
-    if (!process.env.JVC_HISTORY_SCREENSHOTS || browserName !== "chromium")
-      return;
-    for (const width of [390, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      await page.screenshot({
-        path: `${process.env.JVC_HISTORY_SCREENSHOTS}/history-${state}-${width}.png`,
+        jwe: "fixture",
       });
+    }, identity);
+    let fail = true;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/identity-heads/**", (route) =>
+      route.fulfill({
+        json: { snapshot, identity, heads: [child.id], next: null },
+      }),
+    );
+    await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      if (after && fail) {
+        await hold;
+        return route.abort();
+      }
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot,
+          history: "accepted",
+          envelopes: after ? [last] : [first],
+          next: after ? null : first.id,
+        },
+      });
+    });
+    const secondPage = page.waitForRequest((request) =>
+      request.url().includes("/activity?") && new URL(request.url()).searchParams.has("after"),
+    );
+    await page.goto(leave ? "/identity/transfer" : "/trust");
+    await secondPage;
+    const notice = page.getByRole("region", { name: "Signing history" });
+    const capture = async (state: string) => {
+      if (leave || !process.env.JVC_HISTORY_SCREENSHOTS || browserName !== "chromium")
+        return;
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.screenshot({
+          path: `${process.env.JVC_HISTORY_SCREENSHOTS}/history-${state}-${width}.png`,
+        });
+      }
+    };
+    await expect(notice).toContainText(
+      "Loading your signing history. Saved 1 record.",
+    );
+    await capture("running");
+    if (leave) {
+      await page.getByRole("link", { name: "About", exact: true }).click();
+      await expect(notice).toContainText("You left before the read finished.");
     }
-  };
-  await expect(notice).toContainText(
-    "Loading your signing history. Saved 1 record.",
-  );
-  await capture("running");
-  release();
-  await expect(notice).toContainText("History load stopped. Saved 1 record.");
-  await expect(notice).toContainText(
-    "Signing waits until your history is ready.",
-  );
-  await expect(
-    page.getByText("Your public choices are unknown", { exact: false }).first(),
-  ).toBeVisible();
-  await capture("stopped");
-  fail = false;
-  await notice.getByRole("button", { name: "Retry" }).click();
-  await expect(notice).toBeHidden();
-  await expect(
-    page.getByText("Nobody yet.", { exact: false }).first(),
-  ).toBeVisible();
-});
+    release();
+    await expect(notice).toContainText("History load stopped. Saved 1 record.");
+    await expect(notice).toContainText(
+      "Signing waits until your history is ready.",
+    );
+    if (!leave)
+      await expect(page.getByText("Your public choices are unknown", { exact: false }).first()).toBeVisible();
+    await capture("stopped");
+    fail = false;
+    await notice.getByRole("button", { name: "Retry" }).click();
+    await expect(notice).toBeHidden();
+    if (!leave)
+      await expect(page.getByText("Nobody yet.", { exact: false }).first()).toBeVisible();
+  });
+}
 
 test("one timed out page halves its request limit and a stalled single record stops", async ({
   page,
