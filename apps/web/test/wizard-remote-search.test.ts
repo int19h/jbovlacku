@@ -1205,14 +1205,13 @@ test("S1 [F]: search.ts package notes and identity.ts backup note render links t
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
     const pkg: any = await store.get("packages", "en");
-    delete pkg.search_view;
-    for (const entry of pkg.entries) delete entry.search_status;
+    pkg.version = 2;
     await store.put("packages", "en", pkg);
   });
   await page.goto("/search?q=se&lang=en");
   const orderingNote = page.locator("main p.notice", {
     hasText:
-      "This package cannot tell you which definitions are retired in this view. Download a new package in Settings. Definitions comes first.",
+      "Download a new search package in Settings.",
   });
   await expect(orderingNote).toBeVisible();
   await expect(

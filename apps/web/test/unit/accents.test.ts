@@ -17,7 +17,7 @@ import {
 } from "../../src/model/typed-headword.ts";
 import { detectWord, wordFormFeedback } from "../../src/model/word-form.ts";
 import type { CachedPackage } from "../../src/data/search.ts";
-import type { DefinitionBody, PackageEntry } from "../../src/model/types.ts";
+import type { DefinitionBody, PackageEntry, PackageRow } from "../../src/model/types.ts";
 
 let localSearch: typeof import("../../src/data/search.ts").localSearch;
 before(async () => {
@@ -35,7 +35,7 @@ before(async () => {
   });
   localSearch = (await import("../../src/data/search.ts")).localSearch;
 });
-const entry = (spelling: string, digit: string): PackageEntry => ({
+const entry = (spelling: string, digit: string): PackageRow => ({
   event: "jve1:" + digit.repeat(64),
   word: { language: "jbo", spelling },
   language: "en",
@@ -43,8 +43,10 @@ const entry = (spelling: string, digit: string): PackageEntry => ({
   plain_text: "A synthetic name.",
   classification: { kind: "cmevla", selmaho: [] },
   body: null,
+  issuer:"ed25519:"+"a".repeat(64), notes:false, rafsi:[], rafsi_complete:true, attribution:null, search_status:"active",
 });
 const cache = (): CachedPackage => ({
+  version:3 as const, search_view:"jve1:"+"a".repeat(64),
   snapshot: "sha256:" + "a".repeat(64),
   entries: [entry("dján", "a"), entry("djan", "b")],
 });

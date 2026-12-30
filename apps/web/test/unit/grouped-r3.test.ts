@@ -48,7 +48,7 @@ const entries = (): PackageEntry[] =>
     plain_text: "Synthetic definition.",
     classification: { kind: "other", selmaho: [] },
     body: null,
-    search_status: { view, status: "active" },
+    search_status: "active",
   }));
 for (const query of [
   "mi klama.",
@@ -72,7 +72,7 @@ for (const query of [
     } as unknown as Evaluation;
     for (const group of ["lojban", "definitions"] as const) {
       assert.equal(
-        local.localSearch(rows, query, undefined, false, { group, view })
+        local.localSearch(rows, query, undefined, false, { group, view, packageView: view })
           .allLojban,
         true,
       );
@@ -119,7 +119,7 @@ for (const query of [
     } as unknown as Evaluation;
     for (const group of ["lojban", "definitions"] as const) {
       assert.equal(
-        local.localSearch(rows, query, undefined, false, { group, view })
+        local.localSearch(rows, query, undefined, false, { group, view, packageView: view })
           .allLojban,
         false,
       );
@@ -138,7 +138,7 @@ for (const query of [
       );
     }
   });
-test("package view binds compact statuses, while old v2 and v1 stay readable", () => {
+test("package view binds compact statuses, old packages need a fresh download", () => {
   const row = {
     ...entries()[0],
     issuer: "ed25519:" + "c".repeat(64),
@@ -148,7 +148,7 @@ test("package view binds compact statuses, while old v2 and v1 stay readable", (
     attribution: null,
   };
   const compact = { ...row, search_status: "active" };
-  const pkg = { snapshot, version: 2, search_view: view, entries: [compact] };
+  const pkg = { snapshot, version: 3, search_view: view, entries: [compact] };
   assert.doesNotThrow(() => local.validateCachedPackage(pkg, "en"));
   assert.equal(
     local.localSearch(pkg.entries as any, "mi", undefined, false, {
@@ -163,7 +163,7 @@ test("package view binds compact statuses, while old v2 and v1 stay readable", (
     } as any).allLojban,
     false,
   );
-  assert.doesNotThrow(() =>
+  assert.throws(() =>
     local.validateCachedPackage({ snapshot, version: 2, entries: [row] }, "en"),
   );
   const {
@@ -175,7 +175,7 @@ test("package view binds compact statuses, while old v2 and v1 stay readable", (
     search_status,
     ...v1
   } = row;
-  assert.doesNotThrow(() =>
+  assert.throws(() =>
     local.validateCachedPackage({ snapshot, entries: [v1] }, "en"),
   );
   assert.equal(local.localSearch([v1], "mi").allLojban, false);
@@ -183,7 +183,7 @@ test("package view binds compact statuses, while old v2 and v1 stay readable", (
     { ...pkg, search_view: "bad" },
     { ...pkg, extra: true },
     { ...pkg, version: 1 },
-    { ...pkg, entries: [row] },
+    { ...pkg, entries: [{...row,search_status:{view,status:"active"}}] },
     { ...pkg, entries: [{ ...compact, search_status: "unknown" }] },
     { ...pkg, entries: [{ ...compact, search_status: { status: "active" } }] },
     { snapshot, version: 2, entries: [compact] },

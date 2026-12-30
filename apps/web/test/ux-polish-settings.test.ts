@@ -360,6 +360,8 @@ test("Settings opened offline says that the server did not answer", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "eo", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries: [],
     });
@@ -719,6 +721,8 @@ test("offline Settings leaves the state of a saved package to its row", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "eo", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [{}],
     });
@@ -771,6 +775,8 @@ test("a package note follows the list after another tab removed the package", as
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "eo", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [],
     });
@@ -800,145 +806,6 @@ test("a package note follows the list after another tab removed the package", as
     "The English package is no longer saved in this browser.",
   );
   await other.close();
-});
-
-test("a package note does not contradict the version that another tab refreshed", async ({
-  page,
-  context,
-}) => {
-  await page.goto("/about");
-  await page.locator("main h1").waitFor();
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("packages", "eo", {
-      snapshot: "sha256:" + "a".repeat(64),
-      entries: [],
-    });
-  });
-  // Only this tab gets a damaged version 2 index, so its download saves
-  // version 1. The other tab refreshes to a valid version 2.
-  await page.route("**/api/v1/packages/en?**", (route) =>
-    new URL(route.request().url()).searchParams.get("version") === "2"
-      ? route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: "{}",
-        })
-      : route.continue(),
-  );
-  await settings(page);
-  await page
-    .getByLabel("Download a package", { exact: true })
-    .selectOption("en");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
-  const row = (p: Page) =>
-    p
-      .locator(".row", {
-        has: p.locator(
-          "[data-package-control=remove][data-package-language=en]",
-        ),
-      })
-      .locator("small");
-  const note = page.locator("[data-package-note=en]");
-  await expect(row(page)).toContainText("version 1");
-  await expect(note).toContainText("version 1");
-  const other = await context.newPage();
-  await settings(other);
-  await other
-    .getByRole("button", { name: "Refresh English", exact: true })
-    .click();
-  await expect(row(other)).toContainText("version 2");
-  // This removal rebuilds the list from storage, which now has version 2.
-  await page
-    .locator("[data-package-control=remove][data-package-language=eo]")
-    .click();
-  await expect(row(page)).toContainText("version 2");
-  await expect(note).not.toContainText("in this browser as version");
-  await expect(note).toHaveText(
-    /^The English search package is saved in this browser\. This download saved version 1 because version 2 failed: /,
-  );
-  await other.close();
-});
-
-test("a note after a version 1 fallback gives the cause and no recovery instruction", async ({
-  page,
-}) => {
-  // A damaged version 2 index fails its hash check. The version 1 package
-  // then downloads, so the reader has a usable package.
-  await page.route("**/api/v1/packages/en?**", (route) =>
-    new URL(route.request().url()).searchParams.get("version") === "2"
-      ? route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: "{}",
-        })
-      : route.continue(),
-  );
-  await settings(page);
-  await page
-    .getByLabel("Download a package", { exact: true })
-    .selectOption("en");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
-  const note = page.locator("[data-package-note=en]");
-  await expect(note).toHaveText(
-    "The English search package is saved in this browser. This download saved version 1 because version 2 failed: The search package hash did not match.",
-  );
-  const row = page
-    .locator(".row", {
-      has: page.locator(
-        "[data-package-control=remove][data-package-language=en]",
-      ),
-    })
-    .locator("small");
-  await expect(row).toContainText(
-    "Version 1 was saved instead of version 2: The search package hash did not match.",
-  );
-  await expect(row).not.toContainText("download another package");
-});
-
-test("a saved fallback reason that ends with the recovery instruction shows only the cause", async ({
-  page,
-}) => {
-  // A damaged version 2 index makes the download save version 1 with a
-  // reason.
-  await page.route("**/api/v1/packages/en?**", (route) =>
-    new URL(route.request().url()).searchParams.get("version") === "2"
-      ? route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: "{}",
-        })
-      : route.continue(),
-  );
-  await settings(page);
-  await page
-    .getByLabel("Download a package", { exact: true })
-    .selectOption("en");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
-  await expect(page.locator("[data-package-note=en]")).toContainText(
-    "saved version 1",
-  );
-  // Earlier code saved the whole error message as the reason.
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const cached = await store.get("packages", "en");
-    cached.downgrade =
-      "The search package hash did not match. Search this server or download another package.";
-    await store.put("packages", "en", cached);
-  });
-  await settings(page);
-  const row = page
-    .locator(".row", {
-      has: page.locator(
-        "[data-package-control=remove][data-package-language=en]",
-      ),
-    })
-    .locator("small");
-  await expect(row).toContainText(
-    "Version 1 was saved instead of version 2: The search package hash did not match.",
-  );
-  await expect(row).not.toContainText("download another package");
 });
 
 test("a new saved value from another tab clears an earlier failed save", async ({
@@ -1009,25 +876,20 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
     }[] = [];
     let sharedV2Part = "";
     let addedV2Part = "";
-    for (const version of [1, 2] as const) {
+    for (const version of [3] as const) {
       const rows = ids.map((event, index) => ({
         event,
-        word: { language: "jbo", spelling: ["cukta", "klama", "zdani"][index] },
-        language: "en",
+        spelling: ["cukta", "klama", "zdani"][index],
         glosses: [{ language: "en", text: `item ${index}`, sense: null }],
         plain_text: `item ${index}`,
         classification: { kind: "gismu", selmaho: [] },
         body: null,
-        ...(version === 2
-          ? {
               issuer: `ed25519:${"a".repeat(64)}`,
               notes: false,
               rafsi: [],
               rafsi_complete: true,
               attribution: null,
               search_status: "active",
-            }
-          : {}),
       }));
       const slices = upgraded
         ? [[rows[0]], [rows[1]], [rows[2]]]
@@ -1038,7 +900,7 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
         store.set(`/package-parts/${hash}`, bytes);
         return { bytes: bytes.length, count: slice.length, hash };
       });
-      if (version === 2) {
+      if (version === 3) {
         sharedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[0].hash)}`;
         if (upgraded)
           addedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[1].hash)}`;
@@ -1048,7 +910,10 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
         language: "en",
         parts,
         snapshot,
-        ...(version === 2 ? { search_view: view } : {}),
+        search_view: view, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+},
       });
       store.set(`/packages/en/${version}`, pkg);
       const descriptor = {
@@ -1056,8 +921,8 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
         hash: sha256Id(pkg),
         language: "en",
       };
-      if (version === 2) package_versions.push({ ...descriptor, version: 2 });
-      else packages.push(descriptor);
+      package_versions.push({ ...descriptor, version: 3 });
+      packages.push(descriptor);
     }
     store.set(
       "/manifest",
@@ -1092,7 +957,7 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
       seen[phase].push(`${url.pathname}${url.search}`);
       let key = decodeURIComponent(url.pathname.slice("/api/v1".length));
       if (key === "/packages/en")
-        key += `/${url.searchParams.get("version") ?? "1"}`;
+        key += `/${url.searchParams.get("version") ?? "3"}`;
       const body = phases[phase].get(key);
       if (!body) {
         res.writeHead(404, {
@@ -1152,7 +1017,7 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
         ),
       })
       .locator("small");
-    const expectedDetail = `3 definitions · snapshot ${snapshot.slice(7, 19)}… · version 2`;
+    const expectedDetail = `3 definitions · snapshot ${snapshot.slice(7, 19)}… · version 3`;
     await expect(row).toHaveText(expectedDetail);
     await expect(row).not.toContainText("version 1");
 
@@ -1166,10 +1031,8 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
     await expect(row).toHaveText(expectedDetail);
     await expect(row).not.toContainText("version 1");
 
-    const v2ListPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}&version=2`;
     const v1ListPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}`;
-    expect(seen[1]).toContain(v2ListPath);
-    expect(seen[1]).not.toContain(v1ListPath);
+    expect(seen[1]).toContain(v1ListPath);
     expect(seen[1]).toContain(afterUpgrade.addedV2Part);
     expect(seen[1]).not.toContain(afterUpgrade.sharedV2Part);
   } finally {

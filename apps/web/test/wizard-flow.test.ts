@@ -127,9 +127,11 @@ async function seed(
       await store.put("drafts", "current", draft);
       const spellings = ["cukta", "valsi", ...(options.competitors ?? [])];
       await store.put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: spellings.map((spelling, i) => ({
+          search_status: "active",
           event: "jve1:" + String(i + 1).repeat(64),
           word: { language: "jbo", spelling },
           language: "en",

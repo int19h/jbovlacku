@@ -30,7 +30,7 @@ import type {
   Formation,
   LexicalKind,
   PackageEntry,
-  PackageEntryV2,
+  PackageRow,
 } from "./types.ts";
 import type { Draft } from "./draft.ts";
 import {
@@ -713,7 +713,7 @@ function sourceIndexFor(
     if (entry.classification.kind === "gismu")
       addKey(byGismuPrefix, plain.slice(0, 4), plain);
     if ("issuer" in entry) {
-      for (const rafsi of (entry as PackageEntryV2).rafsi)
+      for (const rafsi of (entry as PackageRow).rafsi)
         addKey(byRafsi, rafsi, plain);
     }
   }
@@ -771,7 +771,7 @@ export function sourceOptions(
       summary: entry.plain_text,
     });
     const listed =
-      !wholeWord && "issuer" in entry ? (entry as PackageEntryV2).rafsi : [];
+      !wholeWord && "issuer" in entry ? (entry as PackageRow).rafsi : [];
     for (const rafsi of listed)
       if (!component.claims.some((claim) => claim.rafsi === rafsi)) {
         if (

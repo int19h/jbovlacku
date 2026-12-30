@@ -9,7 +9,7 @@ import {
 export { PackageValidationError };
 import {
   invalidPackage,
-  isV2,
+  hasPackageMetadata,
   PackageStorageError,
   type CachedPackage,
   type LocalHit,
@@ -1003,7 +1003,7 @@ export function summarizeHitEntries(
  */
 export function distinctHitRafsi(entries: readonly PackageEntry[]): string[] {
   return [
-    ...new Set(entries.flatMap((entry) => (isV2(entry) ? entry.rafsi : []))),
+    ...new Set(entries.flatMap((entry) => (hasPackageMetadata(entry) ? entry.rafsi : []))),
   ];
 }
 /**

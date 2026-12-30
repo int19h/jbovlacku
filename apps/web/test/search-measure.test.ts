@@ -58,6 +58,8 @@ test("measure real package routes and browser main-thread CPU", async ({
   await page.evaluate(async (entries) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries,
     });

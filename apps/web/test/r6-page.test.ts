@@ -11,6 +11,7 @@ const issuer = "ed25519:" + "a".repeat(64);
 const snapshot = "sha256:" + "b".repeat(64);
 
 const wordEntry = (index: number, spelling = "broda") => ({
+  search_status: "active",
   event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
   word: { language: "jbo", spelling },
   language: "en",
@@ -55,7 +56,7 @@ test("ordinary part lookup shows every rafsi with no cap notice", async ({
   page,
 }) => {
   await page.goto("/");
-  const pkg = { snapshot, version: 2, entries: [wordEntry(0), wordEntry(1)] };
+  const pkg = { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [wordEntry(0), wordEntry(1)] };
   await seedPackages(page, { en: pkg });
   await blockPackageDownloads(page);
   await startLujvoDraft(page);
@@ -67,7 +68,7 @@ test("ordinary part lookup shows every rafsi with no cap notice", async ({
 
 test("ordinary typed-word check lists every definition", async ({ page }) => {
   await page.goto("/");
-  const pkg = { snapshot, version: 2, entries: [wordEntry(0), wordEntry(1)] };
+  const pkg = { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [wordEntry(0), wordEntry(1)] };
   await seedPackages(page, { en: pkg });
   await blockPackageDownloads(page);
   await page.goto("/new/meaning?word=broda");
@@ -87,7 +88,7 @@ test("a 1001-entry word keeps every definition and claim through Add", async ({
   await page.goto("/");
   const entries = Array.from({ length: 1001 }, (_, index) => wordEntry(index));
   entries[1000].rafsi = ["raf1000"];
-  await seedPackages(page, { en: { snapshot, version: 2, entries } });
+  await seedPackages(page, { en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries } });
   await blockPackageDownloads(page);
   await startLujvoDraft(page);
   await page.getByLabel("Add a part").fill("broda");
@@ -149,7 +150,7 @@ test("adjacent Adds keep their click order", async ({ page }) => {
     rafsi: ["brode"],
   };
   await seedPackages(page, {
-    en: { snapshot, version: 2, entries: [...broda, brode] },
+    en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [...broda, brode] },
   });
   await blockPackageDownloads(page);
   await startLujvoDraft(page);
@@ -188,7 +189,7 @@ test("navigating away right after Add keeps the component", async ({
   const entries = Array.from({ length: 10001 }, (_, index) =>
     wordEntry(index),
   );
-  await seedPackages(page, { en: { snapshot, version: 2, entries } });
+  await seedPackages(page, { en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries } });
   await blockPackageDownloads(page);
   await startLujvoDraft(page);
   await page.getByLabel("Add a part").fill("broda");
@@ -218,7 +219,7 @@ test("the typed-word check caps a 1001-definition word with show-all", async ({
 }) => {
   await page.goto("/");
   const entries = Array.from({ length: 1001 }, (_, index) => wordEntry(index));
-  await seedPackages(page, { en: { snapshot, version: 2, entries } });
+  await seedPackages(page, { en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries } });
   await blockPackageDownloads(page);
   await page.goto("/new/meaning?word=broda");
   await expect(page.getByText("Already exists:")).toBeVisible();
@@ -272,6 +273,7 @@ test("the typed-word check pages a 100000-definition word in batches", async ({
       const entries = [];
       for (let index = 0; index < 100000; index += 1)
         entries.push({
+          search_status: "active",
           event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
           word: { language: "jbo", spelling: "broda" },
           language: "en",
@@ -286,8 +288,9 @@ test("the typed-word check pages a 100000-definition word in batches", async ({
           attribution: null,
         });
       await new LocalStore().put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot,
-        version: 2,
+        version: 3,
         entries,
       });
     },
@@ -355,8 +358,8 @@ test("a later language's rafsi row replaces the earlier one", async ({
     rafsi: ["bau"],
   });
   await seedPackages(page, {
-    en: { snapshot, version: 2, entries: [broda("en")] },
-    fr: { snapshot, version: 2, entries: [broda("fr")] },
+    en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [broda("en")] },
+    fr: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [broda("fr")] },
   });
   await blockPackageDownloads(page);
   const words = await page.evaluate(async () => {
@@ -408,8 +411,8 @@ test("exactly 1000 rafsi rows show no limited notice", async ({ page }) => {
     rafsi: ["zzz"],
   };
   await seedPackages(page, {
-    en: { snapshot, version: 2, entries: enEntries },
-    fr: { snapshot, version: 2, entries: [frEntry] },
+    en: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: enEntries },
+    fr: { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries: [frEntry] },
   });
   await blockPackageDownloads(page);
   const words = await page.evaluate(async () => {
