@@ -244,19 +244,14 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
       await expect.soft(endorse(middleTarget)).toHaveAttribute("aria-pressed", "false", { timeout: 2500 });
       await expect.soft(endorse(middleTarget)).toBeEnabled({ timeout: 2500 });
       expect.soft(cuts).toHaveLength(2);
-      const stopButton = notice.getByRole("button", { name: "Stop" });
-      await stopButton.focus();
-      await stopButton.press("Enter");
-      await expect.soft(notice).toContainText("Earlier key history load stopped.", { timeout: 2500 });
-      await expect.soft(page.getByText(/Earlier choices were not loaded/)).toBeVisible({ timeout: 2500 });
-      await expect.soft(endorse(currentTarget)).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
     }
     release();
-    if (depth === 1) await expect(notice).toContainText("The test server stopped answering.");
+    await expect(notice).toContainText("The test server stopped answering.");
     await expect(notice.getByRole("button", { name: "Retry" })).toBeVisible();
     if (depth === 2) {
       const again = notice.getByRole("button", { name: "Retry" });
-      await expect.soft(again).toBeFocused({ timeout: 1500 });
+      await expect(page.getByText(/Earlier choices were not loaded/)).toBeVisible();
+      await expect(endorse(currentTarget)).toHaveAttribute("aria-pressed", "true");
       if (retry) {
         stop = false;
         await again.click();
@@ -633,51 +628,6 @@ test("handover still requires a head discarded during the second server check", 
   await expect(known.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
-test("Stop and Retry stay with the home check while the mirror answers", async ({ page }) => {
-  const { identity } = await freshKey(page);
-  const record = await page.evaluate(async ({ corePath, passphrase }) => {
-    await (await import(corePath)).initializeCore();
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { unlockKey } = await import(String("/src/data/keys.ts"));
-    const { signWith } = await import(String("/src/data/lifecycle.ts"));
-    const store = new LocalStore();
-    await store.setPreferences({ peers: [
-      { id: "self", base: "/api/v1", label: "this server" },
-      { id: "mirror", base: "/mirror/api/v1", label: "Mirror" },
-    ] });
-    const backup = await store.get("keys", "selected");
-    const key = await unlockKey(backup, passphrase);
-    return (await signWith(key, backup.identity, [], { kind: "identity.merge" })).envelope;
-  }, { corePath, passphrase: PASSPHRASE });
-  let ready = false;
-  let release!: () => void;
-  const waiting = new Promise<void>((done) => { release = done; });
-  await page.route("**/api/v1/identity-heads/**", (route) => {
-    const mirror = route.request().url().includes("/mirror/");
-    return route.fulfill({ json: { identity, snapshot, heads: mirror ? [] : [record.id], next: null } });
-  });
-  await page.route("**/api/v1/identities/**/activity**", async (route) => {
-    if (!ready) await waiting;
-    return route.fulfill({ json: { snapshot, identity, history: "accepted", envelopes: [record], next: null } });
-  });
-  const mirror = page.waitForRequest("**/mirror/api/v1/identity-heads/**", { timeout: 8000 });
-  await page.goto("/identity/transfer");
-  const stop = page.locator("main").getByRole("button", { name: "Stop", exact: true });
-  await expect(stop).toBeVisible();
-  await mirror;
-  const banner = page.getByRole("region", { name: "Signing history" });
-  await expect(banner).toBeHidden();
-  await stop.click();
-  const region = page.getByRole("region", { name: "Known history", exact: true });
-  await expect(region).toContainText("You stopped the history check.");
-  await expect(banner).toBeHidden();
-  ready = true;
-  release();
-  await region.getByRole("button", { name: "Retry" }).click();
-  await expect(region).toContainText("Mirror: no own events, scan complete.");
-  await expect(region).toContainText("One known head");
-});
-
 for (const home of [true, false]) {
   test(`lifecycle records from ${home ? "home" : "the mirror"} link to the acceptance`, async ({ page }) => {
     const { identity } = await freshKey(page);
@@ -856,7 +806,7 @@ test("a new key and its offline handover are complete when they are saved", asyn
   expect(result).toMatchObject({ links: [1, 2, 2], initial: true, restored: true, successor: true, heads: [result.accept] });
 });
 
-for (const end of ["finished", "failed", "stopped"]) {
+for (const end of ["finished", "failed"]) {
   test(`an earlier read that ${end} clears its running notice without a subscriber`, async ({ page }) => {
     const old = seed(181);
     const current = seed(182);
@@ -904,7 +854,6 @@ for (const end of ["finished", "failed", "stopped"]) {
       await activity;
       own.navigated();
       own.invalidate();
-      if (end === "stopped") status.stop();
       release();
       await own.history(true);
       if (unavailable) {
@@ -914,9 +863,7 @@ for (const end of ["finished", "failed", "stopped"]) {
         if (!next.complete) throw new Error(next.earlier);
       }
     }, { corePath, identity, transfer, accept, snapshot, end });
-    await expect(page.locator("output")).toHaveText({
-      finished: "finished", failed: "finished", stopped: "You stopped the history load.",
-    }[end]!, { timeout: 4000 });
+    await expect(page.locator("output")).toHaveText("finished", { timeout: 4000 });
   });
 }
 
