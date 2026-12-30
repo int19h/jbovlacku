@@ -657,6 +657,7 @@ test("a history read that meets another one reports the stored heads as they are
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const { seedOwn } = await import(String("/test/seed-own.ts"));
     const record = core.createEvent(
       crypto.getRandomValues(new Uint8Array(32)),
       [],
@@ -679,7 +680,7 @@ test("a history read that meets another one reports the stored heads as they are
     const list = store.list.bind(store);
     let saved: Promise<string[]> | undefined;
     store.list = async (name: string) => {
-      await (saved ??= (await import(String("/test/seed-own.ts"))).seedOwn(other, identity, [record]));
+      await (saved ??= seedOwn(other, identity, [record]));
       return list(name);
     };
     const history = await loadOwnHistory(store, identity, {
