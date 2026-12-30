@@ -322,6 +322,10 @@ test("own-history pagination rejects loops and malformed pages while preserving 
             const nextPage = scenario.pages[pages++] ?? scenario.pages.at(-1);
             return new Response(JSON.stringify(nextPage));
           }
+          if (path.includes("/activity?")) {
+            const envelopes = [parent, heads[0], heads[1]].sort((a, b) => a.id.localeCompare(b.id));
+            return Response.json({ snapshot, identity, history: "accepted", envelopes, next: null });
+          }
           eventReads++;
           const id = decodeURIComponent(
             path.split("/events/")[1].split("?")[0],
@@ -331,7 +335,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         try {
           results.push({
             name: scenario.name,
-            frontier: (await loadOwnHistory(store, identity, { probe: true })).frontier,
+            frontier: (await loadOwnHistory(store, identity)).frontier,
             pages,
             eventReads,
           });
@@ -664,7 +668,7 @@ test("a history read that meets another one reports the stored heads as they are
     const snapshot = "sha256:" + "a".repeat(64);
     const oldFetch = window.fetch;
     window.fetch = async (input, options) =>
-      String(input).includes("/api/v1/")
+      String(input).includes("/own-history-test/identity-heads/")
         ? Response.json({ snapshot, identity, heads: [record.id], next: null })
         : oldFetch(input, options);
     const store = new LocalStore();
@@ -679,7 +683,6 @@ test("a history read that meets another one reports the stored heads as they are
       return list(name);
     };
     const history = await loadOwnHistory(store, identity, {
-      accepted: true,
       peer: { id: "isolated", base: "/own-history-test", label: "test peer" },
     });
     return {
