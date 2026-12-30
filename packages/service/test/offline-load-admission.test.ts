@@ -23,13 +23,12 @@ import {
   utf8,
   wordId,
 } from "../../core/src/index.ts";
-import { importCapture } from "../../importer/src/index.ts";
+import { importFixture } from "../../importer/test/fixtures/detail-capture.ts";
 import { loadImportProposal } from "../../importer/src/load.ts";
 import {
   checkLoadedView,
   readLoadedView,
 } from "../../importer/src/load-config.ts";
-import { publishProposal } from "../../importer/src/storage.ts";
 import type { EvaluationRuntime } from "../src/evaluation.ts";
 import { DictionaryService } from "../src/service.ts";
 import type { Snapshot } from "../src/storage.ts";
@@ -355,27 +354,14 @@ async function prepareBaseOfflineLoadedDir() {
   const source = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
   const proposal = join(baseDir, "proposal");
-  await publishProposal(
-    proposal,
-    source,
-    manifest,
-    importCapture({
-      sourceBytes: source,
-      manifest,
-      seed: new Uint8Array(32).fill(42),
-      roots: [],
-    }),
-  );
+  await importFixture({
+    output: proposal,
+    sourceBytes: source,
+
+    seed: new Uint8Array(32).fill(42),
+    roots: [],
+  });
   await loadImportProposal({ directory: baseDir, proposal });
 
   return {
@@ -743,27 +729,14 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
     const source = await readFile(
       new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
     );
-    const manifest = JSON.parse(
-      await readFile(
-        new URL(
-          "../../importer/fixtures/lensisku-sample.manifest.json",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    );
     const proposal = join(dir, "proposal");
-    await publishProposal(
-      proposal,
-      source,
-      manifest,
-      importCapture({
-        sourceBytes: source,
-        manifest,
-        seed: new Uint8Array(32).fill(42),
-        roots: [],
-      }),
-    );
+    await importFixture({
+      output: proposal,
+      sourceBytes: source,
+
+      seed: new Uint8Array(32).fill(42),
+      roots: [],
+    });
     await loadImportProposal({ directory: dir, proposal });
 
     let { service, coordinator } = await openServer(dir, true);

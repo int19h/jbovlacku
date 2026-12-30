@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, test } from "node:test";
@@ -7,10 +7,9 @@ import {
   FileObjectStore,
   SqliteCoordinator,
 } from "../../../apps/server/src/storage.ts";
-import { contentHash, initializeCore } from "../../core/src/index.ts";
-import { importCapture, type CaptureManifest } from "../src/index.ts";
+import { initializeCore } from "../../core/src/index.ts";
+import { importFixture } from "./fixtures/detail-capture.ts";
 import { loadImportProposal } from "../src/load.ts";
-import { publishProposal } from "../src/storage.ts";
 
 const fixtures = new URL("../fixtures/", import.meta.url);
 before(async () =>
@@ -25,11 +24,10 @@ test("a later import of the same source loads around a refused definition", asyn
   const root = await mkdtemp(join(tmpdir(), "jvc-withheld-load-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sourceBytes = await readFile(new URL("lensisku-sample.json", fixtures));
-  const manifest: CaptureManifest = JSON.parse(
-    await readFile(new URL("lensisku-sample.manifest.json", fixtures), "utf8"),
-  );
   const seed = new Uint8Array(32).fill(42);
-  const first = importCapture({ sourceBytes, manifest, seed, roots: [] });
+  const firstPath = join(root, "first");
+  const first = await importFixture({ sourceBytes, seed, roots: [], output: firstPath });
+  await cp(firstPath, join(root, "second"), { recursive: true });
   const refused = structuredClone(first.journal.entries["4"].versions[0].carrier);
   const hash = (refused.envelope.header as any).content.hash as string;
 
@@ -37,13 +35,11 @@ test("a later import of the same source loads around a refused definition", asyn
   const next = JSON.parse(sourceBytes.toString());
   next.definitions[1].definition = "a changed letteral";
   const nextBytes = Buffer.from(JSON.stringify(next));
-  const nextManifest = { ...manifest, sha256: contentHash(nextBytes) };
-  const second = importCapture({
+  const second = await importFixture({
+    output: join(root, "second"),
     sourceBytes: nextBytes,
-    manifest: nextManifest,
     seed,
     roots: [],
-    journal: structuredClone(first.journal),
   });
   assert.equal(second.report.revised, 1);
   // The unchanged definition is sent and selected again, with the same body.
@@ -63,11 +59,10 @@ test("a later import of the same source loads around a refused definition", asyn
       refused_bodies: [{ hash, reason: "private", since: "2026-12-27T10:00:00Z" }],
     }),
   );
-  for (const [name, bytes, info, result] of [
-    ["first", sourceBytes, manifest, first],
-    ["second", nextBytes, nextManifest, second],
+  for (const [name, result] of [
+    ["first", first],
+    ["second", second],
   ] as const) {
-    await publishProposal(join(root, name), bytes, info, result);
     const loaded = await loadImportProposal({ proposal: join(root, name), directory });
     const coordinator = new SqliteCoordinator(join(directory, "coordinator.sqlite"));
     try {
@@ -85,19 +80,17 @@ test("a later import of the same source loads around a refused definition", asyn
 
 test("without the journal, the same source text gets another body", async () => {
   const sourceBytes = await readFile(new URL("lensisku-sample.json", fixtures));
-  const manifest: CaptureManifest = JSON.parse(
-    await readFile(new URL("lensisku-sample.manifest.json", fixtures), "utf8"),
-  );
   const seed = new Uint8Array(32).fill(42);
-  const bodyOf = (bytes: Buffer) =>
+  const bodyOf = async (bytes: Buffer) =>
     (
-      importCapture({
+      (await importFixture({
         sourceBytes: bytes,
-        manifest: { ...manifest, sha256: contentHash(bytes) },
         seed,
         roots: [],
-      }).journal.entries["4"].versions[0].carrier.envelope.header as any
+      })).journal.entries["4"].versions[0].carrier.envelope.header as any
     ).content.hash;
-  const later = Buffer.from(JSON.stringify({ ...JSON.parse(sourceBytes.toString()), later: 1 }));
-  assert.notEqual(bodyOf(sourceBytes), bodyOf(later));
+  const changed = JSON.parse(sourceBytes.toString());
+  changed.definitions[0].score = 100;
+  const later = Buffer.from(JSON.stringify(changed));
+  assert.notEqual(await bodyOf(sourceBytes), await bodyOf(later));
 });

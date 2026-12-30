@@ -10,14 +10,13 @@ import {
   initializeCore,
 } from "../../core/src/index.ts";
 import { emptyState, type State } from "../../service/src/storage.ts";
-import { canonical, importCapture, type CaptureManifest } from "../src/index.ts";
+import { canonical } from "../src/index.ts";
+import { importFixture } from "./fixtures/detail-capture.ts";
 import { admitImportProposal } from "../src/load.ts";
-import { publishProposal } from "../src/storage.ts";
 
 const seed = new Uint8Array(32).fill(42);
 const directories: string[] = [];
 let source: Buffer;
-let manifest: CaptureManifest;
 before(async () => {
   await initializeCore(
     await readFile(
@@ -26,12 +25,6 @@ before(async () => {
   );
   source = await readFile(
     new URL("../fixtures/lensisku-sample.json", import.meta.url),
-  );
-  manifest = JSON.parse(
-    await readFile(
-      new URL("../fixtures/lensisku-sample.manifest.json", import.meta.url),
-      "utf8",
-    ),
   );
 });
 after(async () => {
@@ -43,13 +36,14 @@ test("loader accepts more than 200000 admitted events and 400000 carrier records
   const root = await mkdtemp(join(tmpdir(), "jvc-import-load-limits-"));
   directories.push(root);
   const proposal = join(root, "proposal");
-  const imported = importCapture({
+  const imported = await importFixture({
+    output: proposal,
     sourceBytes: source,
-    manifest,
+
     seed,
     roots: [],
   });
-  await publishProposal(proposal, source, manifest, imported);
+
   const stream = createWriteStream(join(proposal, "carriers.jsonl"));
   const write = async (text: string) => {
     if (!stream.write(text)) await once(stream, "drain");

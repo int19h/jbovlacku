@@ -479,7 +479,11 @@ The All count is the number of definitions on the word. A language count stays h
 After the page knows the rafsi and the word spelling, it offers a vote on that pair. A pair that the page cannot name has no vote.
 A text that arrives later does not rebuild a card that is already shown. The reader keeps focus, a selection and an open disclosure. A press in the scored part of the page holds the next layout change until the press ends. After the header of a revision arrives, an open History gains a link to that revision.
 
-The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note appears at once with the reason and offers “Try again” and “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
+The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note gives the reason and offers another attempt or “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
+
+Each personal calculation gets 60 seconds once it starts. Time spent loading the base or waiting for another word does not count.
+If time runs out, the page says “Ranking was not calculated. The personal ranking took too long.” It offers “Retry” on the word, definition, search row or rafsi pair.
+The next word can run. As long as the browser remembers the timeout, only “Retry” starts that same calculation again.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
 While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
@@ -501,7 +505,7 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
 Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
-The app shows the saved count while it loads history. If the read stops, it shows the reason and a Retry button. Each request has its own 20-second limit.
+If a history read takes more than one second, the app shows the saved count at the bottom edge without moving the page. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -2649,6 +2653,12 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+The server allows one second for a site ranking, including any time in the queue.
+This limit also applies to converted words and the dictionary order for type assistance.
+When the queue is full, the server omits the ranking immediately.
+An unfinished calculation can still supply the answer on a later visit to the same evaluation.
+The server can deliver public inputs even when it omits the site ranking.
+
 If the host cannot run the whole ranking, it still returns HTTP 200 and the visible content.
 It adds `ranking_failure: "resource_unavailable"` and sets `calculation` to null.
 A word keeps its definitions, claims, statuses and source information. Its scores and layers are empty.
@@ -2659,6 +2669,7 @@ The marker does not apply to partial calculations, unavailable virtuals or histo
 When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
 Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
 In either view, show a missing position on a card only when there are layers for the word.
+A definition absent from the word's definitions list, a pair without a claim and an inactive pair have no rank. Score details explain that without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
 Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.

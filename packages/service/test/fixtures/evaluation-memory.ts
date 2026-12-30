@@ -128,7 +128,9 @@ async function describe(name: string, session: EvaluationSession) {
   results[name + " rank"] = digest(
     JSON.stringify(await session.rankWord(word)),
   );
-  results[name + " base"] = digest(await session.rankingBase());
+  const base = await session.rankingBase();
+  if (typeof base !== "string") throw new Error("Unexpected large base");
+  results[name + " base"] = digest(base);
   results[name + " inputs"] = digest(
     JSON.stringify(await session.rankingInputs(word)),
   );

@@ -298,12 +298,19 @@ main.surface-publish {
   max-width: 64rem;
   padding: 32px 20px 48px;
 }
+:root {
+  --notice-inset: var(--shell-notices, 0px);
+}
 .status {
   position: fixed;
-  left: 50%;
-  bottom: calc(16px + var(--page-status, 0px));
-  transform: translateX(-50%);
+  inset-inline: 16px;
+  margin-inline: auto;
+  width: fit-content;
+  bottom: calc(16px + var(--notice-inset, 0px));
   max-width: min(40rem, calc(100vw - 32px));
+  max-height: calc(100vh - 32px - var(--notice-inset, 0px));
+  max-height: calc(100dvh - 32px - var(--notice-inset, 0px));
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--ink3);
   border-radius: 10px;
@@ -311,11 +318,21 @@ main.surface-publish {
   font-size: 14px;
   z-index: 10;
 }
-/* The page gets this height at its end, so the notice covers no entry there. */
-.page-status {
+/* The page gets this height at its end, so the notices cover no entry there. */
+.shell-notices {
   position: fixed;
   inset: auto 0 0;
   z-index: 5;
+  max-height: 50vh;
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.shell-notices:has(> :not([hidden])) {
+  box-shadow: 0 -1px 0 var(--warn-line);
+}
+.page-status,
+.shell-notice {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 16px;
@@ -328,15 +345,20 @@ main.surface-publish {
   font-size: 14px;
 }
 #app {
-  padding-bottom: var(--page-status, 0px);
+  padding-bottom: var(--shell-space, 0px);
 }
 /* A window this low has no room for a part that stays. */
 @media (max-height: 16em) {
+  :root {
+    --notice-inset: 0px;
+  }
   #app {
     padding-bottom: 0;
   }
-  .page-status {
+  .shell-notices {
     position: static;
+    max-height: none;
+    overflow-y: visible;
   }
 }
 .status:empty {

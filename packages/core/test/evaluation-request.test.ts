@@ -15,11 +15,8 @@ import {
   type EvaluationRequest,
 } from "../src/index.ts";
 import * as wasm from "../generated/jvc_runtime.js";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../../importer/src/index.ts";
+import { canonical } from "../../importer/src/index.ts";
+import { importFixture } from "../../importer/test/fixtures/detail-capture.ts";
 
 const view = "jve1:" + "0".repeat(64);
 function request(extra: Partial<EvaluationRequest> = {}): EvaluationRequest {
@@ -167,18 +164,9 @@ test("evaluation, sessions, and ranking preserve the original core wire results"
   const sourceBytes = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest,
+
     seed: new Uint8Array(32).fill(42),
     roots: [],
   });
@@ -381,19 +369,10 @@ test("judgment delta exports share immutable state without trusting caller chang
   const sourceBytes = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
   const reviewer = new Uint8Array(32).fill(73);
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest,
+
     seed: new Uint8Array(32).fill(72),
     roots: [
       {
@@ -473,19 +452,10 @@ test("a child state stays readable after its parent is freed", async () => {
   const sourceBytes = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
   const reviewer = new Uint8Array(32).fill(73);
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest,
+
     seed: new Uint8Array(32).fill(72),
     roots: [
       {

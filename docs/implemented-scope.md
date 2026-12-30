@@ -28,7 +28,7 @@ Formation sources accept an omitted or null `word_ipa`. They reject `stem` and `
 The shared core owns the [version 1 text and address rules](format.md#3-bytes-identifiers-and-signatures): the Unicode 16.0.0 tables, the frozen control and white space sets, the refusal of unassigned characters in Lojban spellings, and the HTTPS address grammar.
 The web app, the assistance service, and both importers use the core to prepare a spelling and to check an address before they sign. The Unicode tables of the browser or of Node do not decide a signed spelling or an identifier.
 An importer composes a source spelling but never trims it. It reports a row as unresolved if the core refuses its spelling, and it keeps the exact source bytes.
-The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) compare the native core, the WebAssembly exports, the TypeScript facades, and both importers.
+The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) compare the native core, the WebAssembly exports, the TypeScript facades, and the SQL importer.
 
 The shared core accepts `entity`, `mass`, and `tuple` as retired tags in signed version 1 bodies.
 Sorting and uniqueness compare signed tag strings. A retired tag can appear beside its current equivalent without an automatic merge.
@@ -314,7 +314,7 @@ A full-dictionary evaluation can outlast that wait. A refresh reuses the accepte
 
 ## Lensisku import
 
-The importer prepares signed proposals from pinned local Lensisku JSON captures and SQL snapshots. Repeat imports reuse signed records and retain source evidence.
+The importer prepares signed proposals from pinned local Lensisku definition details and SQL snapshots. Repeat imports reuse signed records and retain source evidence.
 It converts supported explicit x-place forms and preserves unknown fields as unknown. It does not infer individual votes.
 The versioned conversion preserves exact source text, records Unicode scalar spans, and declares observed indices without a fixed arity claim.
 
@@ -324,13 +324,14 @@ They also accept adjacent Han, Hiragana, Katakana, and Hangul characters. Other 
 Quotations, component variables, notes, and etymology remain literal.
 The Lojban quotation guard preserves nested quotes and quoted closing markers.
 Mathematical expressions stay literal when the [finite operator guards](format.md#placeholder-conversion-during-import) recognize them.
-New SQL and REST publications omit derived vectors and caches with explicit source limitations.
-REST publications also omit viewer-specific values.
-The importer records unknown rights by default. The SQL command accepts `--lensisku-public-domain` for the exact Lensisku origin.
+List pages schedule detail reads from the last successful observation, including retries for unresolved definitions. Only detail responses supply public signed evidence.
+Detail supplies no numeric author evidence or place keyword numbers or languages. The writer uses the definition language for glosses and reports that inference.
+Changes without a new timestamp can escape a list scan. The capture command is outside this implementation.
+The importer records unknown rights by default. Both commands accept `--lensisku-public-domain` for the exact Lensisku origin.
 The run manifest records the choice. The notice covers new definitions, notes, glosses, and etymology and does not prove historical consent.
 Reused definitions keep their signed rights. Both commands propose `simple-routes-shun-v1` with `work` set to `200000`.
 
-The committed Node adapter test uses one signed profile event. Importer tests include a two-row fixture derived from a pinned 2,429-row API capture.
+The committed Node adapter test uses one signed profile event. Public import tests write local captures by hand.
 
 The SQL fixture retains four source definitions in English, French, and Russian, with available version history and numbered keywords.
 SQL extraction streams COPY blocks and joins source rows on disk. It retains separate language tags and separate word-level and definition-level rafsi evidence.
@@ -349,7 +350,7 @@ The SQL `--check-existing` mode requires a copied journal in fresh scratch outpu
 
 An offline command loads signed carriers, their selection, and their view into a Node data directory. Repeat loads preserve receipt positions.
 The loader sets no total event or carrier-record limit. Optional `--max-admitted-events` and `--max-carrier-records` quotas are off by default.
-The SQL estimate also has no budget by default. An operator can set one with `--budget-bytes`.
+Both import commands estimate size before signing and measure the proposal afterward. An operator can set an optional budget with `--budget-bytes`.
 Node startup restores the loaded view and its explicit state work budget. The server and loader require exclusive access to that directory.
 Full-capture runs remain separate development evidence, not part of the committed fixture tests.
 The [importer guide](../packages/importer/README.md) describes its input, journal, signing command, and limits.
@@ -702,6 +703,12 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
+The Node server prepares the public base once per evaluation and shares the word inputs with the personal view when requested.
+A separate worker runs the site ranking with no overlay. It accepts up to 16 MiB for the base and 4 MiB for the word.
+The reply limit is 4 MiB. Smaller delivery limits do not lower these limits.
+Readers wait up to one second for ranking. A calculation can continue for up to 60 seconds from admission.
+Each live evaluation keeps its last answer that finished after the readers left. Only a matching word, ordered conversion groups and reviewer option can use it.
+When the session ends, its ranking worker stops and the server discards the answer and credit.
 If the host omits a ranking, the word and direct virtual responses carry `ranking_failure`.
 The site view keeps event order after applying “My judgments first” and reads the word again on the next visit. The personal view keeps and uses complete public inputs.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
@@ -713,11 +720,12 @@ Zero allocations and removals also prevent that addition. It applies private blo
 
 A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
 `PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
-The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
+The page keeps two recent bases and up to 64 results in memory. A timeout takes one result slot until retry or eviction.
 Each evaluation session and personal ranker can reuse credit or a graph failure across words in both exact profiles.
 Each word still reports the work of its own successful graphs and computes its own scores and evidence.
 The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
-The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
+The ranker runs one job at a time. It stops the worker after 60 seconds of calculation or when the last caller leaves. Waiting jobs get a new worker.
+The page checks the current key and private choices again before using a reply. If they changed, it asks again for the current settings. Leaving the pinned page cancels its request.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
 The browser database `jbovlacku` starts at version 1. The app does not read a database of an earlier development build. A newer database is refused and stays unchanged, and an old tab stops when a newer version opens.
