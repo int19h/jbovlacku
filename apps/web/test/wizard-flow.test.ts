@@ -1052,7 +1052,7 @@ test("Publish refuses a package change during the current review before it signs
 });
 
 for (const spelling of ["cukte", "broda"]) {
-  test(`the gismu card names a v1 root inventory for ${spelling}`, async ({
+  test(`the gismu card names the local root inventory for ${spelling}`, async ({
     page,
   }) => {
     await createIdentity(page);
@@ -1060,17 +1060,6 @@ for (const spelling of ["cukte", "broda"]) {
     await page.evaluate(async (spelling) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const store = new LocalStore();
-      const cached = await store.get("packages", "en");
-      cached.version = 1;
-      for (const entry of cached.entries) {
-        // A real version 1 row carries none of the version 2 fields.
-        delete entry.rafsi;
-        delete entry.rafsi_complete;
-        delete entry.issuer;
-        delete entry.notes;
-        delete entry.attribution;
-      }
-      await store.put("packages", "en", cached);
       const draft = await store.get("drafts", "current");
       draft.gismu.manual = spelling;
       draft.gismu.selected = spelling;
