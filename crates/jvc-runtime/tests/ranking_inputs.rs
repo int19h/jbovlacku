@@ -550,10 +550,9 @@ fn net(result: &Value, target: &str) -> Value {
 fn ranking_inputs_give_the_ranking_of_the_full_evaluation() {
     for calculation in EXACT {
         let full = evaluation(evaluation_json(calculation));
-        let ranker = jvc_runtime::PersonalRanker::new(
-            &serde_json::to_vec(&full.ranking_base()).unwrap(),
-        )
-        .unwrap();
+        let ranker =
+            jvc_runtime::PersonalRanker::new(&serde_json::to_vec(&full.ranking_base()).unwrap())
+                .unwrap();
         for (label, overlay) in overlays() {
             for word in words() {
                 let result = both(&full, &overlay, &word).unwrap();
@@ -997,10 +996,9 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
         let full = evaluation(value);
         let canon_w = canonical_converted_word();
         let alias_w = alias_converted_word();
-        let ranker = jvc_runtime::PersonalRanker::new(
-            &serde_json::to_vec(&full.ranking_base()).unwrap(),
-        )
-        .unwrap();
+        let ranker =
+            jvc_runtime::PersonalRanker::new(&serde_json::to_vec(&full.ranking_base()).unwrap())
+                .unwrap();
 
         for (label, overlay) in overlays() {
             let refused = [

@@ -710,6 +710,8 @@ Zero allocations and removals also prevent that addition. It applies private blo
 A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
 `PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
 The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
+Each evaluation session and personal ranker can reuse credit or a graph failure across words in both exact profiles.
+Each word still reports the work of its own successful graphs and computes its own scores and evidence.
 The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
 The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.

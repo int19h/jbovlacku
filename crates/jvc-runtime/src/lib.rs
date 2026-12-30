@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::*;
 
+mod credit;
 mod word_results;
 pub use word_results::{
     WORD_RESULT_CONTRACT, WordResultPolicy, WordResultRequest, word_result_policy_binding_native,
@@ -611,6 +612,7 @@ pub fn rank_word_state_with_groups(
         groups,
         &jvc_rank::Limits::default(),
         MAX_FAILED_GRAPH_BYTES,
+        None,
     )
 }
 
@@ -621,6 +623,7 @@ fn rank_word_with_limits(
     groups: &[jvc_state::ConversionGroup],
     limits: &jvc_rank::Limits,
     max_failed_graph_bytes: usize,
+    mut credit: Option<&mut credit::Credit>,
 ) -> Result<Value> {
     jvc_state::validate_conversion_groups(groups)?;
     if evaluation
@@ -812,7 +815,7 @@ fn rank_word_with_limits(
     }
     // All targets of one context have the same people and the same graph.
     for (context, context_targets) in targets_by_context {
-        let contextual = jvc_state::evaluate_context_with_targets(
+        let contextual = jvc_state::evaluate_context_with_all_word_publications(
             evaluation,
             context,
             members.iter().copied(),
@@ -829,41 +832,59 @@ fn rank_word_with_limits(
             }
             graph_key = serde_json::to_string(&graph_description).unwrap();
             if !graphs.contains_key(&graph_key) && !failed_graphs.contains(&graph_key) {
+                let hit = credit.as_mut().and_then(|cache| cache.get(&graph_key));
                 #[cfg(test)]
-                word_graph_tests::GRAPH_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
-                let graph = jvc_rank::Graph::with_refusals(
-                    profile.unwrap(),
-                    contextual.actors.clone(),
-                    contextual.roots.clone(),
-                    contextual
-                        .rows
-                        .iter()
-                        .map(|row| {
-                            row.iter()
-                                .map(|e| jvc_rank::Edge {
-                                    to: e.to,
-                                    share: e.share.clone(),
-                                })
-                                .collect()
-                        })
-                        .collect(),
-                    contextual.refusals.clone(),
-                    limits,
-                );
-                match graph.and_then(|g| {
-                    let ranking = jvc_rank::rank(&g, parameters, limits.clone())?;
-                    Ok((ranking, jvc_rank::Influence::from_exact(g, parameters)))
-                }) {
-                    Ok((ranking, influence)) => {
+                if hit.is_none() {
+                    word_graph_tests::GRAPH_ATTEMPTS.with(|n| n.set(n.get() + 1));
+                }
+                let graph = || {
+                    jvc_rank::Graph::with_refusals(
+                        profile.unwrap(),
+                        contextual.actors.clone(),
+                        contextual.roots.clone(),
+                        contextual
+                            .rows
+                            .iter()
+                            .map(|row| {
+                                row.iter()
+                                    .map(|e| jvc_rank::Edge {
+                                        to: e.to,
+                                        share: e.share.clone(),
+                                    })
+                                    .collect()
+                            })
+                            .collect(),
+                        contextual.refusals.clone(),
+                        limits,
+                    )
+                };
+                let result = match hit {
+                    Some(None) => None,
+                    Some(Some(ranking)) => graph().ok().map(|g| (ranking, g)),
+                    None => {
+                        let result = graph().ok().and_then(|g| {
+                            jvc_rank::rank(&g, parameters, limits.clone())
+                                .ok()
+                                .map(|r| (r, g))
+                        });
+                        if let Some(cache) = &mut credit {
+                            cache.insert(&graph_key, result.as_ref().map(|(r, _)| r));
+                        }
+                        result
+                    }
+                };
+                match result {
+                    Some((ranking, graph)) => {
+                        let influence = jvc_rank::Influence::from_exact(graph, parameters);
                         exact &= ranking.exact;
                         graphs.insert(graph_key.clone(), (ranking, influence));
                     }
                     // The same graph fails again, so the word remembers it.
-                    Err(_) if graph_key.len() <= max_failed_graph_bytes - failed_graph_bytes => {
+                    None if graph_key.len() <= max_failed_graph_bytes - failed_graph_bytes => {
                         failed_graph_bytes += graph_key.len();
                         failed_graphs.insert(graph_key.clone());
                     }
-                    Err(_) => {}
+                    None => {}
                 }
             }
         }
@@ -1060,6 +1081,7 @@ pub struct EvaluationSession {
     base_identity: Option<String>,
     preparation: std::cell::RefCell<Option<ranking_preparation::SessionPreparation>>,
     preparation_generation: std::cell::Cell<u64>,
+    credit: std::cell::RefCell<credit::Credit>,
     word_results: std::cell::RefCell<Option<word_results::WordAttempt>>,
 }
 /// Build a session from original records without one combined request.
@@ -1481,6 +1503,7 @@ impl EvaluationSessionBuilder {
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
+            credit: Default::default(),
             word_results: Default::default(),
             base_identity,
             state: match base {
@@ -1504,6 +1527,7 @@ impl EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
+            credit: Default::default(),
             word_results: Default::default(),
             base_identity: None,
         })
@@ -1544,6 +1568,7 @@ impl EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
+            credit: Default::default(),
             word_results: Default::default(),
             base_identity: None,
             state: jvc_state::EvaluatedState::restore_host_result_checkpoint(
@@ -1563,6 +1588,7 @@ impl EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
+            credit: Default::default(),
             word_results: Default::default(),
             base_identity: None,
             state: jvc_state::EvaluatedState::restore_host_checkpoint(bytes, binding)
@@ -1578,6 +1604,7 @@ impl EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
+            credit: Default::default(),
             word_results: Default::default(),
             base_identity: None,
         })
@@ -1667,7 +1694,12 @@ impl EvaluationSession {
         output(StateExport::new(self.state.evaluation()))
     }
     pub fn rank(&self, word: &str) -> std::result::Result<String, JsValue> {
-        output(rank_word_state(self.state.evaluation(), word, None).map_err(fail)?)
+        output(
+            self.credit
+                .borrow_mut()
+                .rank(self.state.evaluation(), word, None, &[])
+                .map_err(fail)?,
+        )
     }
     /// Ranks one word with at most `reviewers` reviewer details per score.
     pub fn rank_with_reviewers(
@@ -1675,7 +1707,12 @@ impl EvaluationSession {
         word: &str,
         reviewers: usize,
     ) -> std::result::Result<String, JsValue> {
-        output(rank_word_state(self.state.evaluation(), word, Some(reviewers)).map_err(fail)?)
+        output(
+            self.credit
+                .borrow_mut()
+                .rank(self.state.evaluation(), word, Some(reviewers), &[])
+                .map_err(fail)?,
+        )
     }
     /// Ranks one word with optional reviewer limit and conversion groups.
     pub fn rank_groups(
@@ -1694,7 +1731,9 @@ impl EvaluationSession {
             parse_conversion_groups_value(&parse_json(groups).map_err(fail)?, "conversion")
                 .map_err(fail)?;
         output(
-            rank_word_state_with_groups(self.state.evaluation(), word, reviewers, &groups)
+            self.credit
+                .borrow_mut()
+                .rank(self.state.evaluation(), word, reviewers, &groups)
                 .map_err(fail)?,
         )
     }
@@ -1744,6 +1783,7 @@ fn overlay_value(overlay: Option<Vec<u8>>) -> std::result::Result<Option<Value>,
 /// overlay. It holds one ranking base and no records.
 #[wasm_bindgen]
 pub struct PersonalRanker {
+    credit: std::cell::RefCell<credit::Credit>,
     base: jvc_state::RankingBase,
 }
 #[wasm_bindgen]
@@ -1751,6 +1791,7 @@ impl PersonalRanker {
     #[wasm_bindgen(constructor)]
     pub fn new(base: &[u8]) -> std::result::Result<PersonalRanker, JsValue> {
         Ok(Self {
+            credit: Default::default(),
             base: ranking_wire(base)?,
         })
     }
@@ -1763,6 +1804,7 @@ impl PersonalRanker {
         overlay: Option<Vec<u8>>,
         reviewers: Option<usize>,
     ) -> std::result::Result<String, JsValue> {
+        self.credit.borrow_mut().bind(overlay.as_deref());
         let inputs: jvc_state::WordInputs = ranking_wire(inputs)?;
         let groups = inputs.conversion_groups();
         let evaluation =
@@ -1771,7 +1813,12 @@ impl PersonalRanker {
             .with_overlay(overlay_value(overlay)?.map(std::rc::Rc::new), |issuer| {
                 evaluation.lifecycle.is_suspended(issuer)
             });
-        output(rank_word_state_with_groups(&evaluation, word, reviewers, &groups).map_err(fail)?)
+        output(
+            self.credit
+                .borrow_mut()
+                .rank(&evaluation, word, reviewers, &groups)
+                .map_err(fail)?,
+        )
     }
 }
 fn ranking_wire<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> std::result::Result<T, JsValue> {
