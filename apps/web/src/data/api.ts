@@ -1624,6 +1624,7 @@ export async function remoteSearch(
     retired?: boolean;
     literal?: boolean;
     group?: import("../../../../packages/search/src/index.ts").SearchGroup;
+    view?: string | null;
   } = {},
   draftBody = false,
 ): Promise<SearchResponse> {
@@ -1638,7 +1639,11 @@ export async function remoteSearch(
   if (options.group) params.set("group", options.group);
   // Read the pin once: the context values, or the preferred view.
   const pinnedSnapshot = context ? context.snapshot : null;
-  const pinnedView = context ? context.view : preferredView;
+  const pinnedView = context
+    ? context.view
+    : options.view !== undefined
+      ? options.view
+      : preferredView;
   // An explicit context pins both values. A missing one would let the
   // server choose it, so the request does not start. A null context still
   // finds the current snapshot.
