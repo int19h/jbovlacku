@@ -157,8 +157,8 @@ test("a package build gives a turn between the rows of each phase and keeps ever
     records(60, (row) => building && seen[row].add(turn())),
     () => (building = false),
   );
-  // Both package versions encode each row, and the search index reads it.
-  for (const turns of seen) assert.ok(turns.size >= 3, `${turns.size} turns`);
+  // The package encodes each row, and the search index reads it.
+  for (const turns of seen) assert.ok(turns.size >= 2, `${turns.size} turns`);
   assert.equal(
     new Set(seen.flatMap((turns) => [...turns])).size,
     seen.reduce((sum, turns) => sum + turns.size, 0),
@@ -364,7 +364,6 @@ test("a checkpoint save and load give turns between their rows", async (t) => {
       effectiveDefinitions: null,
       effectiveClaims: [],
       packages: {},
-      packages2: {},
     },
   };
   const binding: CheckpointBinding = {
@@ -398,7 +397,6 @@ test("a checkpoint save and load give turns between their rows", async (t) => {
       effectiveClaims: [],
       searchDefinitions: statuses,
       packages: {},
-      packages2: {},
     }),
   );
 });

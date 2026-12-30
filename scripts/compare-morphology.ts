@@ -287,7 +287,7 @@ for pkg in top['packages']:
   if len(raw_part)!=part['bytes'] or 'sha256:'+hashlib.sha256(raw_part).hexdigest()!=part['hash']:
    stop(f"Package part hash mismatch for {part['hash']}.")
   for entry in json.loads(raw_part):
-   indexed.add(entry['word']['spelling'])
+   indexed.add(entry['spelling'])
 raw=set();seen=set();events=0
 body_hashes=hashlib.sha256()
 with db('coordinator.sqlite') as connection:

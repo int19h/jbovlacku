@@ -60,7 +60,7 @@ const imports = JSON.parse(
 const definition = "jve1:" + "0".repeat(64);
 const cached = {
   snapshot: "sha256:" + "a".repeat(64),
-  version: 2,
+  version: 3, search_view:"jve1:"+"9".repeat(64),
   entries: ["cukta", "dunda", "bangu"].map((spelling, index) => ({
     event: index === 0 ? definition : "jve1:" + String(index).repeat(64),
     word: { language: "jbo", spelling },
@@ -73,6 +73,7 @@ const cached = {
     notes: false,
     rafsi: ["cukta"],
     rafsi_complete: true,
+          search_status:"active",
     attribution: null,
   })),
 } as CachedPackage;

@@ -181,7 +181,7 @@ async function addCompetingClaimFixture(page: Page) {
               (entry) => entry.word.spelling === "vlacku",
             );
             if (
-              pkg?.version !== 2 ||
+              pkg?.version !== 3 ||
               !entries?.length ||
               entries.some((entry) => !("rafsi" in entry))
             ) {

@@ -158,18 +158,22 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
     assert.equal(await snapshot(), admitted.snapshot);
     return admitted;
   };
-  const entries = async (snapshot: string, version: 1 | 2) => {
-    const manifest = await read(
-      `/packages/en?snapshot=${snapshot}&version=${version}`,
-    );
+  const entries = async (snapshot: string) => {
+    const manifest = await read(`/packages/en?snapshot=${snapshot}&version=3`);
     assert.equal(manifest.snapshot, snapshot);
-    assert.equal(manifest.version, version);
+    assert.equal(manifest.version, 3);
     const parts = await Promise.all(
       manifest.parts.map((part: { hash: string }) =>
         read("/package-parts/" + part.hash),
       ),
     );
-    return parts.flat() as { event: string }[];
+    return parts
+      .flat()
+      .map(({ spelling, ...row }) => ({
+        ...row,
+        language: "en",
+        word: { language: "jbo", spelling },
+      })) as { event: string }[];
   };
   const wordRead = async (snapshot: string, suffix = "") => {
     const result = await read(
@@ -266,8 +270,8 @@ test("definition defaults compose with receipt filtering across package deltas a
   const publications = [retained, excluded];
   const verify = async (id: string, visible: string[]) => {
     const expected = visible.toSorted();
-    for (const version of [1, 2] as const) {
-      const packageEntries = await entries(id, version);
+    {
+      const packageEntries = await entries(id);
       assert.deepEqual(
         packageEntries.map((entry) => entry.event),
         expected,
@@ -282,11 +286,9 @@ test("definition defaults compose with receipt filtering across package deltas a
             (publication) => publication.envelope.id === entry.event,
           )!.envelope.header.content!.hash,
         );
-        if (version === 2) {
-          assert.equal(entry.notes, false);
-          assert.equal(entry.attribution, null);
-          assert.deepEqual(entry.rafsi, []);
-        }
+        assert.equal(entry.notes, false);
+        assert.equal(entry.attribution, null);
+        assert.deepEqual(entry.rafsi, []);
       }
     }
     const result = await wordRead(id);
@@ -446,26 +448,26 @@ test("a rafsi assignment stays unknown when every definition is inert", async ()
   assert.ok(result.unavailable_scores.includes(assignment));
 });
 
-test("both package versions update receipt membership after a transfer-only delta and retain historical and deprecated entries", async () => {
+test("the package updates receipt membership after a transfer-only delta and retain historical and deprecated entries", async () => {
   const { view, admit, snapshot, entries } = await fixture();
   const controlSeed = new Uint8Array(32).fill(36);
   const control = signedDefinition([], "e".repeat(32), controlSeed);
   const concurrent = signedDefinition();
   await admit(view, control, concurrent);
   const prior = await snapshot();
-  for (const version of [1, 2] as const)
-    assert.deepEqual(
-      (await entries(prior, version)).map((entry) => entry.event),
-      [control.envelope.id, concurrent.envelope.id].sort(),
-    );
+
+  assert.deepEqual(
+    (await entries(prior)).map((entry) => entry.event),
+    [control.envelope.id, concurrent.envelope.id].sort(),
+  );
   const transfer = signedTransfer();
   await admit(transfer);
   const transferred = await snapshot();
-  for (const version of [1, 2] as const)
-    assert.deepEqual(
-      (await entries(transferred, version)).map((entry) => entry.event),
-      [control.envelope.id],
-    );
+
+  assert.deepEqual(
+    (await entries(transferred)).map((entry) => entry.event),
+    [control.envelope.id],
+  );
   const after = signedDefinition([transfer.envelope.id], "d".repeat(32));
   await admit(after);
   const deprecated = createEvent(
@@ -477,13 +479,13 @@ test("both package versions update receipt membership after a transfer-only delt
   );
   await admit(deprecated);
   const current = await snapshot();
-  for (const version of [1, 2] as const) {
+  {
     assert.deepEqual(
-      (await entries(current, version)).map((entry) => entry.event),
+      (await entries(current)).map((entry) => entry.event),
       [control.envelope.id],
     );
     assert.deepEqual(
-      (await entries(prior, version)).map((entry) => entry.event),
+      (await entries(prior)).map((entry) => entry.event),
       [control.envelope.id, concurrent.envelope.id].sort(),
     );
   }
@@ -526,10 +528,10 @@ test("packages rebuild legacy checkpoint bytes and keep receipt filtering after 
   await restart();
   assert.equal(loads, 2);
   assert.deepEqual(errors, []);
-  for (const version of [1, 2] as const) {
-    assert.deepEqual(await entries(current, version), []);
+  {
+    assert.deepEqual(await entries(current), []);
     assert.deepEqual(
-      (await entries(prior, version)).map((entry) => entry.event),
+      (await entries(prior)).map((entry) => entry.event),
       [concurrent.envelope.id],
     );
   }
@@ -543,26 +545,24 @@ test("package discovery without a configured view still filters inert definition
   await admit(view, definition);
   const prior = await snapshot();
   assert.deepEqual(
-    (await entries(prior, 1)).map((entry) => entry.event),
+    (await entries(prior)).map((entry) => entry.event),
     [definition.envelope.id],
   );
   await admit(signedTransfer());
   const current = await snapshot();
   const manifest = await read("/manifest");
-  for (const version of [1, 2] as const) {
-    const empty = await read(
-      `/packages/en?snapshot=${current}&version=${version}`,
-    );
+  {
+    const empty = await read(`/packages/en?snapshot=${current}&version=3`);
     assert.equal(empty.snapshot, current);
-    assert.equal(empty.version, version);
+    assert.equal(empty.version, 3);
     assert.deepEqual(empty.parts, []);
     const bytes = utf8(canonicalize(utf8(JSON.stringify(empty))));
-    const advertised = (
-      version === 1 ? manifest.packages : manifest.package_versions
-    ).find((pkg: { language: string }) => pkg.language === "en");
+    const advertised = manifest.package_versions.find(
+      (pkg: { language: string }) => pkg.language === "en",
+    );
     assert.equal(advertised.hash, contentHash(bytes));
     assert.equal(advertised.bytes, bytes.length);
-    assert.deepEqual(await entries(current, version), []);
+    assert.deepEqual(await entries(current), []);
   }
 });
 
@@ -578,16 +578,16 @@ test("packages add a pending definition when a later dependency-only delta makes
   const definition = signedDefinition([predecessor.envelope.id]);
   await admit(view, definition);
   const prior = await snapshot();
-  for (const version of [1, 2] as const)
-    assert.deepEqual(await entries(prior, version), []);
+
+  assert.deepEqual(await entries(prior), []);
   await admit(predecessor);
   const current = await snapshot();
-  for (const version of [1, 2] as const) {
+  {
     assert.deepEqual(
-      (await entries(current, version)).map((entry) => entry.event),
+      (await entries(current)).map((entry) => entry.event),
       [definition.envelope.id],
     );
-    assert.deepEqual(await entries(prior, version), []);
+    assert.deepEqual(await entries(prior), []);
   }
 });
 
@@ -669,11 +669,11 @@ test("package receipt filtering preserves imported entries and alternate-view se
   );
   await admit(view, alternate, imported);
   const current = await snapshot();
-  for (const version of [1, 2] as const)
-    assert.deepEqual(
-      (await entries(current, version)).map((entry) => entry.event),
-      [imported.envelope.id],
-    );
+
+  assert.deepEqual(
+    (await entries(current)).map((entry) => entry.event),
+    [imported.envelope.id],
+  );
   for (const selected of [view, alternate]) {
     const params = new URLSearchParams({
       snapshot: current,
@@ -785,7 +785,7 @@ test("unavailable receipts keep completed manifest and raw history readable whil
     new Request(`http://local.invalid/api/v1/words/jvw1:${"0".repeat(64)}`),
   );
   assert.equal(probe.status, 503);
-  for (const path of ["/packages/en", "/packages/en?version=2"]) {
+  for (const path of ["/packages/en", "/packages/en?version=3"]) {
     const response = await restored.fetch(
       new Request("http://local.invalid/api/v1" + path),
     );
@@ -815,7 +815,7 @@ test("unavailable receipts keep completed manifest and raw history readable whil
   );
   assert.equal(saved.packages.effectiveDefinitions, null);
   assert.deepEqual(
-    (await entries(prior, 1)).map((entry) => entry.event),
+    (await entries(prior)).map((entry) => entry.event),
     [definition.envelope.id],
   );
   restored.options.stateLimits = undefined;
@@ -831,11 +831,11 @@ test("unavailable receipts keep completed manifest and raw history readable whil
   const recoveredManifest = await read("/manifest");
   assert.equal(recoveredManifest.snapshot, recovered.snapshot);
   assert.equal(recoveredManifest.packages_available, true);
-  for (const version of [1, 2] as const)
-    assert.deepEqual(
-      (await entries(recovered.snapshot, version)).map((entry) => entry.event),
-      [definition.envelope.id],
-    );
+
+  assert.deepEqual(
+    (await entries(recovered.snapshot)).map((entry) => entry.event),
+    [definition.envelope.id],
+  );
   assert.deepEqual(saved.packages.effectiveDefinitions, [
     definition.envelope.id,
   ]);
@@ -1003,14 +1003,12 @@ test("known-word package evidence follows status-only changes, retirement filter
   await f.admit(f.view, definition);
   const prior = await f.snapshot();
   const packageRows = async (snapshot: string) =>
-    (await f.entries(snapshot, 2)) as any[];
+    (await f.entries(snapshot)) as any[];
   assert.equal((await packageRows(prior))[0].search_status, "active");
   const firstManifest = await f.read(
-    `/packages/en?snapshot=${prior}&version=2`,
+    `/packages/en?snapshot=${prior}&version=3`,
   );
   assert.equal(firstManifest.search_view, f.view.envelope.id);
-  const v1 = await f.entries(prior, 1);
-  assert.equal("search_status" in v1[0], false);
   assert.ok(saved);
   delete (saved.packages as any).searchDefinitions;
   delete (saved.packages as any).searchView;
@@ -1041,7 +1039,7 @@ test("known-word package evidence follows status-only changes, retirement filter
   const retiredRows = await packageRows(current);
   assert.equal(retiredRows[0].search_status, "retired");
   const secondManifest = await f.read(
-    `/packages/en?snapshot=${current}&version=2`,
+    `/packages/en?snapshot=${current}&version=3`,
   );
   assert.equal(secondManifest.search_view, f.view.envelope.id);
   assert.notEqual(secondManifest.parts[0].hash, firstManifest.parts[0].hash);
@@ -1077,27 +1075,18 @@ test("known-word package evidence follows status-only changes, retirement filter
     }).allLojban,
     false,
   );
-  assert.equal(localSearch(v1 as any, "klama").allLojban, false);
 });
 
-test("package evidence stores one view per manifest and keeps v1 and signed bytes unchanged", async () => {
+test("package evidence stores one view per manifest and keeps signed bytes unchanged", async () => {
   const f = await fixture();
   const definition = signedDefinition();
   await f.admit(f.view, definition);
   const snapshot = await f.snapshot();
-  const manifest = await f.read(`/packages/en?snapshot=${snapshot}&version=2`);
+  const manifest = await f.read(`/packages/en?snapshot=${snapshot}&version=3`);
   assert.equal(manifest.search_view, f.view.envelope.id);
-  const rows = (await f.entries(snapshot, 2)) as any[];
+  const rows = (await f.entries(snapshot)) as any[];
   assert.equal(rows[0].search_status, "active");
   assert.equal(JSON.stringify(rows).includes(f.view.envelope.id), false);
-  const v1 = await f.read(`/packages/en?snapshot=${snapshot}&version=1`);
-  assert.deepEqual(Object.keys(v1).sort(), [
-    "language",
-    "parts",
-    "snapshot",
-    "version",
-  ]);
-  assert.equal("search_status" in (await f.entries(snapshot, 1))[0], false);
   const savedEnvelope = await f.read(
     `/events/${definition.envelope.id}?snapshot=${snapshot}`,
   );
@@ -1129,21 +1118,17 @@ test("package evidence stores one view per manifest and keeps v1 and signed byte
     "jve1:" + "f".repeat(64),
   );
   assert.deepEqual(
-    alternate.packages2.en.manifest.parts,
-    base.packages2.en.manifest.parts,
+    alternate.packages.en.manifest.parts,
+    base.packages.en.manifest.parts,
   );
-  assert.notEqual(alternate.packages2.en.hash, base.packages2.en.hash);
+  assert.notEqual(alternate.packages.en.hash, base.packages.en.hash);
   assert.equal(
-    (alternate.packages2.en.manifest as any).search_view,
+    (alternate.packages.en.manifest as any).search_view,
     "jve1:" + "f".repeat(64),
-  );
-  assert.equal(
-    alternate.packages.en.hash,
-    contentHash(utf8(canonicalize(utf8(JSON.stringify(v1))))),
   );
 });
 
-test("checkpoint restore upgrades old per-entry view metadata and preserves compatible new packages", async () => {
+test("checkpoint restore preserves the package and ordering view", async () => {
   let saved: ServiceCheckpoint | undefined;
   const f = await fixture({
     coreVersion: "r3-metadata",
@@ -1161,36 +1146,18 @@ test("checkpoint restore upgrades old per-entry view metadata and preserves comp
   await f.admit(f.view, definition);
   const snapshot = await f.snapshot();
   assert.ok(saved);
-  const compact = await f.read(`/packages/en?snapshot=${snapshot}&version=2`);
-  const rows = (await f.entries(snapshot, 2)) as any[];
-  for (const row of rows)
-    row.search_status = { view: f.view.envelope.id, status: "active" };
-  const bytes = utf8(canonicalize(utf8(JSON.stringify(rows))));
-  const hash = contentHash(bytes);
-  await f.objects.put(hash, bytes);
-  const { search_view, ...legacy } = compact;
-  const oldManifest = {
-    ...legacy,
-    parts: [{ hash, bytes: bytes.length, count: rows.length }],
-  };
-  const manifestBytes = utf8(canonicalize(utf8(JSON.stringify(oldManifest))));
-  const manifestHash = contentHash(manifestBytes);
-  await f.objects.put(manifestHash, manifestBytes);
-  saved.packages.packages2.en = {
-    manifest: oldManifest,
-    hash: manifestHash,
-    bytes: manifestBytes.length,
-  };
+  const compact = await f.read(`/packages/en?snapshot=${snapshot}&version=3`);
   await f.restart();
-  const upgraded = await f.read(`/packages/en?snapshot=${snapshot}&version=2`);
-  assert.equal(upgraded.search_view, f.view.envelope.id);
+  const restored = await f.read(`/packages/en?snapshot=${snapshot}&version=3`);
+  assert.deepEqual(restored, compact);
+  assert.equal(restored.search_view, f.view.envelope.id);
   assert.equal(
-    ((await f.entries(snapshot, 2)) as any[])[0].search_status,
+    ((await f.entries(snapshot)) as any[])[0].search_status,
     "active",
   );
   await f.restart();
   assert.deepEqual(
-    await f.read(`/packages/en?snapshot=${snapshot}&version=2`),
-    upgraded,
+    await f.read(`/packages/en?snapshot=${snapshot}&version=3`),
+    restored,
   );
 });

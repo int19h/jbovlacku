@@ -78,7 +78,6 @@ import {
 import {
   buildPackages,
   canonicalManifestBytes,
-  hasPackageSearchView,
   preparePackageSearch,
   rebasePackages,
   sameEffectiveDefinitions,
@@ -891,20 +890,14 @@ export class DictionaryService {
       this.partReferences.set(hash, at);
   }
   private touchPackageSet(pkgSet: MaterializedPackages, at = this.now()) {
-    for (const pkg of [
-      ...Object.values(pkgSet.packages),
-      ...Object.values(pkgSet.packages2),
-    ])
+    for (const pkg of Object.values(pkgSet.packages))
       for (const part of pkg.manifest.parts) this.touchPart(part.hash, at);
   }
   private async hasAllPackageParts(
     pkgSet: MaterializedPackages,
   ): Promise<boolean> {
     const checked = new Map<string, number>();
-    for (const pkg of [
-      ...Object.values(pkgSet.packages),
-      ...Object.values(pkgSet.packages2),
-    ])
+    for (const pkg of Object.values(pkgSet.packages))
       for (const part of pkg.manifest.parts) checked.set(part.hash, part.bytes);
     for (const [hash, expectedBytes] of checked) {
       const actualBytes = this.parts.size
@@ -935,10 +928,7 @@ export class DictionaryService {
         this.cachedPackages.delete(snapshotId);
         continue;
       }
-      for (const pkg of [
-        ...Object.values(pkgSet.packages),
-        ...Object.values(pkgSet.packages2),
-      ]) {
+      for (const pkg of Object.values(pkgSet.packages)) {
         for (const part of pkg.manifest.parts) {
           protectedParts.add(part.hash);
           this.touchPart(part.hash, now);
@@ -1058,19 +1048,14 @@ export class DictionaryService {
               !Array.isArray(payload.packages?.entries)
             )
               throw new Error("The checkpoint payload is invalid.");
-            for (const packages of [
-              payload.packages.packages,
-              payload.packages.packages2,
-            ])
-              if (
-                !packages ||
-                Object.values(packages).some(
-                  (pkg) => pkg.manifest.snapshot !== recoveredId,
-                )
+            const packages = payload.packages.packages;
+            if (
+              !packages ||
+              Object.values(packages).some(
+                (pkg) => pkg.manifest.snapshot !== recoveredId,
               )
-                throw new Error(
-                  "The checkpoint packages name another snapshot.",
-                );
+            )
+              throw new Error("The checkpoint packages name another snapshot.");
             const snapshotIds = snapshot.events.sortedIds();
             const records: string[] = [];
             const packageRecords: PackageRecord[] = [];
@@ -1121,10 +1106,6 @@ export class DictionaryService {
                 !payload.packages.searchRafsi ||
                 !payload.packages.searchMeta ||
                 !payload.packages.searchRafsiClaims ||
-                !hasPackageSearchView(
-                  payload.packages,
-                  this.options.selectedView ?? zeroView,
-                ) ||
                 payload.packages.searchView !==
                   (this.options.selectedView ?? zeroView) ||
                 !sameSearchDefinitions(
@@ -1160,6 +1141,8 @@ export class DictionaryService {
                   (hash) => this.touchPart(hash),
                   effectiveClaims,
                   excludedClaims,
+                  undefined,
+                  session.state.publications,
                 );
             } catch (error) {
               session.free();
@@ -1874,6 +1857,7 @@ export class DictionaryService {
           effectiveClaims,
           excludedClaims,
           slices,
+          evaluation.publications,
         );
       })
       .then(async (built) => {
@@ -2000,11 +1984,11 @@ export class DictionaryService {
   }
   private *searchDefinitionStatuses(
     evaluation: Evaluation,
-  ): Parts<Record<string, "active" | "retired">> {
+  ): Parts<Record<string, "active" | "retired" | "unavailable">> {
     const publications = Object.values(evaluation.publications);
     // This walk also prepares the word reads.
     publicationsByWord(evaluation.publications, publications);
-    const statuses: Record<string, "active" | "retired"> = {};
+    const statuses: Record<string, "active" | "retired" | "unavailable"> = {};
     for (const { id, kind, eligible, status } of publications) {
       yield;
       if (
@@ -2012,7 +1996,10 @@ export class DictionaryService {
         eligible === "eligible" &&
         evaluation.receipts[id]?.interpretation === "effective"
       )
-        statuses[id] = status === "active" ? "active" : "retired";
+        // Resolving a conflict to retirement changes the conversion slots.
+        statuses[id] =
+          status === "active" ? "active" :
+          status === "deprecated" ? "retired" : "unavailable";
     }
     return statuses;
   }
@@ -3799,10 +3786,10 @@ export class DictionaryService {
           bytes: p.bytes,
         })),
         package_versions: Object.entries(
-          packagesAvailable ? packages.packages2 : {},
+          packagesAvailable ? packages.packages : {},
         ).map(([language, p]) => ({
           language,
-          version: 2,
+          version: 3,
           hash: p.hash,
           bytes: p.bytes,
         })),
@@ -3899,14 +3886,12 @@ export class DictionaryService {
       const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
-      const version = url.searchParams.get("version") ?? "1";
-      if (version !== "1" && version !== "2")
-        throw new ApiError(400, "version", "Package version must be 1 or 2.");
+      const version = url.searchParams.get("version") ?? "3";
+      if (version !== "3")
+        throw new ApiError(400, "version", "Package version must be 3.");
       const built = await this.packages(snapshot);
       this.requirePackageReceipts(built);
-      const pkg = (version === "2" ? built.packages2 : built.packages)[
-        language
-      ];
+      const pkg = built.packages[language];
       if (!pkg)
         throw new ApiError(404, "missing", "Language package is unavailable.");
       for (const part of pkg.manifest.parts) this.touchPart(part.hash);

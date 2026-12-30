@@ -28,6 +28,12 @@ test("local sequences share rank across spellings, fall back to query words, and
       ),
     ];
     const entries = spellings.map((spelling, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling },
       language: "en",
@@ -37,6 +43,8 @@ test("local sequences share rank across spellings, fall back to query words, and
       body: null,
     }));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries,
     });

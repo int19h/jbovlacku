@@ -426,23 +426,23 @@ try {
       // The newer read routes answer with the expected shapes.
       const manifest: any = await (await api("/manifest")).json();
       assert.ok(Array.isArray(manifest.package_versions));
-      // Version 2 package bytes match their descriptor, and their entry carries the row fields.
+      // version 3 package bytes match their descriptor, and their entry carries the row fields.
       const descriptor = manifest.package_versions.find(
-        (p: any) => p.language === "en" && p.version === 2,
+        (p: any) => p.language === "en" && p.version === 3,
       );
       assert.ok(
         descriptor,
-        "manifest advertises the English version 2 package",
+        "manifest advertises the English version 3 package",
       );
       const packageResponse = await api(
-        `/packages/en?version=2&snapshot=${encodeURIComponent(manifest.snapshot)}`,
+        `/packages/en?version=3&snapshot=${encodeURIComponent(manifest.snapshot)}`,
       );
       await assertResponseStatus(packageResponse, 200);
       const packageBytes = new Uint8Array(await packageResponse.arrayBuffer());
       assert.equal(packageBytes.length, descriptor.bytes);
       assert.equal(contentHash(packageBytes), descriptor.hash);
       const pkg = JSON.parse(new TextDecoder().decode(packageBytes));
-      assert.equal(pkg.version, 2);
+      assert.equal(pkg.version, 3);
       assert.equal(pkg.language, "en");
       assert.equal(pkg.snapshot, manifest.snapshot);
       assert.equal(pkg.parts.length, 1);
@@ -456,22 +456,15 @@ try {
       const entries = JSON.parse(new TextDecoder().decode(partBytes));
       assert.equal(entries.length, pkg.parts[0].count);
       const row = entries.find((e: any) => e.event === definition.envelope.id);
-      assert.ok(row, "version 2 part lists the published definition");
+      assert.ok(row, "version 3 part lists the published definition");
       assert.equal(row.issuer, entry.envelope.header.issuer);
       assert.equal(row.notes, false);
       assert.deepEqual(row.rafsi, []);
       assert.equal(row.rafsi_complete, true);
       assert.equal(row.attribution, null);
       assert.equal(row.body, definition.envelope.header.content!.hash);
-      const v1Descriptor = manifest.packages.find(
-        (p: any) => p.language === "en",
-      );
-      assert.ok(v1Descriptor, "manifest lists the English version 1 package");
-      const v1Bytes = new Uint8Array(
-        await (await api("/packages/en")).arrayBuffer(),
-      );
-      assert.equal(contentHash(v1Bytes), v1Descriptor.hash);
-      assert.equal(JSON.parse(new TextDecoder().decode(v1Bytes)).version, 1);
+      assert.equal(manifest.packages.find((p:any)=>p.language==="en").hash, descriptor.hash);
+      assert.equal(contentHash(new Uint8Array(await (await api("/packages/en")).arrayBuffer())), descriptor.hash);
       const records: any = await (await api("/records?limit=200")).json();
       const record = records.items.find((i: any) => i.id === entry.envelope.id);
       assert.ok(record, "records route lists the fixture event");
@@ -790,7 +783,7 @@ try {
       status: "passed",
       adapters: ["node"],
       checks:
-        "Node mocked inference with invalid embedding settings, disabled inference, unchanged generation profiles after valid embedding settings return, session and CSRF, retry checks, secret and encrypted-reasoning redaction, log acknowledgment, admission, late body, exact old snapshot, duplicate retry, process restart, strict JSON, same-origin writes, bounded snapshot expiry and restart, package_versions, records, identities and activity reads, 404 suffix, 410 snapshot, version 2 package bytes and parts, both calculation profiles",
+        "Node mocked inference with invalid embedding settings, disabled inference, unchanged generation profiles after valid embedding settings return, session and CSRF, retry checks, secret and encrypted-reasoning redaction, log acknowledgment, admission, late body, exact old snapshot, duplicate retry, process restart, strict JSON, same-origin writes, bounded snapshot expiry and restart, package_versions, records, identities and activity reads, 404 suffix, 410 snapshot, version 3 package bytes and parts, both calculation profiles",
       directory,
     }),
   );
