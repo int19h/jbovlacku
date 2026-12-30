@@ -366,7 +366,7 @@ function originalRow(row: CopyRow): Row {
   return result;
 }
 
-function report(): SqlReport {
+export function report(): SqlReport {
   return {
     fidelity: emptyFidelity(),
     source_rows: 0,

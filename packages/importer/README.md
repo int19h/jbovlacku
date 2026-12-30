@@ -2,14 +2,23 @@ This importer prepares signed proposals offline from pinned Lensisku SQL dumps o
 
 ## Public details
 
-Capture `/api/language/languages`, the pages of `/api/jbovlaste/definitions/list`, and the candidate answers from `/api/jbovlaste/definition/{id}` under `https://lensisku.lojban.org`. This repository does not yet fetch them for you.
+Capture the public responses in a new directory for each batch. Pass the directory that holds the proposal journal, or a new proposal directory for a first import.
 
-Put the response files beside a JSON manifest. Use `source: "https://lensisku.lojban.org"`, `recipe: "lensisku-detail-capture-v1"`, and `extraction: "lensisku-detail-fidelity-v1"`. Set `journal_run` to the last committed run when you capture the files, or 0 for a new journal. The latest run is the `run` value in the SQLite `state` table.
+```sh
+npx tsx packages/importer/src/capture-cli.ts \
+  --journal .cache/import-sql \
+  --output .cache/capture
+```
 
+Capture needs no signing key. It reports the candidate count and a time estimate before it reads details. It pauses one second between requests by default. Use `--pause-ms` to change the pause. Add `--refresh-id ID` for each known correction that needs a fresh answer.
+
+If capture stops, run the same command in the same capture directory. It reuses completed responses. Follow any retry time in the error. Wait for `manifest.json` before importing or changing the journal. Read its diagnostics before adopting a proposal.
+
+- The manifest pins the last committed journal run, or 0 for a new journal.
 - `catalog` is the language response. `pages` lists the list responses in request order. `details` lists the detail responses and adds the requested numeric `id` to each entry.
 - Each response entry has a `file` relative to the manifest, the exact `url`, `retrieved_at` as an ISO date and time, `sha256` with a `sha256:` prefix, and the HTTP `status`. Keep exact response bytes, including error responses when available. Omit a detail entry if there is no response.
 - Scan from page 1 with `source_langid=1&sort_by=created_at&sort_order=asc&per_page=100`. Follow the returned size and total and include every score. Stop at a failed page. Repeat a scan that reports gaps, conflicts, or a changed total before adoption.
-- The list schedules reads only. A definition is a candidate when there is no successful observation or when its word, language, type, selma'o, text, notes, jargon, etymology, or time differs from the last successful observation. It also retries unresolved IDs. Use optional `refresh_ids` for known corrections. A changed official rafsi set requires the other listed definitions of the same word.
+- The list schedules reads only. A definition is a candidate when there is no successful observation or when its word, language, type, selma'o, text, notes, jargon, etymology, or time differs from the last successful observation. It also retries unresolved IDs. A changed official rafsi set requires the other listed definitions of the same word.
 - A detail must match the listed ID and comparison fields and include both keyword arrays and both separate rafsi fields. An empty keyword array means known empty. Null rafsi means no assignment. Failed, missing, incomplete and conflicting details leave the previous selection and comparison values in place. The report names their IDs.
 
 Use an external file with a disposable seed of 64 lowercase hexadecimal digits and a JSON roots file with explicit identity allocations or `[]`. Keep the seed outside the output directory.
@@ -29,7 +38,7 @@ Only SQL supplies numeric authorship and keyword languages. Detail keeps place k
 
 ### Limits of a public scan
 
-Pages share no transaction. Absence does not establish deletion. A normal save updates `time` in whole seconds, so two saves in one second can hide a keyword-only edit. An official rafsi edit updates only the definition that was edited. Bulk repairs can leave times unchanged too. The October V176 migration moved rafsi without updating `time`. In a journal seeded from the September dump, this can hide changes to gismu and cmavo, source type IDs 1 and 2. Use `refresh_ids` for known corrections. A later dump can supply more evidence.
+Pages share no transaction. Absence does not establish deletion. A normal save updates `time` in whole seconds, so two saves in one second can hide a keyword-only edit. An official rafsi edit updates only the definition that was edited. Bulk repairs can leave times unchanged too. The October V176 migration moved rafsi without updating `time`. In a journal seeded from the September dump, this can hide changes to gismu and cmavo, source type IDs 1 and 2. Use `--refresh-id` for known corrections. A later dump can supply more evidence.
 
 At the observed size of 60,928 rows, budget 610 list pages, one catalog and one request per detail candidate. A full detail scan adds up to 60,928 requests, about 17 hours at one per second, and still supplies no place numbers or keyword languages.
 
