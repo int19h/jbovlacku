@@ -495,39 +495,27 @@ interface MirrorMode {
  */
 async function mirrorBranchSetup(page: Page) {
   const old = await createIdentity(page);
-  await endorseFirst(page, "cukta");
-  await acceptFirstSignature(page);
-  await expect(page.locator("#app > [role=status]")).toHaveText(
-    "Your endorsement is published.",
-  );
-  let captured: {
-    envelope: { id: string; header: { previous: string[] } };
-  } | null = null;
-  await page.route("**/api/v1/events", async (route) => {
-    if (route.request().method() !== "POST")
-      return route.continue();
-    captured ??= JSON.parse(route.request().postData() ?? "{}");
-    await route.fulfill({
-      status: 503,
-      json: { code: "busy", message: "Later.", event: null, field: null },
+  const { parent, branch } = await page.evaluate(async ({ old, corePath, passphrase, target }) => {
+    await (await import(corePath)).initializeCore();
+    const { unlockKey } = await import(String("/src/data/keys.ts"));
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { signWith } = await import(String("/src/data/lifecycle.ts"));
+    const key = await unlockKey(old, passphrase);
+    const action = { kind: "judgment.set", target, value: "bless" };
+    const parent = await signWith(key, old.identity, [], action);
+    const { envelope: branch } = await signWith(key, old.identity, [parent.envelope.id], action);
+    const response = await fetch("/api/v1/events", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(parent),
     });
-  });
-  await endorseFirst(page, "vlacku");
-  await expect(
-    page.getByRole("link", { name: "1 not delivered" }),
-  ).toBeVisible();
-  const branch = captured!.envelope;
-  await page.evaluate(
-    async ({ id, identity, head }) => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      const store = new LocalStore();
-      await store.delete("outbox", id);
-      await store.delete("ownhistory", id);
-      await store.put("heads", identity, [head]);
-    },
-    { id: branch.id, identity: old.identity, head: branch.header.previous[0] },
-  );
-  await page.unroute("**/api/v1/events");
+    if (!response.ok) throw new Error(await response.text());
+    await new LocalStore().restoreServerOwn(old.identity, [parent.envelope]);
+    return { parent: parent.envelope.id, branch };
+  }, { old, corePath, passphrase: PASSPHRASE, target: fixture().definitions.cukta1 });
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/v1/identity-heads/${encodeURIComponent(old.identity)}`);
+    return (await response.json()).heads;
+  }).toEqual([parent]);
   await addMirrorPeer(page);
   const mode: MirrorMode = {
     down: false,

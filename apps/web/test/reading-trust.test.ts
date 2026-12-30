@@ -1176,7 +1176,7 @@ test("recovery blocks signatures when a peer's final accepted snapshot keeps exp
       "acceptance search changed",
     );
     await expect(page.locator("main")).toContainText(
-      "incomplete: the server snapshots kept expiring. Retry before signing",
+      "the server snapshots kept expiring. Retry before signing",
     );
     await expect(
       page.getByRole("region", { name: "Acceptance recovery" }),

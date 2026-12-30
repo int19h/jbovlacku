@@ -1234,7 +1234,7 @@ export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
   let active: AbortController | undefined;
   const status = el("p", { role: "status" });
   const stop = button("Stop", () => active?.abort(new Error("You stopped the history check.")), { class: "btn" });
-  const box = el("div", { class: "notice" }, status, stop);
+  const box = el("div", { class: "stack" }, status, stop);
   box.hidden = true;
   parent.append(box);
   return async <T>(run: (signal: AbortSignal, progress: (peer: Peer, saved: number) => void) => Promise<T>) => {
