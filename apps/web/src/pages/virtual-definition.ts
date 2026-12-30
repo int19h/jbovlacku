@@ -23,7 +23,6 @@ import {
 export const retiredConversion = "The base definition is retired. Judgments on this conversion are inactive.";
 export const places = { se: 2, te: 3, ve: 4, xe: 5 };
 
-
 export function conversionLinks(head: HTMLElement, base: string, body: DefinitionBody) {
   if (!body.frame) return;
   const choices = applicableConversions(body);
@@ -58,7 +57,7 @@ export function conversionFailure(source: LoadedRecord<DefinitionBody>, status: 
   const cause = source.bodyCause;
   if (cause instanceof RequestError && cause.code === "withheld")
     return "This server withholds the text of the base definition.";
-  if (cause instanceof RequestError && cause.status === 404)
+  if (cause instanceof RequestError && cause.code === "missing")
     return "The text of the base definition is missing.";
   if (source.body && status.eligibility === "unavailable")
     return status.reasons.includes("conflicted")
@@ -114,10 +113,9 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     if (!source.body)
       throw source.bodyCause ?? new Error(source.bodyError ?? "The base definition could not be read.");
     const converted = derive(source, exact, view, snapshot);
-    if (!converted) return unavailable("This link does not identify a valid place conversion.");
-    const { content } = converted;
+    if (!converted) return unavailable("The browser could not verify this conversion.");
     key = converted.word;
-    const spelling = content.word.spelling;
+    const spelling = converted.content.word.spelling;
     context.title(spelling);
     head.className = "word-head";
     heading.className = "";
@@ -131,15 +129,14 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     if (recognized(spelling))
       main.append(link("All definitions", groupPath(source.body.word.spelling, conversion)));
     const retired = status.eligibility === "inactive";
-    let noRank = retired ? retiredConversion : undefined;
-    if (noRank) main.append(p(noRank, "notice"));
-    const score = personal || noRank ? null : exact.score;
-    let reason = !noRank && !personal && exact.ranking_failure === "resource_unavailable"
-      ? RANKING_OMITTED
-      : personal && !noRank ? PERSONAL_NOT_READY_REASON : undefined;
+    if (retired) main.append(p(retiredConversion, "notice"));
+    let noRank: string | undefined;
+    const score = personal ? null : exact.score;
+    let reason = personal ? PERSONAL_NOT_READY_REASON
+      : exact.ranking_failure === "resource_unavailable" ? RANKING_OMITTED : undefined;
     if (!personal && reason) main.append(p(reason, "notice"));
     const block = definitionBlock(app, source, {
-      context, personal, score, unavailable: !score || !!noRank,
+      context, personal, score, unavailable: !score,
       get noRank() { return noRank; },
       get reason() { return reason; },
       status: retired ? "deprecated" : undefined,
@@ -148,7 +145,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       converted,
     });
     main.append(block);
-    if (!personal || noRank) return;
+    if (!personal) return;
 
     const note = personalScoresNote(app, context, {
       insert: (node) => block.after(node), onRetry: retry,
@@ -175,9 +172,9 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     }
   } catch (error) {
     if (!context.live()) return;
-    if (error instanceof RequestError && error.status === 404)
+    if (error instanceof RequestError && error.code === "missing")
       return unavailable("This conversion is not in this snapshot.");
-    if (error instanceof RequestError && error.status === 422)
+    if (error instanceof RequestError && error.code === "invalid_virtual")
       return unavailable("This conversion is not available for this record and view.");
     unavailable(`We could not read this conversion. ${describe(error)}`);
     main.append(button("Try again", retry));

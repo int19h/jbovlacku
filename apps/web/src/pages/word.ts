@@ -338,8 +338,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(...uncountedSections(word, conversion));
     return;
   }
-  const ranks = word.definitions.length > 0 ||
-    word.virtual_statuses?.some((s) => s.eligibility === "eligible") ||
+  const ranks = targets.length > 0 ||
     word.assignments.some((a) => a.status !== "inactive");
   const viewPromise = viewScores(app, id, word, {
     personal: personal && ranks,
@@ -1127,7 +1126,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       return live.reason;
     },
     status: statusOf(definition),
-    noRank: statuses.get(definition)?.eligibility === "inactive" ? retiredConversion : undefined,
     revisions,
     word,
     context,
@@ -1243,6 +1241,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const prose = block.querySelector(":scope > .prose");
     const kind = record.body?.classification.kind;
     if (ref && converted) {
+      if (statusOf(definition) === "deprecated") block.prepend(p(retiredConversion, "notice"));
       const source = record.body!.word.spelling;
       block.prepend(el("p", { class: "meta" },
         link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion)),
