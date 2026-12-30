@@ -354,7 +354,7 @@ test("wizard rafsi accents block publication without changing the draft", () => 
       kind: "cmevla",
       spelling: "dján",
       text: [["Synthetic."]],
-      rafsiClaims: [{ rafsi, rationale: "Synthetic." }],
+      rafsiClaims: [{ rafsi, rationale: [["Synthetic."]] }],
     });
     const result = draftToBody(draft);
     assert.ok(

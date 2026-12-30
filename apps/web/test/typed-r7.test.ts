@@ -12,7 +12,7 @@ async function seed(
   page: Page,
   spelling: string,
   profile: MorphologyProfile,
-  mode: "typed" | "legacy" | "revision",
+  mode: "typed" | "ordinary" | "revision",
 ) {
   await page.goto("/new/meaning");
   await expect(
@@ -33,6 +33,7 @@ async function seed(
         typedLujvoState,
         detectWord,
         buildLujvoState,
+        changeTypedWord,
         selectLujvoCandidate,
       } = await import(String("/src/model/typed-headword.ts"));
       const { analyzeWord, rafsiPairId, wordId } = core;
@@ -74,8 +75,10 @@ async function seed(
         frameMode: "none",
         lujvo: state,
       });
-      if (mode === "legacy") {
-        delete state.typedOrigin;
+      if (mode === "ordinary") {
+        changeTypedWord(draft, spelling + "x");
+        changeTypedWord(draft, spelling);
+        state.ordinarySpelling = spelling;
         draft.typedSpelling = null;
       } else {
         const result = buildLujvoState(state);
@@ -171,7 +174,7 @@ for (const [spelling, profile, automatic] of [
   ["CKUSNI'yBRODA", "extended-v2", "ckusni'ybroda"],
   ["SAI,rZBA", "extended", "saizba"],
 ] as const)
-  for (const mode of ["legacy", "revision"] as const)
+  for (const mode of ["ordinary", "revision"] as const)
     test(`rafsi release persists after relock, reopen and reload: ${profile}, ${mode}`, async ({
       page,
     }) => {
@@ -185,7 +188,7 @@ for (const [spelling, profile, automatic] of [
       await radios
         .getByRole("radio", { name: "automatic", exact: true })
         .check();
-      await radios.locator(`input[value="${row.locked}"]`).check();
+      await radios.locator(`label:has(input[value="${row.locked}"])`).click();
       await expect(
         page.getByLabel(`Form ${automatic}`, { exact: true }),
       ).toBeVisible();
@@ -286,7 +289,7 @@ async function enterSpelling(page: Page, spelling: string) {
     .click();
 }
 
-for (const mode of ["legacy", "revision"] as const)
+for (const mode of ["ordinary", "revision"] as const)
   test(`profile evidence survives other typed words after ${mode} evidence removal`, async ({
     page,
   }) => {

@@ -261,7 +261,7 @@ test("a failed publication receipt save reports a result that still needs saving
         structured: false,
         frameMode: "none",
         step: 5,
-        rafsiClaims: [{ rafsi: "bro", rationale: "Disposable claim." }],
+        rafsiClaims: [{ rafsi: "bro", rationale: [["Disposable claim."]] }],
       }),
     );
   });

@@ -416,7 +416,7 @@ The editor command determines the saved result in those tests.
 Chromium tests also simulate text composition with an input method editor.
 Real macOS, Android, and iOS keyboard tests remain pending. Safari/WebKit editor behavior and physical screen-reader announcements remain untested.
 Word links and place derivations use the shared format rules. Valid uppercase references retain their exact targets and do not block publication.
-A draft saved by the earlier prototype opens a choice to export it, convert it into a wizard draft, or discard it. The old license and attribution fields stay in the export only, because new definitions publish under CC0 1.0.
+The editor reads version 2 drafts. If it cannot open a draft, it explains why and leaves the stored value in the browser.
 
 ### Word forms, lujvo, and gismu
 

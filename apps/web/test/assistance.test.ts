@@ -2461,7 +2461,7 @@ for (const figures of [
   });
 }
 
-test("old browser source aliases migrate without inventing null or missing evidence", async ({
+test("source assistance sends the edited pronunciation without inventing missing evidence", async ({
   page,
 }) => {
   const mock = await mockAssistant(page);
@@ -2478,8 +2478,7 @@ test("old browser source aliases migrate without inventing null or missing evide
             word: "book",
             input: "",
             weight: null,
-            wordIpa: "old pronunciation",
-            stemIpa: "old stem pronunciation",
+            ipa: "stem pronunciation",
             word_ipa: null,
             notes: [["Stem: a note cannot invent the missing stem"]],
           },
@@ -2502,7 +2501,7 @@ test("old browser source aliases migrate without inventing null or missing evide
   ).toHaveValue("");
   await expect(
     page.getByLabel("Stem said for English", { exact: true }),
-  ).toHaveValue("old stem pronunciation");
+  ).toHaveValue("stem pronunciation");
   await page
     .getByLabel("Said for English", { exact: true })
     .fill("new pronunciation");
@@ -2529,9 +2528,6 @@ test("old browser source aliases migrate without inventing null or missing evide
   });
   expect(mock.calls[0].current.formation.sources[0]).not.toHaveProperty("stem");
   expect(mock.calls[0].current.formation.sources[0]).not.toHaveProperty("ipa");
-  const saved = (await stored(page)).gismu.rows[0];
-  expect(saved).not.toHaveProperty("wordIpa");
-  expect(saved).not.toHaveProperty("stemIpa");
 });
 
 test("accepted source evidence survives a generated form independently of edited scoring letters", async ({
@@ -2994,15 +2990,14 @@ test("completed deep logs survive acceptance, reload, and both log exports", asy
   );
 });
 
-test("an unversioned draft converts legacy deep logs before its first storage clone", async ({
+test("a saved draft converts legacy deep logs before the next storage clone", async ({
   page,
 }) => {
   await page.goto("/search");
   const outcome = await page.evaluate(async () => {
     const { newDraft } = await import(String("/src/model/draft.ts"));
-    const { loadDraft } = await import(String("/src/pages/wizard/common.ts"));
+    const { DraftSaver, loadDraft } = await import(String("/src/pages/wizard/common.ts"));
     const legacy: any = newDraft();
-    delete legacy.revision;
     legacy.ai = {
       records: [
         {
@@ -3034,6 +3029,12 @@ test("an unversioned draft converts legacy deep logs before its first storage cl
       },
     };
     const loaded = await loadDraft(app);
+    if (loaded) {
+      const saver = new DraftSaver(app, loaded);
+      loaded.meaning = "A new edit.";
+      saver.touch();
+      await saver.flush();
+    }
     return {
       loaded: loaded !== null,
       storedType,
@@ -3663,8 +3664,8 @@ for (const action of ["Suggest a lujvo", "Suggest components"] as const)
         glosses: [{ language: "en", text: "synthetic", sense: "" }],
         lujvo: {
           profile: "extended",
-          typed: "sairzba",
-          selected: "sairzba",
+          ordinarySpelling: "sairzba",
+          selected: null,
           joins: ["r"],
           acknowledged: [],
           components: components.map((component, index) => ({
@@ -3857,7 +3858,7 @@ test("null type keeps the current card and formation, asks a question and permit
       candidates: [],
       conflicts: [],
     },
-    formNotes: "Keep my evidence.",
+    formNotes: [["Keep my evidence."]],
   });
   const before = await stored(page);
   await page
@@ -3905,7 +3906,7 @@ test("type existing word adds a definition while the original draft stays saved"
   };
   await mockAssistant(page, options);
   await draft(page, {
-    formNotes: "Original evidence.",
+    formNotes: [["Original evidence."]],
     notes: "Keep authored notes.",
     glosses: [{ language: "en", text: "draft gloss", sense: "meaning" }],
     sources: [
@@ -3986,7 +3987,7 @@ test("type existing word adds a definition while the original draft stays saved"
   await expect
     .poll(async () => (await stored(page)).spelling)
     .toBe(before.spelling);
-  expect((await stored(page)).formNotes).toBe("Original evidence.");
+  expect((await stored(page)).formNotes).toEqual([["Original evidence."]]);
   expect(await savedRows()).toHaveLength(1);
   for (const path of [
     "/new/type",
@@ -4549,7 +4550,7 @@ test("publishing an AI-created revision keeps earlier draft recovery without a c
   expect(state.index).toEqual([]);
 });
 
-test("orphan saved rows migrate without current and Export drafts excludes only index metadata", async ({
+test("the saved index works without a current draft and Export drafts excludes index metadata", async ({
   page,
 }) => {
   await page.goto("/search");
@@ -4557,17 +4558,15 @@ test("orphan saved rows migrate without current and Export drafts excludes only 
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { newDraft } = await import(String("/src/model/draft.ts"));
     const store = new LocalStore();
-    const key = `saved:${crypto.randomUUID()}`;
-    await store.put(
-      "drafts",
-      key,
-      newDraft({
-        spelling: "broda",
-        meaning: "An orphan meaning.",
-        notes: "An orphan note.",
-      }),
-    );
-    return key;
+    const first = await store.switchDraft(null, newDraft({
+      spelling: "broda",
+      meaning: "A saved meaning.",
+      notes: "A saved note.",
+    }));
+    const second = await store.switchDraft(first.revision, newDraft());
+    const [entry] = await store.savedDrafts();
+    await store.deleteDraft("current", { revision: second.revision });
+    return entry.key;
   });
   await page.goto("/new/meaning");
   await expect(
@@ -4623,7 +4622,7 @@ test("orphan saved rows migrate without current and Export drafts excludes only 
     .getByRole("link", { name: "Return to the saved draft", exact: true })
     .click();
   await expect.poll(async () => (await stored(page))?.spelling).toBe("broda");
-  expect((await stored(page)).notes).toEqual([["An orphan note."]]);
+  expect((await stored(page)).notes).toEqual([["A saved note."]]);
   await page.goto("/search");
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
