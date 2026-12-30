@@ -845,6 +845,7 @@ test("recent filters use arrival order and site judgments", async (context) => {
   const heir = new Uint8Array(32).fill(82);
   const reviewer = new Uint8Array(32).fill(83);
   const root = new Uint8Array(32).fill(84);
+  const pendingReviewer = new Uint8Array(32).fill(85);
   const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
   const options = { selectedView: view.envelope.id };
   let { service, coordinator, path } = openService(dir, () => clock.value, options);
@@ -891,7 +892,7 @@ test("recent filters use arrival order and site judgments", async (context) => {
   await post(writer.sign(heir, { kind: "identity.accept", transfer: transfer.envelope.id }));
   await judge(heir, first.envelope.id, "curse");
   const unseen = [revised, second, first, later].map((record) => record.envelope.id);
-  await post(writer.sign(reviewer, {
+  await post(writer.sign(pendingReviewer, {
     kind: "judgment.set", target: first.envelope.id, value: "curse",
   }, null, ["jve1:" + "a".repeat(64)]));
   await context.test("the author's keys and pending evidence leave a definition visible", async () => {
