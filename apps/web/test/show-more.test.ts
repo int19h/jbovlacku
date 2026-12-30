@@ -174,13 +174,14 @@ test("person activity keeps the rows and retries the same cursor", async ({ page
 
 test("rafsi Show all resumes at the pair that failed", async ({ page }) => {
   await page.goto("/about");
-  await page.evaluate(async (snapshot) => {
+  await expect(page.getByRole("heading", { name: "Source and notices" })).toBeVisible();
+  await page.evaluate(async ({ snapshot, view }) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
-      snapshot, version: 2,
+      snapshot, search_view: view, version: 3,
       entries: Array.from({ length: 23 }, (_, i) => ({
         event: `jve1:${(i + 1).toString(16).padStart(64, "0")}`,
-        word: { language: "jbo", spelling: `zrf${String(i).padStart(2, "0")}` },
+        word: { language: "jbo", spelling: `bra${"bcdfg"[Math.floor(i / 5)]}${"aeiou"[i % 5]}` },
         language: "en",
         glosses: [],
         plain_text: `Rafsi fixture ${i}`,
@@ -188,12 +189,13 @@ test("rafsi Show all resumes at the pair that failed", async ({ page }) => {
         body: null,
         issuer: `ed25519:${"a".repeat(64)}`,
         notes: false,
-        rafsi: ["zrf"],
+        rafsi: ["bra"],
         rafsi_complete: true,
         attribution: null,
+        search_status: "active",
       })),
     });
-  }, SNAPSHOT);
+  }, { snapshot: SNAPSHOT, view: VIEW });
   for (const path of ["manifest", "packages", "package-parts"])
     await page.route(`**/api/v1/${path}*`, (route) => route.abort());
   const requests: string[] = [];
@@ -216,10 +218,11 @@ test("rafsi Show all resumes at the pair that failed", async ({ page }) => {
       cutoff_pending: { definitions: [], rafsi: [] },
     } });
   });
-  await page.goto("/rafsi/zrf");
+  await page.goto("/rafsi/bra");
   const cards = page.locator("main section.definition");
   const footer = page.locator(".pagination-end");
   const more = footer.getByRole("button", { name: "Show all" });
+  await expect(more).toBeEnabled();
   try {
     await more.press("Enter");
     await expect.poll(() => requests.length).toBe(22);
@@ -242,6 +245,7 @@ test("rafsi Show all resumes at the pair that failed", async ({ page }) => {
 
 test("More candidates disables the pending step and focuses its first new row", async ({ page }) => {
   await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "Source and notices" })).toBeVisible();
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { newDraft } = await import(String("/src/model/draft.ts"));
