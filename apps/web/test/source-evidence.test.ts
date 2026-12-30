@@ -979,3 +979,174 @@ test("source notes edit plain text without token escapes", async ({ page }) => {
     [value + "\nsecond line"],
   ]);
 });
+
+test("table actions that remove themselves keep keyboard focus nearby", async ({
+  page,
+}) => {
+  await mock(page, { disabled: true });
+  await seed(
+    page,
+    {
+      gismu: {
+        preset: null,
+        candidates: "source-letters",
+        selected: null,
+        manual: "",
+        acknowledged: [],
+        reason: [],
+        window: 12,
+        rows: [
+          {
+            id: "row-en",
+            language: "en",
+            name: "English",
+            word: "tome",
+            word_ipa: "bʊk",
+            stem: "book",
+            ipa: "bʊk",
+            input: "",
+            inputOriginal: { format: "ipa", text: "ˈbʊk" },
+            weight: { numerator: "1", denominator: "1" },
+            notes: [["Author note"]],
+            aiNoteGroup: [],
+            sourceReview: [
+              { field: "stem", word: "book", value: "book" },
+              { field: "ipa", word: "book", value: "bʊk" },
+            ],
+          },
+          {
+            id: "row-fr",
+            language: "fr",
+            name: "French",
+            word: "livre",
+            input: "livr",
+            weight: { numerator: "1", denominator: "1" },
+            notes: [],
+            aiNoteGroup: [],
+          },
+        ],
+      },
+    },
+    false,
+  );
+  // Drop source notes returns focus to the Notes button of the same row.
+  await page
+    .getByRole("button", { name: "Drop source notes for English", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Edit source notes for English",
+      exact: true,
+    }),
+  ).toBeFocused();
+  // Keep/Clear moves focus to the next retained review button, then to Notes.
+  await page
+    .getByRole("button", { name: "Keep Stem for English", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Keep Stem said for English",
+      exact: true,
+    }),
+  ).toBeFocused();
+  await page
+    .getByRole("button", {
+      name: "Clear Stem said for English",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Edit source notes for English",
+      exact: true,
+    }),
+  ).toBeFocused();
+  // Replacing IPA input moves focus to the enabled scoring letters input.
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", {
+      name: "Replace IPA input for English",
+      exact: true,
+    })
+    .click();
+  const letters = page.getByLabel("Scoring letters for English", {
+    exact: true,
+  });
+  await expect(letters).toBeEnabled();
+  await expect(letters).toBeFocused();
+  await letters.fill("buktu");
+  // Choosing a candidate keeps focus on the chosen cell in the candidates table.
+  const choose = page
+    .getByRole("region", { name: "Candidates", exact: true })
+    .getByRole("button", { name: /^Choose / })
+    .first();
+  await choose.click();
+  await expect(
+    page
+      .getByRole("region", { name: "Candidates", exact: true })
+      .getByText("chosen", { exact: true }),
+  ).toBeFocused();
+  // Removing a source row moves focus to the remaining row's remove button, then Add a language.
+  await page
+    .getByRole("button", {
+      name: "Remove the English source row 1",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Remove the French source row 1",
+      exact: true,
+    }),
+  ).toBeFocused();
+  await page
+    .getByRole("button", {
+      name: "Remove the French source row 1",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Add a language", exact: true }),
+  ).toBeFocused();
+  // Lujvo alternatives table: Use keeps focus on the chosen cell.
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const { newLujvoState } = await import(String("/src/model/builders.ts"));
+    const d = newDraft({
+      kind: "lujvo",
+      meaning: "big house",
+      lujvo: {
+        ...newLujvoState(),
+        components: [
+          {
+            id: "c1",
+            spelling: "barda",
+            kind: "gismu",
+            definition: null,
+            gloss: "",
+            claims: [{ rafsi: "bra", pair: "jvr1:" + "0".repeat(64) }],
+            locked: null,
+          },
+          {
+            id: "c2",
+            spelling: "zdani",
+            kind: "gismu",
+            definition: null,
+            gloss: "",
+            claims: [],
+            locked: null,
+          },
+        ],
+      },
+    });
+    await new LocalStore().put("drafts", "current", d);
+  });
+  await page.goto("/new/lujvo");
+  const altRegion = page.getByRole("region", {
+    name: "Other forms",
+    exact: true,
+  });
+  await altRegion.getByRole("button", { name: /^Use / }).first().click();
+  await expect(altRegion.getByText("chosen", { exact: true })).toBeFocused();
+});
