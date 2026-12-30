@@ -313,6 +313,7 @@ async function scanPeer(
         try {
           const envelope = await getEnvelope(id, snapshot, {
             peer,
+            readSnapshot: null,
             signal: scanSignal,
           });
           verifyEnvelope(utf8(JSON.stringify(envelope)));
@@ -463,6 +464,7 @@ export async function fetchBranches(
               );
             envelope = await getEnvelope(id, k.snapshot!, {
               peer: k.peer,
+              readSnapshot: null,
               signal: context?.budget.signal ?? signal,
             });
             verifyEnvelope(utf8(JSON.stringify(envelope)));

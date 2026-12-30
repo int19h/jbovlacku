@@ -48,6 +48,9 @@ for (const pageType of ["word", "definition"] as const) {
     await expect.poll(() => expired).toBe(true);
     await expect(card).toBeVisible();
     await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+    await expect(
+      page.getByRole("region", { name: "Page status" }),
+    ).toContainText("The dictionary has changed since this page was loaded.");
     if (pageType === "word" && testInfo.project.name === "chromium")
       await page.screenshot({ path: testInfo.outputPath("old-page-390.png") });
     const address = page.url();
@@ -183,9 +186,7 @@ for (const failure of ["expired", "busy", "advanced"] as const) {
         ).toBeFocused();
       } else {
         await expect(
-          page.getByText(
-            "The entry you were reading is unavailable here.",
-          ),
+          page.getByText("The entry you were reading is unavailable here."),
         ).toBeVisible();
         expect(updatePin).not.toBe(previous);
         await expect(rows).toHaveCount(40);
@@ -220,6 +221,11 @@ test("Trust keeps its view field when the pinned view has expired", async ({
   await action(page).click();
   await page.getByRole("button", { name: "Keep editing" }).click();
   await expect(view).toHaveValue("A view I have not saved");
+  await page.unroute(`**/api/v1/events/${encodeURIComponent(id)}?*`);
+  await action(page).click();
+  await page.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(action(page)).toHaveCount(0);
+  await expect(view).toHaveValue("");
 });
 
 test("a missing calculation keeps the score unknown and offers an update", async ({
@@ -265,4 +271,28 @@ test("a missing calculation keeps the score unknown and offers an update", async
     row.getByRole("img", { name: "Score unavailable" }),
   ).toBeVisible();
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+});
+
+test("an expired signing history capture can recover without marking the word page old", async ({
+  page,
+}) => {
+  const reader = new Signatory();
+  await signIn(page, reader);
+  const other = reader.define("broda", "A record sent from another browser.");
+  await deliver(page, other);
+  let reads = 0;
+  await page.route(
+    `**/api/v1/events/${encodeURIComponent(other.envelope.id)}?*`,
+    (route) => {
+      if (!new URL(route.request().url()).searchParams.has("snapshot"))
+        return route.fallback();
+      return ++reads === 1 ? refuse(route) : route.fallback();
+    },
+  );
+  await page.goto("/word/cukta?lang=en");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(
+    page.getByRole("heading", { name: "cukta", exact: true }),
+  ).toBeVisible();
+  await expect(action(page)).toHaveCount(0);
 });

@@ -80,7 +80,7 @@ export async function loadOwnHistory(
   const signal = options.signal
     ? AbortSignal.any([options.signal, historyTimeout])
     : historyTimeout;
-  const request = { signal, peer };
+  const request = { signal, peer, readSnapshot: null };
   const check = () => signal.throwIfAborted();
   // A browser storage read that never finishes still ends at the deadline or on cancellation.
   const timed = <T>(read: Promise<T>): Promise<T> =>

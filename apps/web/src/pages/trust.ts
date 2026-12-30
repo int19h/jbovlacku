@@ -736,6 +736,7 @@ function viewChooser(app: App, current: string, context: RenderContext) {
       const manifest = await getManifest({ signal: context.signal });
       const record = await loadRecord<ViewBody>(id, manifest.snapshot, {
         signal: context.signal,
+        readSnapshot: null,
       });
       if (record.envelope.header.action.kind !== "view.publish")
         throw new Error("That record is not a signed view.");

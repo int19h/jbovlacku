@@ -131,8 +131,8 @@ export interface RequestOptions extends RequestInit {
   peer?: Peer;
   timeoutMs?: number;
   readStarted?: number;
-  /** The snapshot of a read that does not carry it in the URL. */
-  readSnapshot?: string;
+  /** The page's pin outside the URL, or null for a read of independent history or a preview. */
+  readSnapshot?: string | null;
   onRetryAfter?: (deadline: number) => void;
 }
 /**
@@ -249,11 +249,10 @@ function objectBytesWithDeadline(path: string, limit: number, options: RequestOp
     if (expired ||
         (error instanceof RequestError && error.code === "resource_unavailable") ||
         (error instanceof TransportError && error.kind === "timeout")) {
-      const snapshot = options.readSnapshot ?? (
-        !options.method || options.method === "GET"
+      const snapshot =
+        options.readSnapshot === undefined && (!options.method || options.method === "GET")
           ? new URLSearchParams(path.split("?")[1]).get("snapshot")
-          : null
-      );
+          : options.readSnapshot;
       if (hashId(snapshot) && localPeer(options.peer ?? selfPeer))
         reportMissed(snapshot, started, expired);
     }
@@ -1693,7 +1692,7 @@ export async function identityHeads(
       await objectBytes(
         `/identity-heads/${encodeURIComponent(identity)}?limit=256${snapshot ? `&snapshot=${encodeURIComponent(snapshot)}` : ""}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
         65536,
-        options,
+        { ...options, readSnapshot: null },
       ),
     ),
   ) as unknown;
@@ -1782,7 +1781,7 @@ export async function getActivity(
   if (after) query.set("after", after);
   const value = await api<unknown>(
     `/identities/${encodeURIComponent(identity)}/activity?${query}`,
-    options,
+    options.accepted ? { ...options, readSnapshot: null } : options,
   );
   if (
     !isObject(value) ||
