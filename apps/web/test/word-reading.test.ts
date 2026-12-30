@@ -2707,7 +2707,37 @@ test("missing ranking stays off excluded definitions and pairs without claims", 
   await page.goto(`/definition/${encodeURIComponent(fx.definitions.dunda1)}`);
   await expect(page.locator("article.definition")).toBeVisible();
   expect.soft(await page.getByText(omission).count()).toBe(0);
+  const details = page.locator("article.definition .judgment-details").first();
+  await details.locator("summary").click();
+  await expect(details).toContainText("This definition has no rank.");
   await page.goto("/rafsi/cku");
   await expect(page.getByText("No claim in the selected view").first()).toBeVisible();
   expect(await page.getByText(omission).count()).toBe(0);
 });
+
+for (const omitted of [false, true]) {
+  test(`score details explain records outside a ranking (omitted = ${omitted})`, async ({ page }) => {
+    let pending = true;
+    await page.route("**/api/v1/words/**", async (route) => {
+      const word = await (await route.fetch()).json();
+      await route.fulfill({ json: {
+        ...word, definitions: [], statuses: [], assignments: [], rafsi: [],
+        cutoff_pending: { definitions: pending ? word.definitions : [], rafsi: [] },
+        scores: [], layers: [], unavailable_scores: [],
+        ...(omitted ? { ranking_failure: "resource_unavailable", calculation: null } : {}),
+      } });
+    });
+    const check = async (url: string, explanation: string) => {
+      await page.goto(url);
+      const details = page.locator(".judgment-details").first();
+      await details.locator("summary").click();
+      await expect(details).toContainText(explanation);
+      await expect(details).not.toContainText(/The server could not compute|Ranking for this word is unavailable/);
+    };
+    const url = `/definition/${encodeURIComponent(fixture().definitions.dunda1)}`;
+    await check(url, "The cutoff for this definition is still pending.");
+    pending = false;
+    await check(url, "This view did not select this definition.");
+    await check("/rafsi/cku", "No claim in the selected view.");
+  });
+}

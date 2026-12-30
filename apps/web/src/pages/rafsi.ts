@@ -267,6 +267,7 @@ async function pairCard(
     });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
+    const noRank = assignment ? undefined : "No claim in the selected view.";
     const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
@@ -292,6 +293,7 @@ async function pairCard(
           score: null,
           unavailable: true,
           personal: true,
+          noRank,
           get reason() {
             return live.reason;
           },
@@ -345,6 +347,7 @@ async function pairCard(
             view.unavailable_scores.includes(pair) ||
             !score,
           personal: false,
+          noRank,
           reason,
           calculation: view.calculation,
           view: word.view,

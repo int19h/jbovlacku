@@ -190,9 +190,11 @@ export async function definitionPage(
   if (!context.live()) return;
   const inWord = word?.definitions.includes(id) ?? false;
   const cutoff = cutoffOf(word, id);
-  const status = cutoff === "outside_retained_history"
-    ? "excluded"
-    : word?.statuses.find((s) => s.event === id)?.state;
+  const noRank = !word || inWord ? undefined
+    : cutoff === "outside_retained_history" ? "This definition has no rank."
+    : cutoff === "cutoff_pending" ? "The cutoff for this definition is still pending."
+    : "This view did not select this definition.";
+  const status = word?.statuses.find((s) => s.event === id)?.state;
   if (!personal) {
     const reason = inWord && word?.ranking_failure ? RANKING_OMITTED : undefined;
     if (reason) main.append(p(reason, "small"));
@@ -208,6 +210,7 @@ export async function definitionPage(
           word.unavailable_scores.includes(id) ||
           !score,
         status,
+        noRank,
         calculation: word?.calculation,
         revisions: siblings,
         word,
@@ -241,6 +244,7 @@ export async function definitionPage(
         return live.reason;
       },
       status,
+      noRank,
       calculation: null,
       revisions: siblings,
       word,
