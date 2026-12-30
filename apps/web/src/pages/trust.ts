@@ -770,9 +770,9 @@ function viewChooser(app: App, current: string, context: RenderContext) {
           } catch {
             return;
           }
-          if (context.live() && request === viewRequest)
-            context.closeReadNotice?.();
-            navigate(routes.trust, { replace: true });
+          if (!context.live() || request !== viewRequest) return;
+          context.closeReadNotice?.();
+          navigate(routes.trust, { replace: true });
         },
         { class: "btn btn-quiet" },
       ),
