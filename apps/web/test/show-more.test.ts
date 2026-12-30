@@ -269,17 +269,18 @@ test("More candidates disables the pending step and focuses its first new row", 
   const disabled = await more.isDisabled();
   await page.clock.runFor(250);
   await expect(rows).toHaveCount(24);
-  await expect(rows.nth(12).getByRole("button")).toBeFocused({ timeout: 1000 });
-  expect(disabled).toBe(true);
+  expect.soft(disabled).toBe(true);
+  await expect.soft(rows.nth(12).getByRole("button")).toBeFocused({ timeout: 1000 });
   expect(await page.evaluate(() => window.scrollY)).toBe(y);
 
+  await rows.first().getByRole("button").click();
+  const reason = page.getByRole("textbox", { name: "Why this form" });
   await more.focus();
   await page.keyboard.press("Enter");
-  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
-  await search.focus();
+  await reason.focus();
   await page.clock.runFor(250);
   await expect(rows).toHaveCount(36);
-  await expect(search).toBeFocused();
+  await expect(reason).toBeFocused({ timeout: 1000 });
 });
 
 test("showing more comparison changes keeps focus on another control", async ({ page }) => {
