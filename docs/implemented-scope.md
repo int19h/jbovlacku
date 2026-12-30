@@ -211,6 +211,8 @@ Search sits in the header of every page. Result rows show the headword, rafsi, t
 Word pages show every definition under the selected view, with place strips, revision notices, comparisons, source evidence, rafsi pair cards, and reviewer details.
 After an HTTP 503 read failure, word and search pages offer Retry reading with the same URL and selected view.
 A reading page that misses a part while the server starts shows one notice and reads itself again one time when the first evaluation is there. If the reader used the page, it offers Retry reading instead.
+
+When a read loses part of a pinned page and the dictionary has moved to another snapshot, the page keeps what it shows and offers Update this page. It compares the manifest once when a failed part does not already prove expiry. The button follows the same rules as Retry reading for unsaved work. It opens the same address on the new snapshot, keeps the result depth and returns the reader to the same or a nearby entry. Recent submissions keeps paging by arrival.
 A failed retry shows its retry number and announces the current error reason, including HTTP 500 and connection failures.
 Revision comparisons group changes by readable fields and numbered places, with rich text and complete place and source details.
 They align inserted and removed list items and keep exact structured values in closed disclosures.

@@ -47,6 +47,8 @@ import { editorLoadError } from "./components/editor-load-error.ts";
 import {
   appendReadRetry,
   takeReadRetryAttempt,
+  takePageUpdate,
+  restorePlace,
   watchReads,
 } from "./components/readretry.ts";
 
@@ -228,6 +230,7 @@ async function start() {
     controller = new AbortController();
     const signal = controller.signal;
     const { again } = options;
+    const update = takePageUpdate();
     const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its
@@ -252,7 +255,7 @@ async function start() {
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);
     // The page keeps its height and its scroll position while it reads again.
-    main.style.flexBasis = again ? `${main.offsetHeight}px` : "";
+    main.style.flexBasis = again || update ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
     const context: RenderContext = {
@@ -263,6 +266,7 @@ async function start() {
       restoringHistory: options.restoringHistory,
       again,
       samePage,
+      update,
       focus: (target, options) =>
         current === revision && readerFocus.focus(target, options),
       title: (value) => {
@@ -386,7 +390,7 @@ async function start() {
         );
         return;
       }
-      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0);
+      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0, page !== recentPage);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {
@@ -394,11 +398,12 @@ async function start() {
         appendReadRetry(main, error, context, app.announce);
       }
     } finally {
+      if (update && context.live()) await restorePlace(context, app.announce);
       readerFocus.stop();
       const inDialog = document.activeElement?.closest("dialog[open]");
       if (
         current === revision &&
-        options.focusHeading &&
+        options.focusHeading && !update &&
         !readerFocus.keeps() &&
         !inDialog
       ) {

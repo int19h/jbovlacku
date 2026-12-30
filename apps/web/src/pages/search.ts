@@ -438,8 +438,11 @@ export async function searchPage(
       }
     }
   };
-  let snapshot = cached?.snapshot ?? "";
-  let view: string | null = null;
+  const saved = history.state?.dictionarySearch as SearchState | undefined;
+  let snapshot = cached?.snapshot ?? context.update?.manifest.snapshot ?? "";
+  let view = context.update
+    ? getPreferredView() ?? context.update.manifest.view ?? saved?.view ?? null
+    : null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
   let expanding = false;
@@ -734,13 +737,13 @@ export async function searchPage(
     appendReadRetry(notice, error, context, app.announce);
     group.rows.append(notice);
   };
-  const loadNext = async (key: SearchGroup, all = false) => {
+  const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {
     const group = groups[key];
     if (!context.live() || group.stopped || group.hits.length >= RESULT_LIMIT)
       return;
     const limit = Math.min(
       all ? RESULT_LIMIT : PAGE_SIZE,
-      RESULT_LIMIT - group.hits.length,
+      depth - group.hits.length,
       cached ? Math.max(0, group.total - group.hits.length) : RESULT_LIMIT,
     );
     if (cached) {
@@ -823,9 +826,8 @@ export async function searchPage(
   // the single "Searching…" note, and shows the groups after that.
   searching.remove();
   results.append(...orderedGroups().map((group) => group.node));
-  const saved = history.state?.dictionarySearch as SearchState | undefined;
   const restorable =
-    !context.readRetryAttempt &&
+    !context.readRetryAttempt && !context.update &&
     saved &&
     saved.complete === true &&
     saved.query === query &&
@@ -882,6 +884,9 @@ export async function searchPage(
       : (["lojban", "definitions"] as const)) {
       try {
         await loadNext(key);
+        const depth = context.update ? saved?.groups?.[key]?.hits.length ?? 0 : 0;
+        while (context.live() && groups[key].next && groups[key].hits.length < depth)
+          await loadNext(key, false, Math.min(RESULT_LIMIT, depth));
       } catch (error) {
         if (context.live()) showError(key, error);
         groups[key].failed = true;
@@ -966,7 +971,7 @@ function hitRow(
   context: RenderContext,
   personal: boolean,
 ): HTMLElement {
-  const row = el("article", { class: "hit" });
+  const row = el("article", { class: "hit", "data-key": `${matchGroup(hit.match)}:${hit.word_id}` });
   const line1 = el("div", { class: "line1" });
   const headword = link(
     hit.word.spelling,

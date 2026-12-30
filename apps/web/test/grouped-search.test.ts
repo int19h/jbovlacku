@@ -214,6 +214,7 @@ async function meaningService(page: Page, count = 1) {
     calls: [] as any[],
     fail: false,
     failDefinitions: false,
+    expireDefinitions: false,
     failIndices: [] as number[],
     records,
     pending: 3,
@@ -294,9 +295,9 @@ async function meaningService(page: Page, count = 1) {
         state.failIndices.includes(records.indexOf(record)))
     )
       return route.fulfill({
-        status: 503,
+        status: state.expireDefinitions ? 410 : 503,
         json: {
-          code: "busy",
+          code: state.expireDefinitions ? "snapshot_expired" : "busy",
           message: "Synthetic definition busy.",
           event: null,
           field: null,
@@ -2795,3 +2796,23 @@ for (const move of ["none", "during save", "during discovery"] as const)
       held.release();
     }
   });
+
+test("an allowed meaning search keeps its first rows on late expiry", async ({ page }) => {
+  const state = await meaningService(page, 25);
+  await page.goto("/search?q=book&lang=en");
+  const meaning = page.getByRole("region", { name: "Similar in meaning" });
+  await meaning.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect(meaning.locator("article")).toHaveCount(20);
+  state.expireDefinitions = true;
+  state.failIndices = [20];
+  await meaning.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect(meaning).toContainText("Synthetic definition busy.");
+  await expect(meaning.locator("article")).toHaveCount(24);
+  expect(state.calls).toHaveLength(1);
+  const update = page.getByRole("button", { name: "Update this page", exact: true });
+  await expect(update).toHaveCount(1, { timeout: 4000 });
+  state.failIndices = [];
+  await update.click();
+  await expect(meaning.locator("article")).toHaveCount(25);
+  expect(state.calls).toHaveLength(2);
+});

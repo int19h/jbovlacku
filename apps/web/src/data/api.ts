@@ -130,6 +130,9 @@ export async function readBounded(
 export interface RequestOptions extends RequestInit {
   peer?: Peer;
   timeoutMs?: number;
+  readStarted?: number;
+  /** The snapshot of a read that does not carry it in the URL. */
+  readSnapshot?: string;
   onRetryAfter?: (deadline: number) => void;
 }
 /**
@@ -229,14 +232,42 @@ export async function objectBytes(
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
 export const serverReadEvents = new EventTarget();
+export interface MissedRead {
+  snapshot: string;
+  started: number;
+  expired: boolean;
+}
+function reportMissed(snapshot: string, started: number, expired = false) {
+  serverReadEvents.dispatchEvent(new CustomEvent<MissedRead>("missed", {
+    detail: { snapshot, started, expired },
+  }));
+}
+function objectBytesWithDeadline(path: string, limit: number, options: RequestOptions) {
+  const started = options.readStarted ?? performance.now();
+  return readResponse(path, limit, options).catch((error: unknown) => {
+    const expired = error instanceof RequestError && error.code === "snapshot_expired";
+    if (expired ||
+        (error instanceof RequestError && error.code === "resource_unavailable") ||
+        (error instanceof TransportError && error.kind === "timeout")) {
+      const snapshot = options.readSnapshot ?? (
+        !options.method || options.method === "GET"
+          ? new URLSearchParams(path.split("?")[1]).get("snapshot")
+          : null
+      );
+      if (hashId(snapshot) && localPeer(options.peer ?? selfPeer))
+        reportMissed(snapshot, started, expired);
+    }
+    throw error;
+  });
+}
 
 /** Reads a response and its absolute Retry-After deadline, if it has one. */
-async function objectBytesWithDeadline(
+async function readResponse(
   path: string,
   limit: number,
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
-  const { onRetryAfter, ...fetchOptions } = options;
+  const { onRetryAfter, readStarted: _started, readSnapshot: _snapshot, ...fetchOptions } = options;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -456,7 +487,7 @@ export function loadRecord<B = unknown>(
   const key = recordKey(id, snapshot, options);
   let pending = recordCache.get(key);
   if (!pending) {
-    const request = sharedRequest(options);
+    const request = sharedRequest({ ...options, readStarted: performance.now() });
     pending = (async () => {
       const envelope = await loadEnvelope(id, snapshot, request);
       let body: unknown = null;
@@ -1043,6 +1074,7 @@ export function getWord(
   let pending = wordCache.get(key);
   if (!pending) {
     const limit = withInputs ? WORD_INPUTS_BYTE_LIMIT : API_BYTE_LIMIT;
+    const started = performance.now();
     pending = (async () => {
       if (request.fresh && !snapshot) await waitForMaterialization(request);
       return api<unknown>(
@@ -1061,6 +1093,11 @@ export function getWord(
         throw new Error(
           "The server answered the word request for another snapshot or view.",
         );
+      if (!word.calculation && word.unavailable_scores.length) {
+        forget();
+        if ((!request.fresh || request.signal) && !request.signal?.aborted && localPeer(peer))
+          reportMissed(word.snapshot, started);
+      }
       return word;
     });
     wordCache.set(key, pending);

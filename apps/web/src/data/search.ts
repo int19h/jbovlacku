@@ -55,6 +55,7 @@ import {
   eventId,
   hashId,
   languageTag,
+  type ReadingManifest,
   type PackageEntry,
   type PackageEntryV2,
   type SearchHit,
@@ -211,6 +212,7 @@ export interface PackageProgress {
   totalBytes: number;
 }
 export interface PackageDownloadOptions extends RequestOptions {
+  manifest?: ReadingManifest;
   packageQuota?: PackageQuota;
   /** Called after the package index and after each part that passed its checks. */
   onProgress?: (progress: PackageProgress) => void;
@@ -315,7 +317,7 @@ async function downloadVersion(
   const signal = options.signal
     ? AbortSignal.any([options.signal, deadline])
     : deadline;
-  const manifest = await getManifest({ ...options, signal });
+  const manifest = options.manifest ?? await getManifest({ ...options, signal });
   if (manifest.packages_available === false)
     throw new Error(
       "Search packages are temporarily unavailable. The service cannot evaluate publication receipts.",
@@ -455,7 +457,7 @@ async function downloadEntries(
       const bytes = await objectBytes(
         `/package-parts/${encodeURIComponent(part.hash)}`,
         PART_BYTE_LIMIT,
-        { ...options, signal },
+        { ...options, signal, readSnapshot: snapshot },
       );
       if (bytes.length !== part.bytes || contentHash(bytes) !== part.hash)
         throw new Error(

@@ -438,6 +438,7 @@ export function definitionBlock(
   const article = el("article", {
     class: `definition${options.secondary ? " secondary" : ""}`,
     "aria-labelledby": `def-${id.slice(5, 17)}`,
+    "data-key": id,
   });
   const prefix = options.placeAnchorPrefix ?? `place-${id.slice(5, 13)}-`;
   const author = attribution(envelope, body, undefined, {
@@ -518,6 +519,8 @@ export function definitionBlock(
       },
       status: options.status,
       calculation: options.calculation,
+      view: options.word?.view,
+      signal: options.context?.signal,
       large: true,
       onChange: options.onChange,
     };

@@ -91,7 +91,7 @@ export async function trustPage(
   // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
-  const loadView = () => (view ??= loadSiteView(context.signal));
+  const loadView = () => (view ??= loadSiteView(context.signal, context.update?.manifest));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =

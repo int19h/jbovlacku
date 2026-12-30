@@ -161,9 +161,11 @@ export async function meaningSearchGroup(
   });
   context.signal.addEventListener("abort", unsubscribe, { once: true });
   context.signal.addEventListener("abort", unsubscribeOff, { once: true });
+  const before = context.update && savedMeaning(query, language)?.count;
+  if (before) group.setAttribute("aria-busy", "true");
   try {
     let saved =
-      context.restoringHistory || context.readRetryAttempt || context.again
+      !context.update && (context.restoringHistory || context.readRetryAttempt || context.again)
         ? savedMeaning(query, language)
         : null;
     const consented = (provider: string, scope: string) =>
@@ -185,7 +187,7 @@ export async function meaningSearchGroup(
       if (!live() || !capabilities.features.semantic_search) return;
       if (pinned) source = pinned;
       else {
-        const manifest = await getManifest({ signal });
+        const manifest = context.update?.manifest ?? await getManifest({ signal });
         const view = getPreferredView() ?? manifest.view;
         if (!view || !eventId(view)) return;
         source = { snapshot: manifest.snapshot, view };
@@ -317,6 +319,7 @@ export async function meaningSearchGroup(
         };
         const renderRow = (hit: SearchHit) => {
           const row = renderHit(hit, source);
+          row.dataset.key = `meaning:${hit.definitions[0]}`;
           const permanent = link(
             "Matched definition",
             routes.definition(hit.definitions[0]),
@@ -415,7 +418,7 @@ export async function meaningSearchGroup(
             }
           }
         };
-        const count = saved?.count ?? 20;
+        const count = saved?.count ?? before ?? 20;
         saved = null;
         await reveal(count);
         if (!result.hits.length)
@@ -561,6 +564,7 @@ export async function meaningSearchGroup(
   } catch {
     group.remove();
   } finally {
+    group.removeAttribute("aria-busy");
     if (group.hidden) group.remove();
   }
 }
