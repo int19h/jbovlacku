@@ -83,6 +83,7 @@ test("nothing saved reads as no package", () => {
 
 test("the reported malformed saved values are unusable", () => {
   rejects(null);
+  rejects({ broken: true });
   rejects(pkg([null]));
   rejects("package");
   rejects([]);
