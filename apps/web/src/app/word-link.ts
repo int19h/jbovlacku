@@ -28,7 +28,7 @@ export function judgmentSubject(action: Record<string, unknown>) {
   const descriptor = action.virtual as VirtualDescriptor;
   try {
     if (virtualDefinitionId(descriptor) === target)
-      return { subject: `${descriptor.conversion} conversion of ${descriptor.base}`, href: virtualLink(descriptor, target), descriptor };
+      return { subject: `${descriptor.conversion} place conversion`, href: virtualLink(descriptor, target), descriptor };
   } catch { /* Activity can include invalid actions. */ }
-  return { subject: `${target} Conversion link unavailable.`, href: "" };
+  return { subject: "Conversion link unavailable.", href: "" };
 }

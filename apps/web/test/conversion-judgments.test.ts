@@ -27,7 +27,7 @@ const status = (page: Page) => page.locator("#app > [role=status]");
 const arrow = (page: Page, name = "Endorse") => group(page).getByRole("button", { name, exact: true });
 const unlock = async (page: Page) => {
   const dialog = page.getByRole("dialog", { name: "Unlock your key" });
-  await expect(dialog).toContainText("This public judgment");
+  await expect(dialog).toContainText("This judgment is public.");
   await dialog.getByLabel("Passphrase").fill(PASSPHRASE);
   await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
 };
@@ -43,6 +43,10 @@ test("conversion judgment survives alias, toggle, restart and delivery", async (
   });
   await openInApp(page, path);
   await expect(group(page)).toBeVisible();
+  const source = page.locator("article details").filter({ has: page.locator("summary", { hasText: "Base definition" }) });
+  await source.locator("summary").first().click();
+  await expect(source).toContainText(target);
+  await expect(source).toContainText(virtual.base);
   await arrow(page).click();
   await expect(status(page)).toContainText("signed and saved here");
   await expect(arrow(page)).toHaveAttribute("aria-pressed", "true");
@@ -83,8 +87,9 @@ test("first key keeps the converted choice through navigation", async ({ page })
   await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
   await page.getByRole("button", { name: "Create a key" }).click();
   const notice = page.getByRole("dialog", { name: "Before your first public signature" });
-  await expect(notice).toContainText("This public judgment");
-  await expect(notice).toContainText(target);
+  await expect(notice).toContainText("This judgment is public.");
+  await expect(notice).toContainText("“se citka” is derived from the definition of “citka” by");
+  await expect(notice).not.toContainText(/jvv1:|jve1:/);
   await notice.getByRole("button", { name: "Sign opposition" }).click();
   await expect(status(page)).toContainText("Your opposition is published");
   expect((await saved(page))[0].envelope.header.action).toEqual({ kind: "judgment.set", value: "curse", target, virtual });
@@ -153,7 +158,10 @@ test("unlock keeps the pressed revision even after a newer one arrives", async (
   await signIn(page, new Signatory());
   await page.goto(path);
   await arrow(page).click();
-  await expect(page.getByRole("dialog")).toContainText(target);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("“se citka” is derived from the definition of “citka” by");
+  await expect(dialog).toContainText(await page.locator("article .attribution").first().innerText());
+  await expect(dialog).not.toContainText(/jvv1:|jve1:/);
   const revision = publication(writer, [virtual.base]);
   await deliver(page, revision);
   await unlock(page);
@@ -234,7 +242,7 @@ test("a personal score still has a public choice on just the pressed conversion"
   await arrow(page).click();
   const notice = page.getByRole("dialog");
   await expect(notice).toContainText("Endorse se citka");
-  await expect(notice).toContainText("This public judgment");
+  await expect(notice).toContainText("This judgment is public.");
   const send = await hold(page, "**/api/v1/events");
   await notice.getByRole("button", { name: "Sign endorsement" }).click();
   await send.seen;

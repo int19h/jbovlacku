@@ -801,7 +801,9 @@ The editor never copies a pure permutation into a separate stored definition mer
 Accessible headings identify the virtual, converted spelling, and base in Latin text under every orthography.
 The place table exposes the full mapping, such as “Converted place 1, base place 3”, without hover.
 Inline markers announce converted place numbers and link to converted rows. Their numeric tokens establish their identity.
-Judgment controls expose the exact virtual target and ordinary pressed, conflicted, pending, and unavailable states.
+Judgment controls name the converted word and keep the ordinary pressed, conflicted, pending and unavailable states.
+The unlock and first signature prompts say the judgment is public. They name the converted word, base word and base author above the definition text.
+“Base definition” on the exact page shows the conversion and base record identifiers.
 A newer-base notice links to the newer target without moving keyboard focus or changing a pending judgment.
 Conversion selection uses the noninterrupting status region and preserves browser Back.
 All mappings, candidate states, source links, review details, and edit actions remain reachable at 360 CSS pixels and under zoom.

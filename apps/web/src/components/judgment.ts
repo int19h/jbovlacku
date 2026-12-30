@@ -224,9 +224,7 @@ export function judgmentControl(
     class: "judgment",
     role: "group",
     "aria-label": target.converted ? `Your judgment on ${target.spelling}` : "Your judgment",
-    "aria-description": target.converted
-      ? `Place conversion ${target.id} from base definition ${target.converted.descriptor.base}. This judgment is public.`
-      : undefined,
+    "aria-description": target.choice.publicJudgment?.(),
   });
   const endorse = el(
     "button",

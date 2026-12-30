@@ -539,7 +539,8 @@ export function definitionBlock(
     const choice = definitionTarget(body, id);
     if (converted) {
       choice.name = converted.content.word.spelling;
-      choice.publicJudgment = `This public judgment is about the place conversion of ${converted.descriptor.base}. Its target is ${id}.`;
+      choice.publicJudgment = () =>
+        `This judgment is public. “${choice.name}” is derived from the definition of “${record.body!.word.spelling}” by \u2068${author.node.textContent}\u2069.`;
       choice.details = [];
     }
     const target = {
@@ -679,6 +680,7 @@ export function definitionBlock(
       article.append(disclosure("Base definition", () => [
         p("The browser computed this conversion. The base author did not sign the converted text.", "small"),
         p(`Conversion ${id}`, "small fingerprint"),
+        p(`Base definition ${envelope.id}`, "small fingerprint"),
         ...sourceDisclosureBody(envelope, record.body),
       ]));
       return article;
