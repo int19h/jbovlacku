@@ -161,7 +161,7 @@ test("conflicting public trust has its own section and names the shun effect", a
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup,
@@ -1091,9 +1091,7 @@ test("a late acceptance held only by a mirror blocks recovery before any signatu
       await page.evaluate(async (identity) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const { loadOwnHistory } = await import(String("/src/data/history.ts"));
-        const own = await loadOwnHistory(new LocalStore(), identity, {
-          accepted: true,
-        });
+        const own = await loadOwnHistory(new LocalStore(), identity);
         return { complete: own.complete, events: [...own.events.keys()] };
       }, data.successor.identity),
     ).toEqual({ complete: true, events: [] });
@@ -1148,14 +1146,14 @@ test("recovery blocks signatures when a peer's final accepted snapshot keeps exp
       await checkbox.check();
 
     // Only the final successor scan expires. The approved preview was complete.
-    pattern = `**/api/v1/identities/${encodeURIComponent(data.successor.identity)}/activity**`;
+    pattern = `**/api/v1/identity-heads/${encodeURIComponent(data.successor.identity)}**`;
     await page.route(pattern, async (route) => {
       const url = new URL(route.request().url());
-      if (
-        url.searchParams.get("accepted") !== "1" ||
-        !url.searchParams.has("snapshot")
-      )
-        return route.fallback();
+      if (!url.searchParams.has("snapshot")) {
+        const page = await (await route.fetch()).json();
+        const head = "jve1:" + "d".repeat(64);
+        return route.fulfill({ json: { ...page, heads: [head], next: head } });
+      }
       expired++;
       await route.fulfill({
         status: 410,
@@ -1176,7 +1174,7 @@ test("recovery blocks signatures when a peer's final accepted snapshot keeps exp
       "acceptance search changed",
     );
     await expect(page.locator("main")).toContainText(
-      "incomplete: the server snapshots kept expiring. Retry before signing",
+      "the server snapshots kept expiring. Retry before signing",
     );
     await expect(
       page.getByRole("region", { name: "Acceptance recovery" }),
@@ -1229,7 +1227,7 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
           value: "clear",
         },
       );
-      await store.recordBranch(data.old.identity, [concurrent.envelope]);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(store, data.old.identity, [concurrent.envelope]);
       const transports = await Promise.all(
         [0, 1].map(() =>
           signWith(key, data.successor.identity, [], {
@@ -1446,19 +1444,18 @@ test("recovery keeps the incomplete-peer reason for an authenticated mirror tran
       const { LocalStore } = await import(String("/src/data/store.ts"));
       await new LocalStore().setPreferences({
         peers: [
-          { id: "self", base: "/api/v1", label: "this server" },
           { id: "mirror", base: "/mirror/api/v1", label: "mirror" },
+          { id: "self", base: "/api/v1", label: "this server" },
         ],
       });
     });
-    pattern = `${new URL(page.url()).origin}/api/v1/identities/${encodeURIComponent(data.old.identity)}/activity**`;
+    pattern = `${new URL(page.url()).origin}/api/v1/identity-heads/${encodeURIComponent(data.old.identity)}**`;
     await page.route(pattern, async (route) => {
       const url = new URL(route.request().url());
-      if (
-        url.searchParams.get("accepted") !== "1" ||
-        !url.searchParams.has("snapshot")
-      )
-        return route.fallback();
+      if (!url.searchParams.has("snapshot")) {
+        const page = await (await route.fetch()).json();
+        return route.fulfill({ json: { ...page, heads: [data.transfer.id], next: data.transfer.id } });
+      }
       return route.fulfill({
         status: 410,
         json: {

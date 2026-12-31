@@ -23,7 +23,7 @@ import {
   unknownRegister,
   type RegisterState,
 } from "../data/history.ts";
-import type { OutboxItem } from "../data/store.ts";
+import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
@@ -747,6 +747,7 @@ async function conflictBranches(
       const envelope = local
         ? (JSON.parse(local.transport).envelope as Envelope)
         : ((await app.store.get<Envelope>("ownhistory", id)) ??
+          (await app.store.ownPages(ownEvidence, id))[0] ??
           (await getEnvelope(id)));
       const value = envelope.header.action.value;
       label =

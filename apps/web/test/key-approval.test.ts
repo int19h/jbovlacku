@@ -226,7 +226,7 @@ test("a failed history read, another tab, and cancel leave the handover unsigned
     const previous = (await store.get("heads", old.identity)) ?? [];
     const key = await unlockKey(old, passphrase);
     const signed = await signWith(key, old.identity, previous, { kind: "identity.merge" });
-    await store.restoreServerOwn(old.identity, [signed.envelope]);
+    await (await import(String("/test/seed-own.ts"))).seedOwn(store, old.identity, [signed.envelope]);
   }, { corePath, old, passphrase: PASSPHRASE });
   await other.close();
   heads.release();
