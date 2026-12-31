@@ -632,7 +632,7 @@ export async function searchPage(
           ? null
           : 0;
       const statusText = !group.loaded
-        ? group.retry
+        ? group.retry || group.stopped
           ? "Results are unavailable."
           : "Searching…"
         : `· ${group.hits.length}${remaining === null ? "+" : cached && remaining > 0 ? ` of ${group.total}` : ""}`;
@@ -640,7 +640,7 @@ export async function searchPage(
         group.status.textContent = statusText;
       group.status.setAttribute(
         "aria-label",
-        group.loaded || group.retry ? groupSummary(group) : statusText,
+        group.loaded || group.retry || group.stopped ? groupSummary(group) : statusText,
       );
       group.end.replaceChildren();
       if (group.retry || remaining === null || remaining > 0) {
@@ -677,7 +677,7 @@ export async function searchPage(
                 if (context.live()) {
                   const added = group.hits.length > firstNew;
                   const done = !(cached ? group.total > group.hits.length : group.next);
-                  group.exhausted = !added && !group.retry && done;
+                  group.exhausted = !added && !group.retry && done && !group.stopped;
                   refresh();
                   moveFocus(
                     (added && !group.retry ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
@@ -720,6 +720,12 @@ export async function searchPage(
       : { key: `text:${describe(error)}`, node: p(describe(error), "notice") };
   const showError = (key: SearchGroup, error: unknown, all = false) => {
     const group = groups[key];
+    if (context.viewRefused?.()) {
+      group.next = null;
+      group.stopped = true;
+      group.retry = undefined;
+      return;
+    }
     const notice = el("div", { class: "read-error", tabindex: group.stopped ? "-1" : undefined });
     notice.append(errorReason(error).node);
     group.retry = { all, notice };
@@ -895,7 +901,7 @@ export async function searchPage(
       const reason = errorReason(error);
       if (!seen.has(reason.key)) { seen.add(reason.key); block.append(reason.node); }
     }
-    appendReadRetry(block, initialErrors[0], context, app.announce, "Retry search");
+    if (!context.viewRefused?.()) appendReadRetry(block, initialErrors[0], context, app.announce, "Retry search");
     results.replaceChildren(block);
   }
   expanding = false;

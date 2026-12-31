@@ -539,7 +539,7 @@ export async function meaningPage(
           ),
         );
     } catch (error) {
-      if (valid())
+      if (valid() && !context.viewRefused?.())
         typedStatus.append(
           p(
             `The word could not be checked on this server: ${describe(error)}`,
@@ -737,7 +737,8 @@ export async function meaningPage(
       run.error = describe(error);
       render();
       const trimmed = run.error.trimEnd();
-      nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
+      if (!context.viewRefused?.())
+        nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
     }
   };
   const allowButtonStyle = {
@@ -793,7 +794,7 @@ export async function meaningPage(
             ),
           );
         }
-      } else {
+      } else if (!context.viewRefused?.()) {
         modeNodes.push(
           text(`${sourceLabel} · `),
           button(

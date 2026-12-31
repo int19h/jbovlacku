@@ -440,10 +440,12 @@ export async function meaningSearchGroup(
           setStatus("", line);
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);
-        const temporary = error instanceof RequestError && error.status === 503;
-        recovery.append(
-          button(temporary ? "Retry reading" : "Try meaning search again", () => void run(true)),
-        );
+        if (!context.viewRefused?.()) {
+          const temporary = error instanceof RequestError && error.status === 503;
+          recovery.append(
+            button(temporary ? "Retry reading" : "Try meaning search again", () => void run(true)),
+          );
+        }
         provenance.before(recovery);
       } finally {
         if (live()) {

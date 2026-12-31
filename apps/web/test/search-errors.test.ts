@@ -1258,3 +1258,92 @@ for (const failed of ["lojban", "definitions"])
     await expect(similar.locator("article")).toHaveCount(1);
     expect(meaning.calls).toHaveLength(1);
   });
+
+test("a refused view offers no retry for all-failed, single-group, Show more, or meaning search", async ({
+  page,
+}) => {
+  const meaning = await meaningService(page, 1);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+  const refused = () => ({
+    status: 422,
+    json: {
+      code: "view_not_offered",
+      message: `This server does not offer view ${VIEW}.`,
+      event: VIEW,
+      field: "view",
+    },
+  });
+  let mode: "all" | "one" | "more" = "all";
+  let refuseMeaning = false;
+  await page.route("**/api/v1/words/**", (route) => route.abort());
+  await page.route("**/api/v1/search/semantic", (route) =>
+    refuseMeaning ? route.fulfill(refused()) : route.fallback(),
+  );
+  await page.route("**/api/v1/search?*", (route) => {
+    const url = new URL(route.request().url());
+    const grp = url.searchParams.get("group");
+    const after = url.searchParams.get("after");
+    if (mode === "all")
+      return grp === "lojban"
+        ? route.fulfill({
+            status: 503,
+            json: { code: "resource_unavailable", message: "Lojban busy.", event: null, field: null },
+          })
+        : route.fulfill(refused());
+    if (mode === "one" && grp === "definitions") return route.fulfill(refused());
+    if (mode === "more" && after) return route.fulfill(refused());
+    return route.fulfill({
+      json: {
+        snapshot: SNAPSHOT,
+        view: VIEW,
+        all_lojban: false,
+        hits: grp === "lojban" ? [{ ...remoteHit(1), match: "headword" }] : [remoteHit(2)],
+        next: grp === "definitions" || mode === "one" ? "page-2" : null,
+      },
+    });
+  });
+
+  const viewNotice = page.getByRole("region", { name: "View unavailable" });
+  const retries = page.getByRole("button", {
+    name: /^(Retry search|Retry reading|Try meaning search again)$/,
+  });
+
+  // 1. All groups fail with a refused view -> no Retry search beside View unavailable.
+  await page.goto("/search?q=refall&lang=en");
+  await expect(viewNotice).toContainText(VIEW);
+  await expect(page.getByRole("heading", { name: "Results are unavailable." })).toBeVisible();
+  await expect(retries).toHaveCount(0);
+
+  // 2. One group loads, the other and meaning search are refused -> no Retry reading, Try again, or Show more.
+  mode = "one";
+  refuseMeaning = true;
+  await page.goto("/search?q=refone&lang=en");
+  const words = page.getByRole("region", { name: "Lojban words", exact: true });
+  const defs = page.getByRole("region", { name: "Definitions", exact: true });
+  const similar = page.getByRole("region", { name: "Similar in meaning" });
+  await expect(viewNotice).toContainText(VIEW);
+  await expect(words.locator("article")).toHaveCount(1);
+  await expect(defs.locator(".count")).toHaveText("Results are unavailable.");
+  await similar.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect(similar).toContainText("Meaning search failed.");
+  await expect(retries).toHaveCount(0);
+  await expect(defs.getByRole("button", { name: "Show more" })).toHaveCount(0);
+
+  // 3. Show more fails with a refused view -> keeps loaded hits, no Retry reading, no Show more, no false exhaustion.
+  mode = "more";
+  refuseMeaning = false;
+  await page.goto("/search?q=refmore&lang=en");
+  await expect(defs.locator("article")).toHaveCount(1);
+  await defs.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect(viewNotice).toContainText(VIEW);
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(retries).toHaveCount(0);
+  await expect(defs.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(defs.getByText("No more results.")).toHaveCount(0);
+});
