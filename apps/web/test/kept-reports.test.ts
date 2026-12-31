@@ -958,3 +958,51 @@ test("a burst of tab hints checks the store once and makes no request for unchan
   await expect.poll(() => page.evaluate(() => (window as any).checks.count)).toBe(1);
   expect(requests).toEqual([]);
 });
+test("other tabs keep an open trust panel and focus through private and signed choices", async ({ page, context }) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await openInApp(page, personPath(fixture().identities.curator));
+  await press(page, "Trust their judgments");
+  const sender = page.getByRole("region", { name: /^Trust / });
+  await sender.getByRole("radio", { name: /Publicly/ }).check();
+  await sender.getByRole("button", { name: "Trust", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(status(page)).toContainText("Signed. Others can build on it.");
+
+  const person = await context.newPage();
+  await person.goto(personPath());
+  await press(person, "Trust their judgments");
+  const panel = person.getByRole("region", { name: /^Trust / });
+  const choice = panel.getByRole("radio", { name: /Publicly/ });
+  await choice.check();
+  await choice.focus();
+  const trust = await context.newPage();
+  await trust.goto("/trust");
+  const undo = trust.getByRole("button", { name: "Undo", exact: true });
+  await undo.focus();
+  const kept = async () => {
+    await expect(panel).toBeVisible();
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
+    await expect(undo).toBeFocused();
+  };
+
+  await openInApp(page, personPath());
+  await press(page, "Trust their judgments");
+  await sender.getByRole("button", { name: "Trust", exact: true }).click();
+  const line = person.getByText(/Your choices: Trusted privately/);
+  await expect(line).toBeVisible();
+  await expect(trust.getByRole("button", { name: "Make public" })).toBeVisible();
+  await kept();
+
+  // Wait for the second redraw in each tab before checking focus again.
+  const previous = await line.elementHandle();
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await page.locator(`article[data-key="${fixture().definitions.cukta1}"]`)
+    .getByRole("button", { name: "Endorse", exact: true }).click();
+  await expect(trust.getByText(/This list comes from the history saved/)).toBeVisible();
+  await previous!.waitForElementState("hidden");
+  await expect(line).toBeVisible();
+  await kept();
+});
