@@ -673,12 +673,11 @@ test("first lexical failure does not hide the other group", async ({
     });
   });
   await page.goto("/search?q=book&lang=en");
-  await expect(group(page, "Lojban words")).toContainText(
-    "Synthetic word failure.",
-  );
-  await expect(group(page, "Definitions")).toContainText(
-    "Synthetic definition failure.",
-  );
+  const results = page.getByRole("region", { name: "Search results", exact: true });
+  await expect(results).toContainText("Results are unavailable.");
+  await expect(results).toContainText("Synthetic word failure.");
+  await expect(results).toContainText("Synthetic definition failure.");
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(1);
 });
 
 test("second lexical group shows loading and only one count announcement per action", async ({
