@@ -62,7 +62,6 @@ function name(node: Node, meaning = false) {
 
 /** The last pointer press, until its click or the end of the wait for it. */
 let press: {
-  target: Node | null;
   control: Element | null;
   mouse: boolean;
   down: boolean;
@@ -99,8 +98,7 @@ export function watchPresses() {
     clearTimeout(release);
     release = undefined;
     const mouse = pointerType === "mouse";
-    const node = target instanceof Node ? target : null;
-    press = { target: node, control: controlAt(target), mouse, down: true, drawn: false };
+    press = { control: controlAt(target), mouse, down: true, drawn: false };
   });
   for (const type of ["pointerup", "contextmenu"] as const)
     on(type, () => {
@@ -153,7 +151,7 @@ export function redraw(
   const control = held?.control;
   // A late name can move the links beside it too.
   if (
-    (held && (parent.matches("bdi") || (!control && parent.contains(held.target)))) ||
+    (held && parent.matches("bdi")) ||
     (control?.isConnected && (!parent.contains(control) || stays(control, parent, nodes)))
   ) {
     waiting.set(parent, () => redraw(parent, nodes, drawn, current));
