@@ -282,8 +282,9 @@ main.surface-search {
   max-width: 40rem;
   padding: 18px 20px 56px;
 }
-.recent-pagination {
-  min-block-size: var(--recent-pagination-height, 0px);
+.end-line,
+.pagination-end {
+  min-block-size: var(--pagination-height, 0px);
 }
 main.surface-word,
 main.surface-outbox {

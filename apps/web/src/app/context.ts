@@ -8,6 +8,7 @@ import type { Shell } from "./shell.ts";
 import {
   deriveRegisters,
   loadOwnHistory,
+  unreachable,
   trustRows,
   trustSubjects,
   OwnHistoryInterrupted,
@@ -19,8 +20,7 @@ import {
 import { getIdentity, getManifest } from "../data/api.ts";
 import { describe } from "../lib/dom.ts";
 
-export type OwnProgress = { saved?: number; cause?: string; earlier?: boolean; stop?: () => void };
-const stopped = () => new Error("You stopped the history load.");
+export type OwnProgress = { saved?: number; cause?: string; earlier?: boolean };
 const historyBlocked = (status: OwnProgress | null) => !status?.earlier && status?.saved !== undefined;
 
 /** The reader's public trust choices, one row for each person and scope. */
@@ -167,12 +167,11 @@ export class OwnState {
     const controller = new AbortController();
     const progress = (saved: number) => {
       if (this.ancestor?.result !== result) return;
-      this.showProgress({ saved, earlier: true, stop: () => controller.abort(stopped()) }, this.cache ?? undefined);
+      this.showProgress({ saved, earlier: true }, this.cache ?? undefined);
     };
     const result = loadOwnHistory(this.store, identity, { transfer, signal: controller.signal, progress });
-    // A replacement read after a save must still observe Stop.
     void result.catch(() => {
-      if (!controller.signal.aborted && this.ancestor?.result === result) this.ancestor = null;
+      if (this.ancestor?.result === result) this.ancestor = null;
     });
     this.ancestor = { transfer, controller, result };
     progress(0);
@@ -192,7 +191,7 @@ export class OwnState {
     const visible = () => (!owner || this.cache === owner) &&
       (options.offline ? identity === this.session.identity : this.reads.has(controller));
     const progress = (saved?: number) => {
-      const status = { saved, stop: () => controller.abort(stopped()) };
+      const status = { saved };
       this.reads.set(controller, status);
       if (!this.ancestor) this.showProgress(status, owner);
     };
@@ -204,6 +203,7 @@ export class OwnState {
         follow: options.registers && !options.offline ? (key, transfer) => this.follow(key, transfer) : undefined,
         progress: (saved) => { if (visible()) progress(saved); },
       });
+      if (!owner && visible() && (history.earlier || history.pending)) this.invalidate();
       if (history.earlier)
         end = { cause: history.earlier, saved: this.loadStatus?.earlier ? this.loadStatus.saved : undefined, earlier: true };
       else if (history.pending && this.offline())
@@ -211,8 +211,9 @@ export class OwnState {
       else if (options.offline && !history.currentComplete) end = this.loadStatus;
       return history;
     } catch (error) {
+      if (!owner && visible() && !unreachable(error)) this.invalidate();
       end = { saved: this.reads.get(controller)?.saved,
-        cause: controller.signal.aborted ? describe(controller.signal.reason) : signal.aborted ? "You left before the read finished."
+        cause: signal.aborted ? "You left before the read finished."
           : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space." : describe(error) };
       throw error;
     } finally {

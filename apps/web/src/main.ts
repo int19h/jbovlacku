@@ -21,6 +21,7 @@ import {
   type RenderContext,
   type Route,
 } from "./app/router.ts";
+import { suspendedLink } from "./data/history.ts";
 import { OwnState, type App, type OwnProgress } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
 import { button, el, p, link, describe } from "./lib/dom.ts";
@@ -136,7 +137,7 @@ async function start() {
   const historyLive = el("p", { class: "sr", "aria-live": "polite" });
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   let restoreFocus = false;
-  const historyAction = button("Stop", () => own.loadStatus?.cause ? own.retry() : own.loadStatus?.stop?.());
+  const historyAction = button("Retry", () => own.retry());
   const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, historyAction);
   shell.notices.prepend(historyNotice);
   shell.notices.after(historyLive);
@@ -149,12 +150,13 @@ async function start() {
     if (status.cause) messages.push(status.cause);
     if (status.earlier) messages.push("Choices from this key wait until its history is ready.");
     else if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
-    historyText.textContent = messages.join(" ");
+    const suspended = status.cause === suspendedLink;
+    historyText.textContent = suspended ? suspendedLink : messages.join(" ");
     if (status.cause || historyNotice.hidden) historyLive.textContent = historyText.textContent;
-    historyAction.textContent = status.cause ? "Retry" : "Stop";
+    historyAction.hidden = !status.cause || suspended;
     historyNotice.hidden = false;
-    if (restoreFocus && document.activeElement === document.body) historyAction.focus();
-    restoreFocus = false;
+    if (!historyAction.hidden && restoreFocus && document.activeElement === document.body) historyAction.focus();
+    if (status.cause) restoreFocus = false;
   };
   const own: OwnState = new OwnState(store, session, () => offlineSigning.value, (status, previous) => {
     if (!status || status.cause) {
