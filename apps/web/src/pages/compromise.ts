@@ -4,6 +4,7 @@
  * Missing history blocks a confident preview. An empty frontier disables all
  * old-key authority and needs explicit approval.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -33,7 +34,7 @@ import {
 import type { App } from "../app/context.ts";
 import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
-import type { OwnHistory } from "../data/history.ts";
+import { requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
   readLifecycleHistory,
@@ -213,7 +214,7 @@ export async function compromisePage(
   });
   const previewBody = el("div", { class: "stack", "aria-live": "polite" });
   previewBox.append(previewTitle, previewBody);
-  const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
+  const actionBox = el("div", { ...onePress, class: "actions", style: "margin-top:16px" });
   main.append(actionBox);
   let history: OwnHistory | null = null;
   /** The heads stored in this browser when the preview was made. The write compares them again. */
@@ -503,7 +504,7 @@ export async function compromisePage(
           { style: "overflow-wrap:anywhere" },
           el(
             "label",
-            { class: "check", for: input.id },
+            { ...onePress, class: "check", for: input.id },
             input,
             el(
               "span",
@@ -731,6 +732,7 @@ export async function compromisePage(
     new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
+        ...onePress,
         class: "sheet",
         "aria-labelledby": "retired-unlock-title",
       });
@@ -918,6 +920,7 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
+      requireSigningRoom(fresh.history);
       await app.store.requireOwnRevision(copy.identity, fresh.history.revision);
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
         if (context.live() && noticeApproval.owns(attempt)) {

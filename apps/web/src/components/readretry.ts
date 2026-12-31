@@ -26,24 +26,34 @@ export function appendReadRetry(
   error: unknown,
   context: RenderContext,
   announce: (message: string) => void,
+  label?: string,
 ): boolean {
+  if (error instanceof RequestError && error.unofferedView) return true;
   const attempt = context.readRetryAttempt ?? 0;
   if (attempt > 0) {
     const message = `Still unavailable after retry ${attempt}.`;
     container.append(p(message, "notice"));
     announce(`${message} ${describe(error)}`);
   }
-  if (!(error instanceof RequestError) || error.status !== 503) return false;
-  container.append(retryReading(context));
+  if (!label && (!(error instanceof RequestError) || error.status !== 503)) return false;
+  container.append(retryReading(context, label));
   return true;
 }
-function retryReading(context: RenderContext): HTMLButtonElement {
+function retryReading(context: RenderContext, label?: string): HTMLButtonElement {
   const target = currentTarget();
   const attempt = (context.readRetryAttempt ?? 0) + 1;
-  return button("Retry reading", async () => {
-    if ((await context.allowRedraw?.()) !== false && context.live())
-      redraw({ [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+  const control = button(label ?? "Retry reading", async () => {
+    control.disabled = true;
+    try {
+      if ((await context.allowRedraw?.()) !== false && context.live()) {
+        const meaning = context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
+        redraw({ ...meaning, [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+      }
+    } finally {
+      if (context.live()) control.disabled = false;
+    }
   });
+  return control;
 }
 
 export function takePageUpdate(restoringHistory?: boolean): PageUpdate | undefined {
@@ -222,7 +232,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
       updating = true;
       const moved = watchPlace(signal);
       try {
-        const { snapshot, view, packages, packages_available } = await getManifest({ signal });
+        const manifest = await getManifest({ signal });
         const preservePlace = !moved.signal.aborted;
         if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
         const rows = entries(main);
@@ -235,7 +245,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
           : rows.find((entry) => visible(entry) && entry.querySelector(".judgment-details[open]"))
           ?? (scrollY > 0 ? rows.find(visible) : undefined);
         const place: PageUpdate = {
-          manifest: { snapshot, view, packages, packages_available },
+          manifest,
           rows: rows.length, key: row?.dataset.key,
           index: row ? rows.indexOf(row) : 0,
           reviewers: Boolean(row?.querySelector(".judgment-details[open]")),

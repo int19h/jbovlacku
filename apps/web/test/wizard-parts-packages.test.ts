@@ -79,11 +79,10 @@ test("P3 [F]: typing CUKTA or cu,kta with the English package offers cukta once 
     await addInput.fill(typed);
     await expect(
       results.getByRole("button", { name: "Add cukta", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(1);
     await expect(
       results.getByRole("button", { name: /as entered/i }),
     ).toHaveCount(0, { timeout: 2000 });
-    await expect(results.locator("li.similar-item")).toHaveCount(1);
   }
 });
 

@@ -1,4 +1,5 @@
 /** Your key: the local identity, backup test, lock state, and key lifecycle entry points. */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -15,6 +16,7 @@ import {
   checkbox,
 } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { redraw, watchPresses } from "../lib/redraw.ts";
 import {
   navigate,
   newDraw,
@@ -106,6 +108,7 @@ export async function identityPage(
   const backup = session.backup;
   const head = el("div", { class: "word-head" });
   const nameNode = el("bdi", { text: shortIdentity(backup.identity) });
+  watchPresses();
   const heading = el(
     "h1",
     { style: "font-size:32px;letter-spacing:-0.02em;font-weight:680" },
@@ -183,8 +186,8 @@ export async function identityPage(
         signal,
       });
       if (!live()) return;
-      nameNode.textContent =
-        profileName(response) ?? shortIdentity(backup.identity);
+      const name = profileName(response) ?? shortIdentity(backup.identity);
+      redraw(nameNode, [document.createTextNode(name)], undefined, live);
       if (unconfirmable) show("A saved profile edit cannot be confirmed here.");
       else profileNotice.replaceChildren();
       if (focus) {
@@ -193,7 +196,7 @@ export async function identityPage(
       }
     } catch (error) {
       if (!live()) return;
-      show(describe(error), true);
+      show(describe(error), !context.viewRefused?.());
       if (focus && message) context.focus(message);
     }
   };
@@ -216,7 +219,7 @@ export async function identityPage(
             }
             rerender();
           },
-          { class: "btn btn-primary" },
+          { ...onePress, class: "btn btn-primary" },
         ),
       );
     else resume.append(text("Unlock below to continue."));
@@ -447,6 +450,7 @@ export async function identityPage(
       });
       pass.wrapper.style.flex = "1 1 200px";
       const submit = el("button", {
+        ...onePress,
         type: "submit",
         class: "btn",
         text: "Unlock",
@@ -735,6 +739,7 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
     { class: "btn btn-quiet" },
   );
   const submit = el("button", {
+    ...onePress,
     type: "submit",
     class: "btn btn-primary",
     text: "Create a key",
@@ -860,6 +865,7 @@ function importBackupForm(
     { class: "btn btn-quiet" },
   );
   const submit = el("button", {
+    ...onePress,
     type: "submit",
     class: "btn",
     text: "Open backup locally",

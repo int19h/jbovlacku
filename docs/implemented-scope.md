@@ -235,7 +235,7 @@ Settings can show Zbalermorna beside Latin headwords on word and search pages. A
 Remote lexical search, word pages, and downloaded language packages exclude definitions whose receipts are not effective.
 Word pages and language packages retain effective deprecated definitions.
 Remote search includes them through its retired-results filter and shows each publication's status.
-Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches also use their requested view.
+Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches accept pins for the server's view.
 The author of a native definition can retire and restore it from the word page and the definition page, also with a successor key after an accepted handover. One signed record settles a conflict between devices.
 The card shows the status to every reader and shows the author the saved choice, its delivery and the known result. Rafsi claims and imported definitions have no such controls yet.
 
@@ -254,7 +254,7 @@ Public identity pages show the signed profile, counts, and activity. Trust actio
 Private trust and Ignore controls apply each addition or removal in one storage transaction, so concurrent unrelated choices remain saved.
 A private choice saves the profile name on screen. The Trust page and the personal score details show that name with the fingerprint, and do not ask the server for the name of a person because of a private choice.
 The local key edits its public profile, with a signed preview of the name, biography, and HTTPS links under the format limits. A rafsi pair link opens the pair's word and rafsi from the local search packages.
-The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events for each key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so. After a handover, the events of each earlier key have the same limit of their own.
+The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 16,384 own events for each key and 64 concurrent branches. It refuses a signature that would take the key past the event limit. It also refuses to sign when the key has more than 64 branches. The browser groups judgments by target once per read and works out each choice when a page first asks for it. After a handover, the events of each earlier key have the same limit of their own.
 The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs or that another window signed.
 Stopped records stay in the browser until the author resumes delivery. The page describes retry reasons only for waiting records.
 Discard asks first and removes an unfinished stopped record only when no later local own record depends on it.
@@ -708,7 +708,10 @@ Offline browser meaning search remains unfinished. An unconfigured host reports 
 
 ## Ranking and views
 
-The site view is the server's selected signed view, and the Trust page can use another retained signed view by its event ID.
+The server's selected view is the only view in its `served_views` list.
+Public reads return HTTP 422 with `view_not_offered` for other views, including requests for older snapshots. The server checks the view before evaluation. Signed records, bodies and accepted history remain readable.
+The Trust page checks the list before it saves a signed view choice.
+A refusal names the view and offers one action to return to the server's view. Mine and its private choices stay saved.
 A signed view names `simple-routes-bounds-v1`, `simple-routes-shun-v1`, or `simple-routes-shun-f64-v1` as its calculation profile.
 The float profile supports admission, row preparation, propagation, decisions, and owned session word results in Rust.
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.

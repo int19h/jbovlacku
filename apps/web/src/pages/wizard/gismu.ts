@@ -1,3 +1,4 @@
+import { onePress } from "../../lib/double-press.ts";
 import { richField } from "../../components/rich-field.ts";
 import { expandFocus } from "../../app/focus.ts";
 import { detectWord, selectGismuSpelling } from "../../model/typed-headword.ts";
@@ -398,7 +399,7 @@ export async function gismuPage(
           fillSources.focus();
       }
     },
-    { class: "btn btn-quiet", "aria-label": "Suggest source words" },
+    { ...onePress, class: "btn btn-quiet", "aria-label": "Suggest source words" },
   );
   sourceActions.append(fillSources);
   sourceActions.hidden = true;
@@ -1263,7 +1264,7 @@ export async function gismuPage(
         box.append(
           el(
             "label",
-            { class: "check" },
+            { ...onePress, class: "check" },
             input,
             el(
               "span",

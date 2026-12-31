@@ -18,6 +18,7 @@ import { kindLabel } from "../model/types.ts";
 import {
   isPatternQuery,
   SEARCH_QUERY_LENGTH_LIMIT,
+  SearchQueryTooLongError,
 } from "../../../../packages/search/src/index.ts";
 /**
  * Search results. The header holds the query. The page shows a count line,
@@ -34,6 +35,7 @@ import {
   describe,
   append,
 } from "../lib/dom.ts";
+import { redraw } from "../lib/redraw.ts";
 import {
   listedLanguage,
   languageName,
@@ -78,7 +80,9 @@ import {
 } from "../components/localview.ts";
 import {
   judgmentControl,
+  scoreSlot,
   updateJudgmentControl,
+  type JudgmentOptions,
 } from "../components/judgment.ts";
 import type { ChoiceTarget } from "../components/choice-description.ts";
 import {
@@ -245,6 +249,11 @@ export async function searchPage(
     if (context.live() && request === languageRequest)
       navigate(routes.search(query, value));
   });
+  if (query.length > SEARCH_QUERY_LENGTH_LIMIT) {
+    searching.remove();
+    results.append(p(new SearchQueryTooLongError().message, "notice"));
+    return;
+  }
   const punctuationNote = naturalLanguageNote(query);
   if (punctuationNote) main.append(p(punctuationNote, "meta"));
   // Search source: the downloaded package in local mode, otherwise this server.
@@ -284,12 +293,7 @@ export async function searchPage(
           view: choice,
           conversions: true,
           includeRetired,
-          // The client refuses an over-long query with a typed error once
-          // the package is usable, and the catch below shows it as a notice,
-          // so the group choice does not scan that query.
-          ...(query &&
-          query.length <= SEARCH_QUERY_LENGTH_LIMIT &&
-          isPatternQuery(query)
+          ...(query && isPatternQuery(query)
             ? { group: "lojban" as const }
             : { grouped: true }),
         },
@@ -452,7 +456,6 @@ export async function searchPage(
       total: number;
       initial: LocalHit[];
       loaded: boolean;
-      failed: boolean;
       retry?: { all: boolean; notice: HTMLElement };
       exhausted: boolean;
     }
@@ -490,7 +493,6 @@ export async function searchPage(
       total: initialLocal?.totals[index] ?? 0,
       initial: initialLocal?.hits[index] ?? [],
       loaded: false,
-      failed: false,
       exhausted: false,
     };
   }
@@ -540,6 +542,7 @@ export async function searchPage(
   let initialized = false;
   let meaningCount = "";
   let lexicalCount = "";
+  let allFailed = false;
   const orderedGroups = () =>
     allLojban || pattern
       ? [groups.lojban, groups.definitions]
@@ -558,10 +561,12 @@ export async function searchPage(
   };
   const announceCounts = () => {
     if (!initialized || expanding || !context.live()) return;
-    const message = orderedGroups()
-      .filter((group) => !group.node.hidden)
-      .map(groupSummary)
-      .join(" ");
+    const message = allFailed
+      ? "Results are unavailable."
+      : orderedGroups()
+          .filter((group) => !group.node.hidden)
+          .map(groupSummary)
+          .join(" ");
     lexicalCount = message;
     if (count.textContent !== message) count.textContent = message;
   };
@@ -601,7 +606,7 @@ export async function searchPage(
     const ordered = orderedGroups();
     // Keep the DOM order equal to the reading and keyboard order.
     const before = results.firstElementChild;
-    if (before !== ordered[0].node) {
+    if (!allFailed && before !== ordered[0].node) {
       const [first, second] = ordered.map((group) => group.node);
       // Moving an element drops its focus, and the groups are on the page
       // before the first response. When both groups are already here, move
@@ -629,7 +634,7 @@ export async function searchPage(
           ? null
           : 0;
       const statusText = !group.loaded
-        ? group.failed
+        ? group.retry || group.stopped
           ? "Results are unavailable."
           : "Searching…"
         : `· ${group.hits.length}${remaining === null ? "+" : cached && remaining > 0 ? ` of ${group.total}` : ""}`;
@@ -637,10 +642,10 @@ export async function searchPage(
         group.status.textContent = statusText;
       group.status.setAttribute(
         "aria-label",
-        group.loaded || group.failed ? groupSummary(group) : statusText,
+        group.loaded || group.retry || group.stopped ? groupSummary(group) : statusText,
       );
       group.end.replaceChildren();
-      if (remaining === null || remaining > 0) {
+      if (group.retry || (!group.stopped && (remaining === null || remaining > 0))) {
         group.end.append(
           group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
@@ -667,18 +672,18 @@ export async function searchPage(
                 );
                 group.retry = undefined;
               } catch (error) {
-                if (context.live()) group.retry = { all, notice: showError(key, error, true) };
+                if (context.live()) showError(key, error, all);
               } finally {
                 loadingGroup = null;
                 expanding = false;
                 if (context.live()) {
                   const added = group.hits.length > firstNew;
                   const done = !(cached ? group.total > group.hits.length : group.next);
-                  group.exhausted = !added && !group.retry && done;
+                  group.exhausted = !added && !group.retry && done && !group.stopped;
                   refresh();
                   moveFocus(
                     (added && !group.retry ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
-                      group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']"),
+                      group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']") ?? (group.stopped ? group.status : null),
                     !added && done,
                   );
                   announceCounts();
@@ -693,7 +698,7 @@ export async function searchPage(
         if (group.hits.length >= RESULT_LIMIT)
           group.end.append(p("The browser limit is reached. Refine your search.", "meta"));
       } else if (group.exhausted)
-        group.end.append(el("p", { class: "meta", tabindex: "-1", text: "No more results." }));
+        group.end.append(el("p", { class: "meta", tabindex: "-1", text: group.hits.length ? "No more results." : "No matches in this group." }));
     }
     for (const control of results.querySelectorAll<HTMLButtonElement>(
       "section[aria-labelledby=meaning-heading] :is(.end-line button, .meaning-retry)",
@@ -702,26 +707,29 @@ export async function searchPage(
         expanding ||
         control.closest("section")?.getAttribute("aria-busy") === "true";
   };
-  const showError = (key: SearchGroup, error: unknown, inPlace = false) => {
-    const group = groups[key];
-    const notice = el("div", { class: "read-error", tabindex: !inPlace || group.stopped ? "-1" : undefined });
-    notice.append(
-      error instanceof TransportError && !cached
-        ? el(
+  const errorReason = (error: unknown) =>
+    error instanceof TransportError && !cached
+      ? {
+          key: `transport:${error.message}`,
+          node: el(
             "p",
             { class: "notice" },
             text(`${error.message} Download a search package in `),
             link("Settings", routes.preferences),
             text(" to search without a connection."),
-          )
-        : p(describe(error), "notice"),
-    );
-    if (!inPlace) {
-      group.failed = true;
-      appendReadRetry(notice, error, context, app.announce);
-      group.rows.append(notice);
+          ),
+        }
+      : { key: `text:${describe(error)}`, node: p(describe(error), "notice") };
+  const showError = (key: SearchGroup, error: unknown, all = false) => {
+    const group = groups[key];
+    if (context.viewRefused?.()) {
+      group.stopped = true;
+      group.retry = undefined;
+      return;
     }
-    return notice;
+    const notice = el("div", { class: "read-error", tabindex: group.stopped ? "-1" : undefined });
+    notice.append(errorReason(error).node);
+    group.retry = { all, notice };
   };
   const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {
     const group = groups[key];
@@ -842,14 +850,14 @@ export async function searchPage(
       ? saved.snapshot === cached.snapshot
       : /^sha256:[0-9a-f]{64}$/.test(saved.snapshot) &&
         typeof saved.view === "string");
+  const activeKeys = pattern ? (["lojban"] as const) : (["lojban", "definitions"] as const);
+  const initialErrors: unknown[] = [];
   if (restorable) {
     snapshot = saved.snapshot;
     view = saved.view;
     allLojban = cached ? (initialLocal?.allLojban ?? false) : saved.allLojban;
     segmentation = cached ? initialLocal?.segmentation : saved.segmentation;
-    for (const key of pattern
-      ? (["lojban"] as const)
-      : (["lojban", "definitions"] as const)) {
+    for (const key of activeKeys) {
       const group = groups[key];
       group.next = saved.groups[key].next;
       group.cursors = new Set(saved.groups[key].cursors);
@@ -872,39 +880,45 @@ export async function searchPage(
       }
     }
   } else {
-    for (const key of pattern
-      ? (["lojban"] as const)
-      : (["lojban", "definitions"] as const)) {
+    for (const key of activeKeys) {
       try {
         const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
         await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
-        while (context.live() && groups[key].next && groups[key].hits.length < depth)
+        while (context.live() && !groups[key].stopped && groups[key].next && groups[key].hits.length < depth)
           await loadNext(key, false, depth);
       } catch (error) {
         if (!context.live()) return;
-        const group = groups[key];
-        if (group.hits.length && group.next)
-          group.retry = { all: false, notice: showError(key, error, true) };
-        else showError(key, error);
+        initialErrors.push(error);
+        showError(key, error);
         refresh();
       }
       if (!context.live()) return;
     }
   }
   if (!context.live()) return;
+  allFailed = !restorable && activeKeys.every((key) => !groups[key].loaded);
+  if (allFailed) {
+    const block = el("div", { class: "read-error", tabindex: "-1" }, el("h2", { class: "section", text: "Results are unavailable." }));
+    const seen = new Set<string>();
+    for (const error of initialErrors) {
+      const reason = errorReason(error);
+      if (!seen.has(reason.key)) { seen.add(reason.key); block.append(reason.node); }
+    }
+    if (!context.viewRefused?.()) appendReadRetry(block, initialErrors[0], context, app.announce, "Retry search");
+    results.replaceChildren(block);
+  }
   expanding = false;
   results.setAttribute("aria-busy", "false");
   if (Object.values(groups).some((group) => group.loaded))
     remoteSource.hidden = true;
   refresh();
-  for (const group of Object.values(groups)) {
+  for (const group of Object.values(groups))
     if (
       group.loaded &&
       !group.hits.length &&
       !group.rows.querySelector(".notice")
     )
       group.rows.append(p("No matches in this group.", "small"));
-  }
   initialized = true;
   announceCounts();
   const retired = el("span", { class: "meta" });
@@ -1071,9 +1085,10 @@ function hitRow(
       selmaho.hidden = false;
     }
     if (preview.issuer) {
+      const line: Node[] = [];
       if (preview.attribution) {
         const author = preview.attribution.author;
-        meta.append(
+        line.push(
           author
             ? el("bdi", {
                 text: author,
@@ -1081,21 +1096,21 @@ function hitRow(
               })
             : text(`${preview.attribution.source} author unknown`),
         );
-        meta.append(
+        line.push(
           text(" · imported by "),
           identityLink(preview.issuer, null, { resolve: false }),
         );
         const date = sourceDate({
           legacy: { attribution: { dates: preview.attribution.dates } },
         } as never);
-        if (date) meta.append(text(` · ${date}`));
-      } else
-        meta.append(identityLink(preview.issuer, null, { resolve: false }));
+        if (date) line.push(text(` · ${date}`));
+      } else line.push(identityLink(preview.issuer, null, { resolve: false }));
       if (preview.notes)
-        meta.append(
+        line.push(
           text(" · "),
           link("notes", `${routes.definition(previewId)}#notes`),
         );
+      redraw(meta, line);
     }
   }
   const choice: ChoiceTarget = {
@@ -1111,63 +1126,78 @@ function hitRow(
     spelling: hit.word.spelling,
     choice,
   };
+  let defStatus = retired ? "deprecated" : undefined;
+  const mount = (options: JudgmentOptions) => {
+    const live: JudgmentOptions = { status: defStatus, ...options, view: remote?.view, signal: context.signal };
+    if (choice.unavailable) {
+      controlSlot.replaceChildren();
+      const slot = scoreSlot(app, target, live, controlSlot, false, true);
+      return (patch: JudgmentOptions) => { live.reason = patch.reason; slot.update(patch); };
+    }
+    const control = judgmentControl(app, target, live);
+    controlSlot.replaceChildren(control);
+    return (patch: JudgmentOptions) => updateJudgmentControl(control, { status: defStatus, ...patch });
+  };
+  const applyBody = (body: DefinitionBody) => {
+    previewRich(textNode, body.text, query);
+    // The row now holds the whole text, so the choice names it in full.
+    choice.sentence = plainText(body.text).trim();
+    choice.shortened = choice.unavailable = false;
+  };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
     void (async () => {
+      const recordPromise = !hit.preview ? loadDefinition(previewId, remote.snapshot).catch(() => null) : null;
       let word: WordResponse | null = null;
       try {
         word = await getWord(hit.word_id, {
+          spelling: hit.word.spelling,
           snapshot: remote.snapshot,
           view: remote.view,
           signal: context.signal,
           inputs: personal,
         });
       } catch {}
+      const prefetched = recordPromise ? await recordPromise : null;
       if (!context.live()) return;
-      const applyView = (view: ViewScores, control?: HTMLElement) => {
+      if (prefetched?.body) applyBody(prefetched.body);
+      if (word) defStatus = word.statuses.find((s) => s.event === previewId)?.state;
+      const applyView = (view: ViewScores, update?: (patch: JudgmentOptions) => void) => {
         const first = view.calculation ? view.layers[0] : null;
+        const winner = word?.virtuals?.find(v => v.id === first?.[0]);
         if (wordLinks && first?.length === 1 && first[0] !== previewId)
           wordLinks.append(
-            link("See first", routes.definition(first[0]), {
+            link("See first", winner ? routes.virtualDefinition(winner.descriptor) : routes.definition(first[0]), {
               "aria-label": "See the first definition in this view",
             }),
           );
         const score = view.scores.find((s) => s.target === previewId) ?? null;
-        const options = {
+        const options: JudgmentOptions = {
           score,
           unavailable:
             view.calculation === null ||
             view.unavailable_scores.includes(previewId) ||
             !score,
           personal,
-          ...(personal ? { reason: view.reason ?? undefined } : {}),
+          reason: view.reason ?? undefined,
           calculation: view.calculation,
         };
-        if (control) updateJudgmentControl(control, options);
-        else controlSlot.replaceChildren(judgmentControl(app, target, options));
+        if (update) update(options);
+        else mount(options);
       };
       const noRank = definitionExclusion(word, previewId);
-      if (!word || noRank) {
-        controlSlot.replaceChildren(
-          judgmentControl(app, target, { score: null, unavailable: true, noRank }),
-        );
-      } else if (personal) {
-        const control = judgmentControl(app, target, {
-          score: null,
-          unavailable: true,
-          personal: true,
-          reason: PERSONAL_NOT_READY_REASON,
-        });
-        controlSlot.replaceChildren(control);
+      if (!word || noRank) mount({ score: null, unavailable: true, noRank });
+      else if (personal) {
+        const update = mount({ score: null, unavailable: true, personal: true, reason: PERSONAL_NOT_READY_REASON });
         const rank = () => void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (!context.live() || !control.isConnected) return;
-          applyView(view, control);
+          if (!context.live() || !controlSlot.isConnected) return;
+          applyView(view, update);
           offerRankingRetry(controlSlot, view, () => {
-            applyView({ ...view, reason: PERSONAL_NOT_READY_REASON }, control);
+            applyView({ ...view, reason: PERSONAL_NOT_READY_REASON }, update);
             rank();
           });
         });
@@ -1190,40 +1220,22 @@ function hitRow(
         );
       }
       try {
-        const record = await loadDefinition(previewId, remote.snapshot);
-        if (!context.live()) return;
-        if (record.body) {
-          previewRich(textNode, record.body.text, query);
-          // The row now holds the whole text, so the choice names it in full.
-          choice.sentence = plainText(record.body.text).trim();
-          choice.shortened = false;
-          choice.unavailable = false;
-        }
+        const record = recordPromise ? prefetched : await loadDefinition(previewId, remote.snapshot);
+        if (!context.live() || !record) return;
+        if (record.body && !prefetched) applyBody(record.body);
         // The signed record gives the full attribution line, as on a row
         // without preview fields. Without its body, the record line would
         // lose the source author, date, and notes link, so a row whose
         // preview drew the line keeps it. A failed read never clears it.
         if (record.body || !preview?.issuer) {
-          // A reader may have focused a link of the preview line. The new
-          // line has links to the same places, so focus moves to the one
-          // with the same destination, without scrolling.
-          const focused =
-            document.activeElement instanceof HTMLAnchorElement &&
-            meta.contains(document.activeElement)
-              ? document.activeElement.getAttribute("href")
-              : null;
           const attributed = attribution(record.envelope, record.body);
-          meta.replaceChildren(attributed.node);
-          if (attributed.date) meta.append(text(` · ${attributed.date}`));
+          if (attributed.date) attributed.node.append(text(` · ${attributed.date}`));
           if (record.body?.notes.length)
-            meta.append(
+            attributed.node.append(
               text(" · "),
               link("notes", `${routes.definition(previewId)}#notes`),
             );
-          if (focused !== null)
-            [...meta.querySelectorAll("a")]
-              .find((anchor) => anchor.getAttribute("href") === focused)
-              ?.focus({ preventScroll: true });
+          redraw(meta, [...attributed.node.childNodes]);
         }
         if (
           preview?.selmaho === undefined &&
@@ -1238,9 +1250,6 @@ function hitRow(
       }
     })();
   } else {
-    controlSlot.replaceChildren(
-      judgmentControl(app, target, { score: null, unavailable: true }),
-    );
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
     const entry = previewEntryForHit(hit as LocalHit, previewId);
@@ -1278,6 +1287,7 @@ function hitRow(
         rafsiSpan.hidden = false;
       }
     } else meta.append(text("Author unavailable in this package"));
+    mount({ score: null, unavailable: true });
     if (entry?.classification.selmaho.length) {
       selmaho.textContent = entry.classification.selmaho
         .map(shownValue)

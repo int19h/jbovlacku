@@ -2,6 +2,7 @@
  * The judgment control: Endorse arrow, net score, Oppose arrow, and a
  * keyboard-accessible breakdown. Pressed state reflects known own judgments only.
  */
+import { onePress } from "../lib/double-press.ts";
 import { el, icon, button, p, describe, text } from "../lib/dom.ts";
 import {
   fractionText,
@@ -26,7 +27,7 @@ import {
 import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
-import { applicableConversions, convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
+import { convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
 import type { DefinitionBlockOptions, ConvertedContent } from "./definition.ts";
 import { getEnvelope, getWord, loadDefinition } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
@@ -113,7 +114,6 @@ async function verifyConversion(
   try {
     const base = await loadDefinition(descriptor.base, snapshot);
     if (base.body && base.envelope.header.action.kind === "definition.publish" &&
-        applicableConversions(base.body).includes(descriptor.conversion) &&
         virtualDefinitionId(descriptor) === target.id) {
       const content = convertDefinition<ConvertedContent>(base.body, descriptor.conversion);
       if (content.word.spelling === target.spelling) return;
@@ -221,6 +221,7 @@ export function judgmentControl(
     style: "display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap",
   });
   const group = el("div", {
+    ...onePress,
     class: "judgment",
     role: "group",
     "aria-label": target.converted ? `Your judgment on ${target.spelling}` : "Your judgment",
@@ -584,10 +585,9 @@ export function scoreDetails(
           const isReader = (identity: string) =>
             Boolean(self && actor(identity) === actor(self));
           const person = (identity: string, start = false) =>
-            identityLink(
-              identity,
-              identity === self ? (start ? "You" : "you") : undefined,
-            );
+            isReader(identity)
+              ? identityLink(identity, start ? "You" : "you", { reader: true })
+              : identityLink(identity);
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
@@ -595,7 +595,7 @@ export function scoreDetails(
               return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
             if (saved) savedShown = true;
-            return savedIdentityLink(identity, self ?? null, saved);
+            return savedIdentityLink(identity, null, saved);
           };
           for (const reviewer of reviewers) {
             const route: string[] = [];
@@ -645,7 +645,7 @@ export function scoreDetails(
                   {},
                   person(reviewer.identity, true),
                   text(
-                    reviewer.identity === self
+                    isReader(reviewer.identity)
                       ? reviewer.verdict === "bless"
                         ? " endorse"
                         : " oppose"
@@ -690,17 +690,6 @@ export function scoreDetails(
                 "meta",
               ),
             );
-          const you = app.session.identity;
-          const readerListed = Boolean(
-            you &&
-            reviewers.some((r) =>
-              options.personal
-                ? actor(r.identity) === actor(you)
-                : r.identity === you,
-            ),
-          );
-          if (you && detailed.reviewers_complete && !readerListed)
-            slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
               "The “trusted by” lists come from the trust rules that this calculation uses. They do not show which routes delivered weight, and route shares are not shown: the bounded calculation certifies totals, not per-route amounts. A reviewer with weight 0 still counts as a reviewer.",
@@ -845,7 +834,7 @@ function renderOwnActions(
         actsOn(
           el(
             "div",
-            { class: "actions", style: "margin-top:8px" },
+            { ...onePress, class: "actions", style: "margin-top:8px" },
             ...choices.map(([label, value]) =>
               button(
                 label,

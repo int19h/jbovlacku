@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { randomUUID } from "node:crypto";
 import { LENSISKU_NOTICE } from "../../../packages/core/src/lensisku-rights.ts";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
@@ -195,6 +196,7 @@ test("a first-time contributor writes a short literal definition and publishes i
     await receiptsReady;
     await route.continue();
   });
+  expect(await secondClick(page.locator("aside").getByRole("button", { name: "Publish" }))).toEqual([]);
   await page.locator("aside").getByRole("button", { name: "Publish" }).click();
   await acceptFirstSignature(page);
   try {
@@ -205,7 +207,7 @@ test("a first-time contributor writes a short literal definition and publishes i
     ).toBeVisible();
     await expect(
       page.getByText(
-        "The server lists no definition of this word in this view.",
+        "The server lists no definition written for this word in this view.",
       ),
     ).toHaveCount(0);
   } finally {
@@ -1292,7 +1294,7 @@ test("a fully disconnected author signs a complete definition into storage and l
   ).toBeVisible();
   await expect(
     page.getByText(
-      "The server lists no definition of this word in this view.",
+      "The server lists no definition written for this word in this view.",
     ),
   ).toHaveCount(0);
   materialized = true;

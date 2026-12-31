@@ -145,7 +145,7 @@ export async function definitionPage(
   head.append(el("h1", { lang: "jbo", text: spelling ?? "Definition" }));
   if (spelling)
     head.append(
-      link("All definitions", routes.word(spelling), { class: "small" }),
+      link("All definitions", routes.word(spelling, definition.body?.language), { class: "small" }),
     );
   // The lead line names the comparison only once it is on the page and
   // compares with a real parent of this revision.
@@ -182,7 +182,7 @@ export async function definitionPage(
   const siblings: LoadedRecord<DefinitionBody>[] = [];
   if (word)
     await Promise.all(
-      word.definitions.filter((sibling) => !parents.includes(sibling)).map(async (sibling) => {
+      word.definitions.filter((sibling) => sibling !== id && !parents.includes(sibling)).map(async (sibling) => {
         try {
           siblings.push(await loadDefinition(sibling, word!.snapshot));
         } catch {}
@@ -286,23 +286,50 @@ export async function definitionPage(
   const receipt = showReceipt();
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
-    try {
-      const parent = await loadDefinition(compareTo, word?.snapshot ?? context.update?.manifest.snapshot);
-      if (!context.live()) return;
-      const isParent = parents.includes(compareTo);
-      main.append(comparison(parent, definition, isParent));
-      // The lead names only the outcome that the page shows below it.
-      if (isParent)
-        lead.textContent +=
-          parent.body && definition.body
-            ? " The comparison with the parent revision is below."
-            : " One of the two bodies is unavailable, so the comparison with the parent revision below cannot show changed fields.";
-    } catch (error) {
-      if (context.live())
-        main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
+    if (compareTo === id)
+      main.append(comparisonSection("Compare revisions", p("You selected this revision itself.", "small")));
+    else {
+      try {
+        const other = await loadRecord(compareTo, word?.snapshot ?? context.update?.manifest.snapshot);
+        if (!context.live()) return;
+        const otherKind = other.envelope.header.action.kind;
+        if (otherKind !== "definition.publish")
+          main.append(
+            comparisonSection(
+              "Compare revisions",
+              p(
+                otherKind === "judgment.set"
+                  ? "The selected record is a judgment (judgment.set). Only definitions can be compared."
+                  : `The selected record has type ${otherKind}. Only definitions can be compared.`,
+                "notice",
+              ),
+            ),
+          );
+        else {
+          const isParent = parents.includes(compareTo);
+          main.append(comparison(other as LoadedRecord<DefinitionBody>, definition, isParent));
+          // The lead names only the outcome that the page shows below it.
+          if (isParent)
+            lead.textContent +=
+              other.body && definition.body
+                ? " The comparison with the parent revision is below."
+                : " One of the two bodies is unavailable, so the comparison with the parent revision below cannot show changed fields.";
+        }
+      } catch (error) {
+        if (context.live())
+          main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
+      }
     }
   }
   await receipt;
+}
+function comparisonSection(heading: string, ...body: HTMLElement[]): HTMLElement {
+  return el(
+    "section",
+    { "aria-labelledby": "cmp-h", style: "margin-top:24px" },
+    el("h2", { id: "cmp-h", class: "section", text: heading }),
+    ...body,
+  );
 }
 /** Side-by-side comparison of two revisions' changed fields. */
 export function comparison(
@@ -310,20 +337,10 @@ export function comparison(
   child: LoadedRecord<DefinitionBody>,
   isParent = true,
 ): HTMLElement {
-  const section = el("section", {
-    "aria-labelledby": "cmp-h",
-    style: "margin-top:24px",
-  });
-  section.append(
-    el("h2", {
-      id: "cmp-h",
-      class: "section",
-      // A link can name any revision. Only a real parent is called one.
-      text: isParent
-        ? "Compare with the parent revision"
-        : "Compare with another revision",
-    }),
-  );
+  const relation = isParent
+    ? { heading: "Compare with the parent revision", label: "Parent", phrase: "in the parent" }
+    : { heading: "Compare with another revision", label: "Compared revision", phrase: "in the compared revision" };
+  const section = comparisonSection(relation.heading);
   const a = parent.body;
   const b = child.body;
   if (!a || !b) {
@@ -426,14 +443,14 @@ export function comparison(
     if (field === "legacy") {
       row.append(
         p(
-          `Import evidence is ${before === null ? "absent" : "present"} in the parent and ${after === null ? "absent" : "present"} in this revision.${before !== null && after !== null ? " The evidence changed." : ""}`,
+          `Import evidence is ${before === null ? "absent" : "present"} ${relation.phrase} and ${after === null ? "absent" : "present"} in this revision.${before !== null && after !== null ? " The evidence changed." : ""}`,
         ),
-        exactValues(before, after),
+        exactValues(before, after, relation.label),
       );
       fields.append(row);
       continue;
     }
-    row.append(changedValues(before, after, field));
+    row.append(changedValues(before, after, field, relation.label));
     fields.append(row);
   }
   section.append(fields);
@@ -441,7 +458,7 @@ export function comparison(
     el(
       "p",
       { class: "meta" },
-      text("Parent "),
+      text(`${relation.label} `),
       link(parent.envelope.id, routes.definition(parent.envelope.id), {
         class: "fingerprint touch-link",
       }),

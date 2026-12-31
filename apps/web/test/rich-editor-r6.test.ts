@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openRichHost, richNodes } from "./rich-helpers.ts";
 import type { RichNode, RichText } from "../src/model/types.ts";
 
-const soft = expect.configure({ soft: true, timeout: 400 });
+const soft = expect.configure({ soft: true });
 const kinds = ["prose", "code", "word", "web"] as const;
 type Kind = (typeof kinds)[number];
 const inlineSelector =
@@ -136,9 +136,9 @@ async function history(
   mac = false,
 ) {
   await page.keyboard.press(mac ? "Meta+z" : "Control+z");
-  await soft.poll(() => richNodes(field), { timeout: 400 }).toEqual(before);
+  soft(await richNodes(field)).toEqual(before);
   await page.keyboard.press(mac ? "Meta+Shift+z" : "Control+Shift+z");
-  await soft.poll(() => richNodes(field), { timeout: 400 }).toEqual(after);
+  soft(await richNodes(field)).toEqual(after);
 }
 
 async function boundaryMatrix(
@@ -171,10 +171,8 @@ async function boundaryMatrix(
           kind === "prose"
             ? [[...left.slice(0, 2), "abcd\nef", ...right.slice(1)], outside]
             : [[...left, ...right], outside];
-        await soft
-          .poll(() => richNodes(field), { timeout: 400 })
-          .toEqual(joined);
         const observed = await richNodes(field);
+        soft(observed).toEqual(joined);
         console.log(
           "R6_CASE",
           JSON.stringify({
@@ -271,7 +269,7 @@ for (const inputType of inputs) {
       await choose(field, reversed ? b : a, reversed ? a : b);
       expect(await beforeinput(field, inputType)).toBe(true);
       const after: RichText = [["keep\r", "ad\nef"], ["outer\r\n"]];
-      await soft.poll(() => richNodes(field), { timeout: 400 }).toEqual(after);
+      soft(await richNodes(field)).toEqual(after);
       await history(
         page,
         field,

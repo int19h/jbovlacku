@@ -24,12 +24,29 @@ const controls = "a, button";
 const pressable = `${controls}, summary`;
 
 /** Names what `node` or the controls in it act on, or what a row is about. */
-export function actsOn<T extends Element>(node: T, meaning: unknown): T {
+export function actsOn<T extends Element>(
+  node: T,
+  meaning: unknown,
+  keepContent = false,
+): T {
   keys.set(node, JSON.stringify(meaning));
-  stated.add(node);
+  if (!keepContent) stated.add(node);
   return node;
 }
 const stated = new WeakSet<Node>();
+const pendingLabels = new WeakMap<HTMLAnchorElement, HTMLElement>();
+/** Keeps the shown label until a new label arrives for the same link. */
+export function awaitLinkText(
+  link: HTMLAnchorElement,
+  label: HTMLElement,
+  read: Promise<string>,
+) {
+  watchPresses();
+  pendingLabels.set(link, label);
+  void read.then((value) =>
+    redraw(label, [document.createTextNode(value)], () => pendingLabels.delete(link)),
+  );
+}
 /** Gives a key to `node` and to each element in it. */
 function name(node: Node, meaning = false) {
   if (!(node instanceof Element)) return;
@@ -69,8 +86,16 @@ function drawSoon(delay: number) {
     for (const draw of draws) draw();
   }, delay);
 }
+/** A click can finish here or be canceled earlier by the double-press guard. */
+export function finishPress() {
+  if (press && !press.down) {
+    press = null;
+    drawSoon(0);
+  }
+}
+
 let watching = false;
-function watchPresses() {
+export function watchPresses() {
   if (watching) return;
   watching = true;
   const on = <K extends keyof DocumentEventMap>(
@@ -102,11 +127,8 @@ function watchPresses() {
     const { pointerType } = event as Partial<PointerEvent>;
     if (!press || !event.isTrusted || !event.detail || pointerType === "")
       return;
-    const { control, down, drawn } = press;
-    if (!down) {
-      press = null;
-      drawSoon(0);
-    }
+    const { control, drawn } = press;
+    finishPress();
     if (controlAt(event.target) === control || (!control && !drawn)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -123,17 +145,21 @@ export function redraw(
   parent: Element,
   nodes: Node[],
   drawn: () => void = () => {},
+  current: () => boolean = () => true,
 ) {
+  if (!current()) return;
   watchPresses();
   // A link can get the name of its person later. Its key is the first markup.
   for (const node of nodes) name(node, stated.has(parent));
   waiting.delete(parent);
-  const control = press?.down || release ? press?.control : null;
+  const held = press?.down || release ? press : null;
+  const control = held?.control;
+  // A late name can move the links beside it too.
   if (
-    control?.isConnected &&
-    (!parent.contains(control) || stays(control, parent, nodes))
+    (held && parent.matches("bdi")) ||
+    (control?.isConnected && (!parent.contains(control) || stays(control, parent, nodes)))
   ) {
-    waiting.set(parent, () => redraw(parent, nodes, drawn));
+    waiting.set(parent, () => redraw(parent, nodes, drawn, current));
     return;
   }
   if (press) press.drawn = true;
@@ -141,13 +167,13 @@ export function redraw(
   drawn();
 }
 /**
- * Empties `parent` at once, also while a pointer is down. It is for controls
+ * Removes nodes at once, also while a pointer is down. It is for controls
  * that must not stay available. A control below can then lose its press.
  */
-export function clear(parent: Element) {
+export function clear(parent: Element, nodes: Iterable<ChildNode> = [...parent.childNodes]) {
   waiting.delete(parent);
   if (press) press.drawn = true;
-  parent.replaceChildren();
+  for (const node of nodes) node.remove();
 }
 /** Whether a control in `parent` is kept when `nodes` are drawn. */
 function stays(control: Element, parent: Element, nodes: Node[]): boolean {
@@ -171,7 +197,15 @@ function merge(parent: Element, nodes: Node[]) {
     const kept = key === undefined ? undefined : old.get(key);
     if (!kept) return node as ChildNode;
     old.delete(key!);
-    if (!kept.matches(controls) || (kept.matches("a") && stated.has(kept)))
+    if (node instanceof HTMLAnchorElement && stated.has(node)) {
+      const pending = pendingLabels.get(node);
+      if (pending && kept.className === node.className && kept.firstElementChild)
+        pending.textContent = kept.firstElementChild.textContent;
+      if (kept.className !== node.className) kept.className = node.className;
+      if (kept.ariaLabel !== node.ariaLabel) kept.ariaLabel = node.ariaLabel;
+      if (kept.ariaCurrent !== node.ariaCurrent) kept.ariaCurrent = node.ariaCurrent;
+    }
+    if (!kept.matches(controls) || (kept.matches("a") && stated.has(node)))
       merge(kept, [...node.childNodes]);
     return kept;
   });

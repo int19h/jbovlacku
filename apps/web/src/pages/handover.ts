@@ -6,6 +6,7 @@
  * refreshed before signing, and a changed preview needs renewed approval.
  * Retries use the stored events.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -31,7 +32,7 @@ import { redraw } from "../lib/redraw.ts";
 import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
-import { historyPeer, type OwnHistory } from "../data/history.ts";
+import { historyPeer, requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   readLifecycleHistory,
   LifecycleConflictError,
@@ -260,7 +261,7 @@ export async function handoverPage(
   step3.append(
     el("h2", { id: "s3", class: "section", text: "3. Approve and sign" }),
   );
-  const approveBox = el("div", { class: "stack" });
+  const approveBox = el("div", { ...onePress, class: "stack" });
   step3.append(approveBox);
   main.append(step3);
   let gathered: Gathered | null = null;
@@ -698,7 +699,7 @@ export async function handoverPage(
         "small",
       ),
     );
-    const form = el("form", { class: "stack", "aria-label": "Recover a lost acceptance" });
+    const form = el("form", { ...onePress, class: "stack", "aria-label": "Recover a lost acceptance" });
     const file = field("Successor backup file", {
       type: "file",
       required: true,
@@ -1103,6 +1104,7 @@ export async function handoverPage(
           showChanged(null, SELECTED);
           return;
         }
+        requireSigningRoom(fresh.history);
         await app.store.requireOwnRevision(copy.old, fresh.history.revision);
         await app.store.requireOwnRevision(copy.successor);
         if (!handoverApproval.freeze(handoverFacts(), attempt)) {

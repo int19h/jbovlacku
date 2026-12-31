@@ -30,8 +30,9 @@ export function conversionLinks(head: HTMLElement, base: string, body: Definitio
   head.append(disclosure("Place conversions", () => conversionRows(base, body, choices)));
 }
 
-export function groupPath(base: string, conversion: string) {
-  return `/conversion/${encodeURIComponent(base)}/${conversion}`;
+export function groupPath(base: string, conversion: string, language?: string) {
+  const query = language ? `?lang=${encodeURIComponent(language)}` : "";
+  return `/conversion/${encodeURIComponent(base)}/${conversion}${query}`;
 }
 
 export function recognized(spelling: string) {
@@ -43,7 +44,7 @@ export function conversionRows(base: string, body: DefinitionBody, exact?: Conve
     const spelling = `${conversion} ${body.word.spelling}`;
     const href = exact || !recognized(spelling)
       ? routes.virtualDefinition({ base, conversion, rule: "place-conversion-v1" })
-      : groupPath(body.word.spelling, conversion);
+      : groupPath(body.word.spelling, conversion, body.language);
     const place = body.frame!.places.find((p) => p.index === places[conversion]);
     const row = p("", "small");
     row.append(link(spelling, href, { lang: "jbo" }));
@@ -127,7 +128,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
         text(personal ? "Personal view" : "Site view")),
     );
     if (recognized(spelling))
-      main.append(link("All definitions", groupPath(source.body.word.spelling, conversion)));
+      main.append(link("All definitions", groupPath(source.body.word.spelling, conversion, source.body.language)));
     const retired = status.eligibility === "inactive";
     if (retired) main.append(p(retiredConversion, "notice"));
     let noRank: string | undefined;
@@ -172,6 +173,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     }
   } catch (error) {
     if (!context.live()) return;
+    if (error instanceof RequestError && error.unofferedView) return;
     if (error instanceof RequestError && error.code === "missing")
       return unavailable("This conversion is not in this snapshot.");
     if (error instanceof RequestError && error.code === "invalid_virtual")

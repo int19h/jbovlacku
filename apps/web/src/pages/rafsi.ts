@@ -3,6 +3,7 @@
  * known assignments of a rafsi across words from this server's version 3
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   authorSpelling,
   rafsiPairId,
@@ -375,6 +376,7 @@ async function pairCard(
     }
     card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
+    if (context.viewRefused?.()) return card;
     const message = `Could not load ${w.spelling}: ${describe(error)}`;
     if (stopOnError) throw new Error(message);
     const retry = button("Try again", async (event) => {
@@ -507,7 +509,7 @@ export async function rafsiPage(
         if (!context.live()) return;
         const word = words[shown];
         const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language), Boolean(control));
-        if (!context.live()) return;
+        if (!context.live() || context.viewRefused?.()) return;
         cards.append(card);
         shown++;
       }
@@ -786,7 +788,7 @@ export async function claimPage(
             },
           });
         },
-        { class: "btn btn-primary" },
+        { ...onePress, class: "btn btn-primary" },
       );
       preview.append(el("div", { class: "actions" }, go));
       previewBox.append(preview);

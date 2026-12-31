@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -91,8 +92,8 @@ async function previewReport(page: Page) {
   await expect(preview(page)).toContainText("Spam flooding");
 }
 async function previewClaim(page: Page) {
-  await openInApp(page, "/claim/cukta");
-  await page.getByLabel("Rafsi spelling").fill("cuk");
+  await openInApp(page, "/claim/tadni");
+  await page.getByLabel("Rafsi spelling").fill("tad");
   const rationale = page.getByRole("textbox", { name: "Rationale" });
   await rationale.click();
   await rationale.pressSequentially("Short and free.");
@@ -119,12 +120,12 @@ const kinds = {
     place: (page: Page) => page.locator("main"),
     reason: status,
     async kept(page: Page) {
-      await expect(page.getByLabel("Rafsi spelling")).toHaveValue("cuk");
+      await expect(page.getByLabel("Rafsi spelling")).toHaveValue("tad");
       await expect(page.getByRole("textbox", { name: "Rationale" })).toHaveText(
         "Short and free.",
       );
     },
-    names: () => "Claiming cuk for cukta and endorsing that pair",
+    names: () => "Claiming tad for tadni and endorsing that pair",
     records: 2,
   },
 } as const;
@@ -140,6 +141,7 @@ for (const kind of ["report", "claim"] as const) {
     await k.write(page);
     const sign = page.getByRole("button", { name: k.sign, exact: true });
 
+    expect(await secondClick(sign)).toEqual([]);
     await sign.click();
     await unlockPrompt(page).getByLabel("Passphrase").fill("not this one");
     await unlockPrompt(page).getByRole("button", { name: "Unlock" }).click();
@@ -151,6 +153,7 @@ for (const kind of ["report", "claim"] as const) {
 
     await sign.click();
     await unlockPrompt(page).getByLabel("Passphrase").fill(PASSPHRASE);
+    expect(await secondClick(unlockPrompt(page).getByRole("button", { name: "Unlock" }))).toEqual([]);
     await unlockPrompt(page).getByRole("button", { name: "Unlock" }).click();
     await expect(notice(page)).toContainText(k.names());
     await notice(page).getByRole("button", { name: "Not now" }).click();
@@ -195,6 +198,7 @@ test("the first-signature notice of a profile says what is signed", async ({
   await page.getByRole("link", { name: "Edit public profile" }).click();
   await page.getByLabel("Name", { exact: true }).fill("A person");
   await press(page, "Preview the signed claim");
+  expect(await secondClick(page.getByRole("button", { name: "Sign and publish the profile" }))).toEqual([]);
   await press(page, "Sign and publish the profile");
   await expect(notice(page)).toContainText("Publishing your profile");
   await notice(page).getByRole("button", { name: "Not now" }).click();

@@ -1,3 +1,4 @@
+import { onePress } from "../../lib/double-press.ts";
 import { LENSISKU_NOTICE } from "../../../../../packages/core/src/lensisku-rights.ts";
 import {
   importCitation, importRightsMessage, importsWithNotice, isLensiskuNotice,
@@ -560,16 +561,16 @@ export async function publishPage(
       if (existing.definitions.length && !draft.parents.length)
         existingLine.append(
           text(
-            `${existing.definitions.length} definition${existing.definitions.length === 1 ? "" : "s"} of ${body?.word.spelling} already exist${existing.definitions.length === 1 ? "s" : ""} in the selected view. Yours is added as an alternative. `,
+            `${existing.definitions.length} definition${existing.definitions.length === 1 ? "" : "s"} written for ${body?.word.spelling} already exist${existing.definitions.length === 1 ? "s" : ""} in the selected view. Yours is added as an alternative. `,
           ),
-          link("Open the word", routes.word(body!.word.spelling), {
+          link("Open the word", routes.word(body!.word.spelling, body!.language), {
             class: "touch-link",
           }),
         );
       else if (!existing.definitions.length)
         existingLine.append(
           text(
-            `The server lists no definition of this word in this view.${uncounted(existing)}`,
+            `The server lists no definition written for this word in this view.${uncounted(existing)}`,
           ),
         );
     } catch (error) {
@@ -767,7 +768,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I publish ${body?.word.spelling ?? "this form"} although the local package shows ${collision} with ${foundRoots.map((c) => c.spelling).join(", ")}.`,
           rootAcknowledged,
@@ -792,7 +793,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I keep ${body?.word.spelling ?? "this form"} although other words claim its component rafsi ${[...new Set(componentConflicts.map((c) => c.rafsi))].join(", ")}.`,
           componentsAcknowledged,
@@ -810,7 +811,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I keep the ${collisions.length === 1 ? "claim" : "claims"} ${collisions.map((c) => c.rafsi).join(", ")} although other words claim the same rafsi.`,
           acknowledged,
@@ -1016,6 +1017,7 @@ export async function publishPage(
       }
     },
     {
+      ...onePress,
       class: "btn btn-primary",
       style:
         "margin-top:14px;width:100%;--target-min-height:48px;font-size:17px",

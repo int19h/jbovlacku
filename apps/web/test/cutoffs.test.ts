@@ -42,6 +42,7 @@ const NOTHING_KEPT = "No record from this key keeps its authority.";
 const SELF = "Choose a different key. A key cannot take over from itself.";
 /** What the page of a key says about its state after a notice. */
 const HAS_NOTICE = "This key has a compromise notice.";
+const NONE_WRITTEN = "The server lists no definition written for this word in this view";
 const LISTS_NONE = "The server lists no definition of this word in this view";
 
 test.use({ actionTimeout: 30_000 });
@@ -674,7 +675,7 @@ async function checkTyped(page: Page, spelling: string) {
     .getByRole("dialog", { name: "Check this word on this server?" })
     .getByRole("button", { name: "Check", exact: true })
     .click();
-  await expect(panel).toContainText(LISTS_NONE);
+  await expect(panel).toContainText(NONE_WRITTEN);
   return panel;
 }
 
@@ -834,7 +835,7 @@ test("a record page takes a cutoff only from the answer that it shows", async ({
     });
   });
   await page.goto("/about");
-  await expect(page.locator("#main h1")).toBeVisible();
+  await expect(main(page).locator("h1")).toHaveText("About jbovlacku");
   await page.evaluate(async () => {
     const { setPreferredView } = await import(String("/src/data/api.ts"));
     setPreferredView("jve1:" + "1".repeat(64));
@@ -966,7 +967,7 @@ test("after a person signs a theft notice, no page of this browser shows the old
     await expect(activityRow(target, idOf(definition))).toBeVisible();
     await silent(main(target));
     await openInApp(target, `/word/${spelling}`);
-    await expect(target.locator("article.definition")).toHaveCount(1);
+    await expect(target.locator(`article.definition[data-key="${idOf(definition)}"]`)).toHaveCount(1);
   };
   // Both tabs read the word and the key just before the signature.
   const second = await context.newPage();
@@ -1089,7 +1090,7 @@ for (const [state, notices] of [
 
     for (const open of [previewOf, checkTyped]) {
       const panel = await open(page, spelling);
-      await expect(panel).toContainText(LISTS_NONE);
+      await expect(panel).toContainText(NONE_WRITTEN);
       await expect(panel).not.toContainText("No existing definition");
       for (const text of [DOES_NOT_COUNT, WAITS])
         if (notices.some((said) => said === text))
@@ -1122,7 +1123,7 @@ async function lujvoResult(page: Page) {
 }
 test("the lujvo builder says only what the server lists", async ({ page }) => {
   await expect(await lujvoResult(page)).toContainText(
-    /The server lists no definition of [a-z']+ in this view, snapshot [0-9a-f]{12}…\./,
+    /The server lists no definition written for [a-z']+ in this view, snapshot [0-9a-f]{12}…\./,
   );
 });
 test("the lujvo builder says that availability is unknown when the server does not know the chosen view", async ({
@@ -1138,8 +1139,8 @@ test("the lujvo builder says that availability is unknown when the server does n
   );
   const answer = page.waitForResponse(/\/api\/v1\/words\//);
   const result = await lujvoResult(page);
-  expect((await answer).status()).toBe(404);
-  expect((await (await answer).json()).code).toBe("view_unavailable");
+  expect((await answer).status()).toBe(422);
+  expect((await (await answer).json()).code).toBe("view_not_offered");
   await expect(result).toContainText("Server availability is unknown:");
   await expect(result).not.toContainText("lists no definition");
 });

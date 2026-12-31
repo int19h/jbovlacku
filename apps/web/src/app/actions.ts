@@ -9,7 +9,7 @@ import {
   utf8,
 } from "../../../../packages/core/src/browser.ts";
 import { forgetWord } from "../data/api.ts";
-import { loadOwnHistory, unreachable, type OwnHistory } from "../data/history.ts";
+import { loadOwnHistory, unreachable, requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   freshPeer,
   type DeliveryEngine,
@@ -150,6 +150,7 @@ export class Signer {
     if (history.earlier && checked.some((item) => !item.currentAuthor))
       throw new Error(`${history.earlier} Nothing was signed.`);
     try {
+      requireSigningRoom(history, items.length);
       for (const item of checked) await item.checkHistory!(history);
       if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {

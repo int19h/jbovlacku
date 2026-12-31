@@ -5,6 +5,7 @@ import {
   createIdentity,
   fixture,
   PASSPHRASE,
+  openTrust,
   openWord,
   acceptFirstSignature,
   transferFixture,
@@ -186,7 +187,7 @@ test("an ordinary signature keeps the personal scores on the open word page", as
   page,
 }) => {
   await createIdentity(page);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
     .check();
@@ -386,6 +387,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
 }) => {
   const f = fixture();
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Search", exact: true })).toBeVisible();
   const { source, sourceView } = await page.evaluate(async (fx) => {
     const { loadRecord } = await import(String("/src/data/api.ts"));
     return {

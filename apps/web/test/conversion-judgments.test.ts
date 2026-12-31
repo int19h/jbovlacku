@@ -277,3 +277,77 @@ test("ordinary and rafsi judgments keep the original signed bytes", async ({ pag
     expect(bytes).toBe(canonicalize(utf8(JSON.stringify(original))));
   }
 });
+
+test("search counts conversions and links to the personal winner", async ({ page, browserName }) => {
+  const base = browserName === "chromium" ? "sidju" : "punji";
+  const alias = "ter" + base;
+  const a = new Signatory(), b = new Signatory(), me = new Signatory();
+  const template = new Signatory().define(base, "Tool.");
+  const event = b.sign(template.envelope.header.action, {
+    ...(template.body as object),
+    frame: { role: "predicate", arity: { mode: "fixed", count: 3 }, places: [{ index: 1 }, { index: 2 }, { index: 3 }] },
+  });
+  const { target, virtual, path } = subject(event.envelope.id, "te");
+  const plain = a.define(alias, "An aardvark.");
+  await deliver(page, event, plain, b.define(alias, "Different."),
+    me.sign({ kind: "judgment.set", target: plain.envelope.id, value: "curse" }),
+    me.sign({ kind: "judgment.set", target, virtual, value: "bless" }));
+  await signIn(page, me, { myJudgmentsFirst: false });
+  await page.goto("/trust");
+  await page.locator('input[value="personal"]').check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  await page.goto("/search?q=aardvark&lang=en");
+  const row = page.locator("article.hit").filter({ hasText: alias }).first();
+  await expect.soft(row.locator(".hit-links")).toContainText("3 definitions");
+  await expect(row.getByText("See first")).toHaveAttribute("href", path);
+});
+
+test("a French conversion stays on its language tab even with an English alternative", async ({ page, browserName }) => {
+  const base = browserName === "chromium" ? "jundi" : "mukti";
+  const template = new Signatory().define(base, "En français.");
+  const french = new Signatory().sign(
+    { ...template.envelope.header.action, language: "fr" },
+    { ...(template.body as object), language: "fr",
+      frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] } },
+  );
+  await deliver(page, french, new Signatory().define("se " + base, "English alternative."));
+  await page.goto("/word/" + base + "?lang=fr");
+  await page.getByText("Place conversions", { exact: true }).click();
+  await page.locator("#place-conversions").getByText("se " + base, { exact: true }).click();
+  await expect(page.locator("article .prose")).toContainText("En français.");
+  await page.getByText("Permanent link").click();
+  await page.getByText("All definitions").click();
+  await expect(page.locator("article .prose")).toContainText("En français.");
+});
+
+test("a language tab gets its own view refusal during a judgment refresh", async ({ page, browserName }) => {
+  const spelling = browserName === "chromium" ? "tercitka" : "selcitka";
+  const plain = new Signatory().define(spelling, "Written here.");
+  await deliver(page, publication(new Signatory()), plain);
+  const view = fixture().views.shun;
+  await signIn(page, new Signatory(), { view });
+  await openInApp(page, `/word/${spelling}?lang=en`);
+  const oppose = page.locator(`article[data-key="${plain.envelope.id}"]`).getByRole("button", { name: "Oppose", exact: true });
+  await expect(oppose).toHaveAttribute("aria-pressed", "false");
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const words = "**/api/v1/words/**";
+  await page.route(words, async route => {
+    await held;
+    await route.fulfill({ status: 422, json: {
+      code: "view_not_offered", field: "view", event: view, message: "This server does not offer that view.",
+    } });
+  });
+  try {
+    await Promise.all([page.waitForRequest(words), oppose.click()]);
+    await page.locator('.tabs a[href$="lang=all"]').click();
+    await expect(page).toHaveURL(/lang=all$/);
+    await expect(page.getByText("Reading definitions…", { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("region", { name: "View unavailable" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Back to the server's view" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /retry|try again/i })).toHaveCount(0);
+});

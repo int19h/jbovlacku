@@ -10,6 +10,7 @@ import {
   initializeCore,
   createEvent,
 } from "../../../packages/core/src/index.ts";
+import { DictionaryService } from "../../../packages/service/src/service.ts";
 import { FilePartStore } from "../../../apps/server/src/storage.ts";
 import { admit, buildFixture } from "./seed.ts";
 /**
@@ -21,6 +22,7 @@ import { admit, buildFixture } from "./seed.ts";
  */
 const readyPort = process.env.JVC_READY_PORT;
 let prepared = false;
+const servedViews: string[] = [];
 /**
  * The same listener can hold the package builds, so that a test can read while
  * one is unfinished. After `/builds/hold`, a build waits at its next new part.
@@ -56,6 +58,12 @@ if (readyPort) {
     if (request.url === "/builds/release") {
       releaseBuilds();
       response.end();
+      return;
+    }
+    const offered = /^\/test-views\/(jve1:[0-9a-f]{64})$/.exec(request.url ?? "");
+    if (request.method === "POST" && offered) {
+      servedViews.push(offered[1]);
+      response.writeHead(204).end();
       return;
     }
     if (request.url !== "/ready") {
@@ -94,6 +102,7 @@ if (seeded) {
   events = built.events;
   view = built.view;
   fixture = built.fixture;
+  servedViews.push(...Object.values(built.fixture.views));
   selection = built.selection;
 } else {
   const fixtureSeed = new Uint8Array(32).fill(37);
@@ -257,12 +266,18 @@ const keyPath = resolve(
 );
 await mkdir(dirname(keyPath), { recursive: true });
 await writeFile(keyPath, "browser-fixture-only", { mode: 0o600 });
+process.env.JVC_ALLOW_EMPTY ??= "enabled";
 process.env.JVC_AI_ENABLED = "enabled";
 process.env.JVC_AI_BASE_URL = `http://127.0.0.1:${providerPort}`;
 process.env.JVC_AI_KEY_FILE = keyPath;
 process.env.JVC_AI_PROVIDER_NAME = "Local browser fixture";
 process.env.JVC_AI_MODEL = "mock-browser-model";
 process.env.JVC_VIEW = view.envelope.id;
+const initialize = DictionaryService.prototype.initialize;
+DictionaryService.prototype.initialize = function () {
+  this.options.servedViews = servedViews;
+  return initialize.call(this);
+};
 await import("../../../apps/server/src/main.ts");
 for (let attempt = 0; attempt < 200; attempt++) {
   try {

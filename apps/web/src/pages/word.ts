@@ -88,9 +88,11 @@ import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
 import { conversionFailure, conversionRows, derive, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { redraw, watchPresses } from "../lib/redraw.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
   const { main } = context;
+  watchPresses();
   main.className = "surface-word";
   const base = route.segments[1] ?? "";
   const prefix = route.segments[0] === "conversion" ? route.segments[2] : null;
@@ -245,6 +247,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
+    if (error instanceof RequestError && error.unofferedView) return;
     main.append(p("Could not load this word.", "notice"));
     main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
@@ -692,7 +695,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           const label = anchor.querySelector("bdi");
           // A chosen label, such as "you", stays. Only the short fallback moves.
           if (label && label.textContent === fallback)
-            label.textContent = known;
+            redraw(label, [document.createTextNode(known)]);
         }
       },
       () => {},
@@ -940,11 +943,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     once: true,
   });
   const refresh = () => {
+    if (context.signal.aborted) return;
     void (async () => {
       try {
         await getWord(id, {
           spelling: spellingHint ?? undefined,
           fresh: true,
+          signal: context.signal,
           inputs: personal,
         });
       } catch {}
@@ -1247,7 +1252,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       if (statusOf(definition) === "deprecated") block.prepend(p(retiredConversion, "notice"));
       const source = record.body!.word.spelling;
       block.prepend(el("p", { class: "meta" },
-        link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion)),
+        link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion, record.body!.language)),
         text(" · Derived from "), link(source, routes.definition(ref.descriptor.base)),
         text(" · "), link("Permanent link", routes.virtualDefinition(ref.descriptor))));
     } else if (virtuals.size) block.prepend(p(`Written for ${record.body!.word.spelling}`, "meta"));
@@ -1312,7 +1317,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       composition.append(
         text(
           described
-            ? "No structured composition is recorded for this lujvo. See Etymology in its definitions."
+            ? "No structured composition is recorded for this lujvo. At least one definition has etymology information. Check all languages."
             : "No structured composition is recorded for this lujvo.",
           "meta",
         ),

@@ -136,7 +136,7 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-polish",
-      testMatch: /(?:ux-polish-search|search-row|search-choice|show-more)\.test\.ts/,
+      testMatch: /(?:ux-polish-search|search-row|search-choice|search-errors|show-more|served-views)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
@@ -158,7 +158,7 @@ export default defineConfig({
     {
       name: "firefox-ux-trust",
       testMatch:
-        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-versions)\.test\.ts/,
+        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-versions|names-and-text|double-press)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {

@@ -15,9 +15,11 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
     const manifest = await response.json();
     if (declaration === "legacy") {
       delete manifest.view;
+      delete manifest.served_views;
       delete manifest.packages_available;
     } else {
       manifest.view = declaration === "none" ? sentinel : f.view;
+      manifest.served_views = [manifest.view, f.views.shun];
       manifest.packages_available = false;
       manifest.packages = [];
       manifest.package_versions = [];
@@ -103,6 +105,7 @@ test("unavailable package discovery preserves own history, signed policy inspect
     const manifest = await response.json();
     if (legacy) {
       delete manifest.view;
+      delete manifest.served_views;
       delete manifest.packages_available;
     } else {
       manifest.view = f.view;

@@ -507,7 +507,7 @@ For the current key, the app first reads heads from its home server and follows 
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
 Saved unfinished history from the current key’s home read blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
 If a history read takes more than one second, the app shows progress at the bottom edge without moving the page. The saved count appears when the read reports it. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
-When this browser saves a handover or accepts a transfer during recovery, it can follow the signed link offline and while the server still shows an older snapshot. If the server knows the acceptance but lacks the transfer, inherited choices stay unknown. If the server suspends the link, the browser explains why those choices are unavailable and offers no Retry. Once the home server has both records and rejects the link, the browser drops the inherited choices even offline. The new key can still make and clear its own choices.
+When this browser saves a handover or accepts a transfer during recovery, it can follow the signed link offline and while the server still shows an older snapshot. If the server knows the acceptance but lacks the transfer, inherited choices stay unknown. A theft notice on the home server ends inheritance even if the old key is suspended. If the server suspends the link without a theft notice, the browser explains why those choices are unavailable and offers no Retry. Once the home server has both records and rejects the link, the browser drops the inherited choices even offline. The new key can still make and clear its own choices.
 After a confirmed transfer, the browser saves the earlier key's signed records page by page. It follows the transfer and its predecessors for inherited choices. A stopped read keeps its saved pages. An inherited choice stays unknown until the browser can establish it. A choice made by a newer key is available as soon as its history is complete. A signature that needs an unknown choice waits. A definition signed by the current key can be retired while the earlier history loads.
 Moving to another page or saving a newer choice keeps the earlier read in progress. The word page counts saved earlier choices in its first order. The order stays in place while the page says whether the earlier choices are still loading or were not loaded.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
@@ -535,10 +535,10 @@ A text link labeled “notes” opens existing notes.
 A lexical row shows the definition with the strongest match for its word in that group.
 At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
 If the word has several definitions, a separate line links the count to its word page from the first draw.
-Online, each result carries the count from its search snapshot. It is the same as All on the word page, including other languages, retired definitions, and definitions that did not match.
-A failed word read leaves the count in place. The local count names the definitions in the download.
+Online, each result carries the count from its search snapshot. It is the same as All on the word page, including place conversions, other languages, retired definitions, and definitions that did not match.
+A failed word read leaves the count in place. The local count names the definitions in the download. Local rows make no ranking request and have no “See first” link.
 An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
-If another definition is alone in the first layer, “See first” links to it on the count line. A tie or unavailable order gives no link.
+If another definition is alone in the first layer, “See first” links to it on the count line. For a conversion it opens the exact conversion of the base revision. A tie or unavailable order gives no link.
 The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
@@ -1849,7 +1849,13 @@ Remove deletes the saved name with its entry. Another private choice about the s
 Removing a root removes its starting allocation, but independent incoming routes can still supply influence.
 Ignore blocks the identity and routes through it in the personal view.
 The trust page distinguishes public records, private overrides, and the active public view.
-The site view is the server's selected signed view by default. The reader can choose another retained signed view by its event ID, and can return to the server's view. Each signed view names its calculation profile, so this explicit choice is the only way to change the profile. The page names the profile of the view in use and its route rule. No view is rewritten and no view ID changes.
+The site view is the server's selected signed view by default. The reader can choose a signed view by its event ID if the server offers it.
+The Trust page checks the server's list before it saves a choice. Each signed view names its calculation profile, and the page shows that profile and its route rule.
+When browser Back or Forward restores Trust, the page reads the server's current list. An immediate page update uses the list it just read.
+If the server refuses a view from a saved choice or page, the page names that view and offers “Back to the server's view”.
+The refusal belongs to the page that asked for that view. A late answer from a page the reader left cannot open a notice on the next page.
+That action clears the signed view choice and reads the page again. It keeps Mine and the reader's private choices.
+A definition page can still show its signed text while its scores are unavailable.
 A result from a calculation profile this client does not know gives no scores and no order. The word page then shows definitions in event order and says so, with the profile name. Nothing substitutes another profile or a number.
 Remembered search results belong to the view choice that produced them: a signed view ID, or the server's view. After a different choice, browser Back starts a new search under the current choice instead of restoring old hits and cursors. Under the same choice the results are restored without a request, with their fixed snapshot and view for later pages.
 Private preferences remain local unless the user explicitly exports them. The export file holds the saved names inside their entries. A public publish button never appears as an automatic save for private changes.
@@ -1862,7 +1868,7 @@ Each import entry exposes its source, importer, and exact publication selection.
 
 It labels H as “Outward allowance,” not reach or a depth limit.
 It labels H=3 and alpha=1/2 as initial values for real-use tuning.
-Users can pin a retained view version by choosing its exact event ID, or create a personal overlay. Browsing a view's history and following the later changes of another view need a view history endpoint.
+Users can pin an offered view version by choosing its exact event ID, or create a personal overlay. Browsing a view's history and following the later changes of another view need a view history endpoint.
 Results always name an exact view event. If a known newer view body is unavailable, label the older selection explicitly.
 
 The reference personal overlay adds the current identity with `q=1` only when no allocation already names its continuity group.
@@ -2270,7 +2276,8 @@ The page does not read by itself if the reader typed, chose or pressed something
 The poll and notice end when the reader closes the notice, leaves the page, or redraws the whole page or its whole list. A dismissed notice stays closed for that opening. Previews and button actions handle their own failures after the reader uses the page. Signing and delivery keep their own messages. About, Outbox, Preferences, the key pages, and the editors have no page notice for startup failures.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
-The retry preserves the route, language, and selected view. It replaces the current history entry. The retry asks before it replaces edited form values, including the scope and visibility of an open trust or ignore panel. A signature or delivery already in progress can finish.
+A retry in one search group repeats only the failed read. Other groups keep their rows and their place in the results. If all word and definition groups fail at the start, “Retry search” reads them again.
+A retry that reloads the page preserves the route, language, and selected view. It replaces the current history entry. The retry asks before it replaces edited form values, including the scope and visibility of an open trust or ignore panel. A signature or delivery already in progress can finish.
 A pinned read with code `snapshot_expired` shows an update notice at once. When a pinned read returns `resource_unavailable` or times out, or the word answer lacks a calculation for scores it lists as unavailable, the page asks for the manifest once. It shows the update notice only if the manifest names a different snapshot. If the manifest still names the same snapshot or does not load, the failed part keeps its own message. The page makes this check only for a part that failed.
 
 The notice says “The dictionary has changed since this page was loaded. Some parts of the page did not load.” It replaces a startup notice and offers “Update this page”. The page keeps the content it has. Unavailable scores stay unavailable, and further parts use the page's snapshot.
@@ -2456,7 +2463,7 @@ Capabilities = {
 }
 ManifestResponse = {
   snapshot: ID, logical_inventory: ID, manifest: FormatManifest,
-  view: event-ID, packages_available: boolean,
+  view: event-ID, served_views: [event-ID], packages_available: boolean,
   accepted_cursor: cursor, materialized_cursor: cursor,
   packages: [{language: string, hash: ID, bytes: integer}],
   package_versions: [{language: string, version: integer, hash: ID, bytes: integer}]
@@ -2769,12 +2776,16 @@ A no-judgment candidate has an exact zero score when complete graph inputs suppo
 
 The server returns HTTP 200 for the manifest when publication receipts cannot be evaluated.
 Its snapshot, inventory manifest, cursors, and declared `view` remain available for record synchronization and policy inspection.
-The declared view does not claim successful evaluation. Readers can choose another view without changing the server's declaration.
-Without a configured view, the declaration uses `jve1:` followed by 64 zeroes. This sentinel does not identify an available signed policy.
+The manifest lists the views that the operator offers in `served_views`, starting with the server's own `view`.
+This list declares which views the server offers. A listed view can still lack a result.
+If a read names an unlisted view, the server returns HTTP 422 with `code: "view_not_offered"`, `field: "view"`, and the requested ID in `event`.
+This applies to query and JSON parameters, including requests with a snapshot. A refusal starts no evaluation.
+Signed records, bodies and accepted history remain available under their usual retention rules.
 
+Without a configured view, the declaration uses `jve1:` followed by 64 zeroes. This sentinel does not identify an available signed policy.
 Clients treat this sentinel as no selected view and do not fetch a signed policy for it.
 Record synchronization requires a real view selection and never saves this sentinel as the inventory's view.
-A reader's explicit selection of a real signed view still overrides the server declaration.
+Older servers can omit `served_views`.
 
 When publication receipts cannot be evaluated, the manifest sets `packages_available: false` and returns empty `packages` and `package_versions` arrays.
 Package downloads then return HTTP 503 with `resource_unavailable`. Existing downloaded packages remain available in the browser under their saved snapshots.

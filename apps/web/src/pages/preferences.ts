@@ -1,5 +1,6 @@
 import { embeddingProfiles } from "../data/semantic-search.ts";
 import { assistanceProfiles } from "../components/assistance.ts";
+import { onePress } from "../lib/double-press.ts";
 /** Settings: languages, search mode, delivery peers, storage, export, and appearance. */
 import {
   el,
@@ -296,7 +297,7 @@ async function preferencesBody(context: RenderContext, app: App) {
       input.addEventListener("click", (event) => {
         if (saving) event.preventDefault();
       });
-      main.append(choice, saved);
+      main.append(el("div", onePress, choice), saved);
     } else main.append(p("Not available on this server.", "small"));
   } catch (error) {
     // A server that did not answer has not said that it lacks assistance.

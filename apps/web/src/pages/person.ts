@@ -1,5 +1,10 @@
 import { judgmentSubject } from "../app/word-link.ts";
-import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
+import { onePress } from "../lib/double-press.ts";
+import {
+  hasVisibleText,
+  richHasContent,
+  richHasVisibleText,
+} from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
 import { confirmSheet } from "../components/confirm-sheet.ts";
@@ -127,8 +132,9 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button("Refresh the profile", () => refresh(), { class: "btn" }),
     );
+    if (!context.viewRefused?.())
+      main.append(button("Refresh the profile", () => refresh(), { class: "btn" }));
     if (focusResult) context.focus(failure);
     return;
   }
@@ -351,19 +357,19 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal, context.update?.manifest, response.view).catch(() => null);
+  const view = await loadSiteView(context.signal, { snapshot: response.snapshot }, response.view).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
     if (root)
       main.append(
         p(
-          `Root of the site's trust view with allocation ${root.q.numerator}/${root.q.denominator}. This describes the selected view only.`,
+          `Root of the view used on this page with allocation ${root.q.numerator}/${root.q.denominator}.`,
           "meta",
         ),
       );
     if (view.body.account_witnesses.includes(identity))
-      main.append(p("Account witness in the site view.", "meta"));
+      main.append(p("Account witness in this view.", "meta"));
     if (view.body.excluded.some((e) => e.identity === identity))
       main.append(
         p(
@@ -506,6 +512,11 @@ export async function personPage(
     } catch (error) {
       if (!context.live()) return;
       const notice = p(`Activity is unavailable: ${describe(error)}`, "notice");
+      if (context.viewRefused?.()) {
+        more.replaceChildren(notice);
+        after = null;
+        return;
+      }
       const retry = button("Try again", (event) => void loadMore(event.currentTarget));
       more.replaceChildren(notice, retry);
       moveFocus?.(retry);
@@ -584,7 +595,7 @@ async function ownChoices(
   if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
   if (others.length)
     sentences.push(
-      `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when you have a key and the ranking inputs connect it to that key.`,
     );
   if (noIssuer.length)
     sentences.push(
@@ -817,6 +828,8 @@ async function profileEditor(
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
     const nameValue = authorText(name.input.value);
+    if (nameValue && !hasVisibleText(nameValue))
+      errors.push("Enter a visible name or leave the name empty.");
     if ([...nameValue].length > PROFILE_LIMITS.name)
       errors.push(
         `The name has ${[...nameValue].length} characters. The limit is ${PROFILE_LIMITS.name}.`,
@@ -936,7 +949,7 @@ async function profileEditor(
           },
         });
       },
-      { class: "btn btn-primary" },
+      { ...onePress, class: "btn btn-primary" },
     );
     preview.append(el("div", { class: "actions" }, sign));
     previewBox.append(preview);
@@ -1156,7 +1169,7 @@ async function reportDialog(
           committed: close,
         });
       },
-      { class: "btn btn-warn" },
+      { ...onePress, class: "btn btn-warn" },
     );
     show([
       preview,

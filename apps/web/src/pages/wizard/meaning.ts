@@ -318,26 +318,24 @@ export async function meaningPage(
     const showExisting = (
       entries: readonly PackageEntry[],
       coverage: string,
+      retired: ReadonlySet<string>,
+      active: number,
+      serverTotal?: number,
     ) => {
-      typedStatus.append(
-        el(
-          "p",
-          { class: "small" },
-          text("Already exists: "),
-          link(spelling, routes.word(spelling, draft.language)),
-          text(`. ${coverage}`),
-        ),
-      );
+      const category = serverTotal === undefined;
+      const label = category ? (retired.size === 1 ? "retired result" : "retired results") : "retired";
+      const counts = retired.size ? ` (${active ? `${active} active, ` : ""}${retired.size} ${label})` : "";
+      typedStatus.append(el("p", { class: "small" },
+        text(retired.size && retired.size === serverTotal ? "All definitions written for this word are retired: " : "Already exists: "),
+        link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
       const toRow = (entry: PackageEntry) =>
         el(
           "li",
           { tabindex: "-1" },
-          link(
-            entry.plain_text || "Open this definition",
-            routes.definition(entry.event),
-          ),
+          link(entry.plain_text || "Open this definition", routes.definition(entry.event)),
+          retired.has(entry.event) ? text(" · Retired result", "meta") : null,
         );
       const definitionsList = el("ul", {
         class: "small",
@@ -439,15 +437,19 @@ export async function meaningPage(
     if (packageInvalid)
       typedStatus.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
     if (packageData) {
-      if (entries.length)
+      if (entries.length) {
+        const view = getPreferredView();
+        const known = !view || packageData.search_view === view ? entries : [];
         showExisting(
           entries,
           `Local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}.`,
+          new Set(known.filter((e) => e.search_status === "retired").map((e) => e.event)),
+          known.filter((e) => e.search_status === "active").length,
         );
-      else
+      } else
         typedStatus.append(
           p(
-            `No stored definition of this word is in the local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}. Other languages and servers are unknown.`,
+            `No definition written for this word is in the local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}. Other languages and servers are unknown.`,
             "meta",
           ),
         );
@@ -540,15 +542,19 @@ export async function meaningPage(
       if (!result.definitions.length) {
         typedStatus.append(
           p(
-            `The server lists no ${conversion ? "separate " : ""}definition of this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
+            `The server lists no definition written for this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
             "meta",
           ),
         );
         return;
       }
+      const retiredIds = new Set(result.statuses.filter((s) => s.state === "deprecated").map((s) => s.event));
       const definitionList = showExisting(
         [],
-        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
+        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions written for this word in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
+        retiredIds,
+        result.statuses.filter((s) => s.state === "active").length,
+        result.definitions.length,
       );
       const records = await Promise.all(
         result.definitions.slice(0, 100).map(async (event) => {
@@ -590,10 +596,11 @@ export async function meaningPage(
               definition.text || "Open this definition",
               routes.definition(definition.event),
             ),
+            retiredIds.has(definition.event) ? text(" · Retired", "meta") : null,
           ),
         );
     } catch (error) {
-      if (valid())
+      if (valid() && !context.viewRefused?.())
         typedStatus.append(
           p(
             `The word could not be checked on this server: ${describe(error)}`,
@@ -799,7 +806,8 @@ export async function meaningPage(
       run.error = describe(error);
       render();
       const trimmed = run.error.trimEnd();
-      nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
+      if (!context.viewRefused?.())
+        nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
     }
   };
   const allowButtonStyle = {
@@ -855,7 +863,7 @@ export async function meaningPage(
             ),
           );
         }
-      } else {
+      } else if (!context.viewRefused?.()) {
         modeNodes.push(
           text(`${sourceLabel} · `),
           button(
