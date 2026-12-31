@@ -1183,7 +1183,8 @@ test("an empty base pin refuses a larger unrelated server", async () => {
 
 test("show keeps place variables in short definition text", async () => {
   const root = await rootOf();
-  const s = await startServer(join(root, "data"), 9624);
+  const data = join(root, "data");
+  let s = await startServer(data, 9624);
   try {
     const url = "http://127.0.0.1:9624";
     const state = join(root, "a");
@@ -1205,6 +1206,8 @@ test("show keeps place variables in short definition text", async () => {
     assert.ok(posted.ok, postedText);
     const viewOut = await cmd(["--server", url, "--state", state, "view", "--name", "Places"]);
     const viewId = viewOut.match(/jve1:[a-f0-9]{64}/)![0];
+    await s.close();
+    s = await startServer(data, 9624, viewId);
     const shown = await cmd(["--server", url, "--view", viewId, "show", spelling]);
     assert.match(shown, /x1 goes to x2/);
   } finally { await s.close(); await rm(root, { recursive: true, force: true }); }
