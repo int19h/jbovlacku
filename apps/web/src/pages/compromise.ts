@@ -732,6 +732,7 @@ export async function compromisePage(
     new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
+        ...onePress,
         class: "sheet",
         "aria-labelledby": "retired-unlock-title",
       });
@@ -744,7 +745,6 @@ export async function compromisePage(
       error.hidden = true;
       const form = el("form", { method: "dialog" });
       const submit = el("button", {
-        ...onePress,
         type: "submit",
         class: "btn btn-primary",
         text: "Unlock",

@@ -507,7 +507,7 @@ export async function meaningSearchGroup(
             expansion.changed();
           } else app.announce(failure);
         }
-      });
+      }, onePress);
       consentActions = { accept, off: turnOff };
       refreshConsentActions();
       notice.append(
@@ -526,13 +526,13 @@ export async function meaningSearchGroup(
               consentActions = undefined;
               setStatus("Meaning search is off for this page.");
               const enable = button("Enable meaning search", () =>
-                consent(true),
+                consent(true), onePress,
               );
               body.replaceChildren(enable);
               enable.focus();
               expansion.changed();
             },
-            { class: "btn btn-quiet" },
+            { ...onePress, class: "btn btn-quiet" },
           ),
         ),
         el(

@@ -94,6 +94,7 @@ export function confirmPublicTrust(
   return new Promise((resolve) => {
     const opener = document.activeElement as HTMLElement | null;
     const dialog = el("dialog", {
+      ...onePress,
       class: "sheet",
       "aria-labelledby": "trust-preview-title",
     });
@@ -104,7 +105,6 @@ export function confirmPublicTrust(
           ? "Ignore publicly"
           : "Clear";
     const proceed = button(verb, () => dialog.close("ok"), {
-      ...onePress,
       class: "btn btn-primary",
     });
     const cancel = button("Cancel", () => dialog.close("cancel"), {

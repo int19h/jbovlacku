@@ -1,5 +1,6 @@
 import { embeddingProfiles } from "../data/semantic-search.ts";
 import { assistanceProfiles } from "../components/assistance.ts";
+import { onePress } from "../lib/double-press.ts";
 /** Settings: languages, search mode, delivery peers, storage, export, and appearance. */
 import {
   el,
@@ -283,6 +284,7 @@ async function preferencesBody(context: RenderContext, app: App) {
         },
       );
       const input = choice.querySelector("input")!;
+      choice.setAttribute(Object.keys(onePress)[0], "");
       track(() => {
         if (saving) return;
         const value = session.preferences.useAiAssistance !== false;

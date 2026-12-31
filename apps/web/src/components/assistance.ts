@@ -254,6 +254,7 @@ async function consent(
     return true;
   return new Promise((resolve) => {
     const dialog = el("dialog", {
+      ...onePress,
       class: "sheet",
       "aria-labelledby": "ai-consent-title",
     });
@@ -279,7 +280,7 @@ async function consent(
             status.textContent = describe(error);
         }
       },
-      { ...onePress, class: "btn btn-primary" },
+      { class: "btn btn-primary" },
     );
     const status = p("", "notice");
     // The question starts at its top, however long the statement is.
