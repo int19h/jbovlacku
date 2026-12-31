@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -497,7 +498,9 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
   // Make public with a failing delivery: saved here, not finished, pending rule.
   await page.goto("/trust");
   await failDelivery(page);
+  expect(await secondClick(blockedRow.getByRole("button", { name: "Make public" }))).toEqual([]);
   await blockedRow.getByRole("button", { name: "Make public" }).click();
+  expect(await secondClick(page.getByRole("dialog").getByRole("button", { name: "Ignore publicly" }))).toEqual([]);
   await page
     .getByRole("dialog", { name: "Ignore publicly: public signed record" })
     .getByRole("button", { name: "Ignore publicly" })
@@ -518,6 +521,7 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
     .locator("div.row", { hasText: "public" })
     .filter({ hasText: f.identities.curator2.slice(8, 12) })
     .filter({ hasNotText: "private" });
+  expect(await secondClick(publicRow.getByRole("button", { name: "Undo" }))).toEqual([]);
   await publicRow.getByRole("button", { name: "Undo" }).click();
   await unlockIfAsked(page);
   await expect(shellStatus(page)).toHaveText(

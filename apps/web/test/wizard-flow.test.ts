@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -557,6 +558,7 @@ test("gismu acknowledgments belong to the selected spelling", async ({
   await seed(page, { selected: "cukte", formation: true });
   await open(page, "/new/gismu");
   const roots = page.getByRole("group", { name: "Root conflicts" });
+  expect(await secondClick(roots.getByRole("checkbox"))).toEqual([]);
   await roots.getByRole("checkbox").check();
   // The review belongs to the key that is selected now.
   await expect
@@ -595,6 +597,7 @@ test("lujvo acknowledgments belong to the selected spelling", async ({
     { id: "b", spelling: "valsi", locked: null },
   ]);
   const claims = page.getByRole("group", { name: "Competing rafsi claims" });
+  expect(await secondClick(claims.getByRole("checkbox"))).toEqual([]);
   await claims.getByRole("checkbox").check();
   // The review belongs to the key that is selected now.
   await expect

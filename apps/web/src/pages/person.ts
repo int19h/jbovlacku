@@ -1,3 +1,4 @@
+import { onePress } from "../lib/double-press.ts";
 import {
   hasVisibleText,
   richHasContent,
@@ -945,7 +946,7 @@ async function profileEditor(
           },
         });
       },
-      { class: "btn btn-primary" },
+      { ...onePress, class: "btn btn-primary" },
     );
     preview.append(el("div", { class: "actions" }, sign));
     previewBox.append(preview);
@@ -1165,7 +1166,7 @@ async function reportDialog(
           committed: close,
         });
       },
-      { class: "btn btn-warn" },
+      { ...onePress, class: "btn btn-warn" },
     );
     show([
       preview,

@@ -3,6 +3,7 @@
  * known assignments of a rafsi across words from this server's version 3
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   authorSpelling,
   rafsiPairId,
@@ -786,7 +787,7 @@ export async function claimPage(
             },
           });
         },
-        { class: "btn btn-primary" },
+        { ...onePress, class: "btn btn-primary" },
       );
       preview.append(el("div", { class: "actions" }, go));
       previewBox.append(preview);

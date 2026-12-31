@@ -1,3 +1,4 @@
+import { onePress } from "../lib/double-press.ts";
 import { compactJson } from "../../../../packages/service/src/json.ts";
 import { placeSuggestionProblem } from "../../../../packages/core/src/place-assistance.ts";
 import { kindLabel } from "../model/types.ts";
@@ -278,7 +279,7 @@ async function consent(
             status.textContent = describe(error);
         }
       },
-      { class: "btn btn-primary" },
+      { ...onePress, class: "btn btn-primary" },
     );
     const status = p("", "notice");
     // The question starts at its top, however long the statement is.
@@ -1034,6 +1035,7 @@ export function assistanceAction(
           el("span", {}, text("AI", "ai-tag"), text(` ${options.label}`)),
           () => void start(),
           {
+            ...onePress,
             class: "btn btn-quiet",
             "aria-label": options.label,
             "data-ai-focus": "",
@@ -1062,6 +1064,7 @@ export function assistanceAction(
           "notice",
         ),
         button("Try again", () => void start(), {
+          ...onePress,
           class: "btn btn-quiet",
           "data-ai-focus": "",
         }),
@@ -1206,6 +1209,7 @@ export function assistanceAction(
     if (invalid && result.operation === "gismu-sources")
       panel.append(
         button("Request a new source suggestion", () => void start(), {
+          ...onePress,
           class: "btn btn-quiet",
         }),
       );
@@ -1216,6 +1220,7 @@ export function assistanceAction(
         invalid || !hasProposal ? null : accept,
         !hasProposal
           ? button("Try again", () => void start(), {
+              ...onePress,
               class: "btn btn-quiet",
               "data-ai-focus": "",
             })
