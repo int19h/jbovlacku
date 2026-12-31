@@ -367,3 +367,72 @@ test("focus comes first beside shell notices at 390×400 with normal text", asyn
   const placed = (await status(page).boundingBox())!;
   expect(placed.y + placed.height).toBeLessThanOrEqual(notice.y);
 });
+
+test("each message line paints over the notice and its button still works", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  const textarea = page.locator("textarea").first();
+  await textarea.waitFor();
+  const notices = page.locator(".shell-notices");
+  await notices.evaluate((shell) => {
+    const notice = document.createElement("section");
+    notice.className = "page-status";
+    const text = document.createElement("p");
+    text.textContent = "The dictionary has changed since this page was loaded.";
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.textContent = "Update this page";
+    button.onclick = () => notice.remove();
+    notice.append(text, button);
+    shell.append(notice);
+  });
+  await textarea.scrollIntoViewIfNeeded();
+  await textarea.focus();
+  await announce(page, offline);
+  await expect(textarea).toBeFocused();
+  expect(await noFocusOverlap(page)).toBe(true);
+
+  const lines = await status(page).evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const notice = document
+      .querySelector(".page-status")!
+      .getBoundingClientRect();
+    // Include the message in the hit test to check its paint order.
+    node.style.pointerEvents = "auto";
+    try {
+      return [...range.getClientRects()].map((line) => {
+        const x = line.left + line.width / 2;
+        const y = line.top + line.height / 2;
+        return {
+          overNotice:
+            x >= notice.left &&
+            x < notice.right &&
+            y >= notice.top &&
+            y < notice.bottom,
+          onTop: document.elementFromPoint(x, y) === node,
+        };
+      });
+    } finally {
+      node.style.removeProperty("pointer-events");
+    }
+  });
+  expect(lines.length).toBeGreaterThan(1);
+  expect
+    .soft(lines)
+    .toEqual(lines.map(() => ({ overNotice: true, onTop: true })));
+
+  const button = notices.getByRole("button", { name: "Update this page" });
+  const box = (await button.boundingBox())!;
+  const messageBox = (await status(page).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  expect(x).toBeGreaterThan(messageBox.x);
+  expect(x).toBeLessThan(messageBox.x + messageBox.width);
+  expect(y).toBeGreaterThan(messageBox.y);
+  expect(y).toBeLessThan(messageBox.y + messageBox.height);
+  await page.mouse.click(x, y);
+  await expect(button).toHaveCount(0);
+});
