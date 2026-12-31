@@ -141,6 +141,7 @@ export function buildShell(
     if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
     noticeTop = nextTop;
     viewHeight = innerHeight;
+    placeStatus();
   };
   new ResizeObserver(syncNotices).observe(notices);
   new MutationObserver(syncNotices).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
@@ -206,32 +207,26 @@ export function buildShell(
   // before that would start a send whose answer nothing can check.
   delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
-  let statusFrame = 0;
   const placeStatus = () => {
     if (!status.textContent) return;
     const { left, right, height } = status.getBoundingClientRect();
-    const viewTop = visualViewport?.offsetTop ?? 0;
-    const viewBottom = viewTop + (visualViewport?.height ?? innerHeight);
+    const top = (visualViewport?.offsetTop ?? 0) + 8;
+    const bottom = Math.max(top, top + (visualViewport?.height ?? innerHeight) - height - 16);
+    const aboveNotices = Math.max(top, Math.min(bottom, innerHeight - noticeHeight - height));
     const active = document.activeElement;
-    const warning = main.previousElementSibling;
-    const obstacles = [
-      notices, footer, document.querySelector("dialog[open]"),
-      warning?.matches(".notice[role=alert]") ? warning : null,
-      active === document.body ? null : active,
-    ].flatMap((element) => element ? [element.getBoundingClientRect()] : [])
-      .filter((box) => box.height && box.right > left && box.left < right &&
-        box.top < viewBottom && box.bottom > viewTop);
-    const gap = 8;
-    // The lowest slot starts above the window edge or above an obstacle.
-    const top = [viewBottom, ...obstacles.map((box) => box.top)]
-      .map((edge) => Math.floor(edge - gap - height))
-      .filter((y) => y >= viewTop + gap &&
-        obstacles.every((box) => y + height + gap <= box.top || y >= box.bottom + gap))
-      .reduce((lowest, y) => Math.max(lowest, y), viewTop + gap);
-    const position = `${top}px`;
-    if (status.style.top !== position) status.style.top = position;
-    statusFrame = requestAnimationFrame(placeStatus);
+    const focus = active === document.body ? undefined : active?.getBoundingClientRect();
+    const overlap = (y: number) => focus &&
+      focus.left < right && focus.right > left
+      ? Math.max(0, Math.min(y + height, focus.bottom) - Math.max(y, focus.top)) : 0;
+    // Try the window edge too when making room for notices would cover focus.
+    const y = [aboveNotices, top, bottom].reduce((best, next) => overlap(next) < overlap(best) ? next : best);
+    if (status.style.top !== `${y}px`) status.style.top = `${y}px`;
   };
+  new ResizeObserver(placeStatus).observe(status);
+  for (const event of ["focusin", "focusout", "scroll"])
+    addEventListener(event, () => queueMicrotask(placeStatus), true);
+  visualViewport?.addEventListener("resize", placeStatus);
+  visualViewport?.addEventListener("scroll", placeStatus);
   return {
     main,
     notices,
@@ -242,7 +237,6 @@ export function buildShell(
       status.ariaLive = live;
       status.textContent = message;
       clearTimeout(statusTimer);
-      cancelAnimationFrame(statusFrame);
       if (message) {
         placeStatus();
         statusTimer = setTimeout(() => (status.textContent = ""), Math.max(8000, message.length * 60));

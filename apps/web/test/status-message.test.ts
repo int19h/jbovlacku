@@ -46,6 +46,7 @@ function noFocusOverlap(page: Page) {
   return page.evaluate(() => {
     const box = document.querySelector(".status")!.getBoundingClientRect();
     const active = document.activeElement!;
+    if (active === document.body) return true;
     const control = active.getBoundingClientRect();
     return (
       box.bottom <= control.top ||
@@ -282,4 +283,87 @@ test("the inline key alert speaks in place of its copy in the status message", a
   await expect(status(page)).toHaveAttribute("aria-live", "off");
   await announce(page);
   await expect(status(page)).toHaveAttribute("aria-live", "polite");
+});
+
+const offline =
+  "This is signed and saved in this browser. It will be sent when the server is available. You can read the saved record and try to send it again from the Outbox.";
+
+for (const height of [640, 400]) {
+  test(`focus comes first with double text at ${height} px height`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: height === 640 ? 360 : 390, height });
+    await page.goto("/word/cukta");
+    await settledWord(page);
+    await page.addStyleTag({ content: "html { font-size: 200%; }" });
+    if (height === 640) {
+      await page.evaluate(() => {
+        scrollTo(0, document.body.scrollHeight);
+        const controls = document.querySelectorAll<HTMLElement>(
+          "main a[href], main button:not([disabled]), main summary",
+        );
+        [...controls]
+          .find((control) => {
+            const rect = control.getBoundingClientRect();
+            return rect.height && rect.top >= 0 && rect.bottom <= innerHeight;
+          })
+          ?.focus({ preventScroll: true });
+      });
+    } else {
+      await page.locator(".wordmark").focus();
+    }
+    await page.clock.install();
+    await announce(
+      page,
+      height === 640
+        ? offline
+        : "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+    );
+    for (let i = 0; i < (height === 640 ? 12 : 4); i++) {
+      await page.clock.runFor(32);
+      expect
+        .soft(
+          await noFocusOverlap(page),
+          await page.evaluate(() =>
+            document.activeElement?.textContent?.trim(),
+          ),
+        )
+        .toBe(true);
+      await page.keyboard.press("Tab");
+    }
+    await expect(status(page)).not.toBeEmpty();
+  });
+}
+
+test("focus comes first beside shell notices at 390×400 with normal text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await page.goto("/word/cukta");
+  await settledWord(page);
+  const notices = page.locator(".shell-notices");
+  await notices.evaluate((shell) => {
+    const line = document.createElement("section");
+    line.className = "shell-notice";
+    line.style.minHeight = "200px";
+    line.textContent = "Signing waits until your history is ready.";
+    shell.append(line);
+  });
+  await announce(
+    page,
+    offline + " The saved record stays available while the server is offline.",
+  );
+  const button = page
+    .locator("article.definition")
+    .first()
+    .getByRole("button", { name: "Endorse" });
+  const control = (await button.boundingBox())!;
+  const box = (await status(page).boundingBox())!;
+  const notice = (await notices.boundingBox())!;
+  // Leave just four pixels between the control and the message above the notices.
+  await centerAt(button, notice.y - box.height - 4 - control.height / 2);
+  await button.evaluate((node) => node.focus({ preventScroll: true }));
+  await expect.poll(() => noFocusOverlap(page)).toBe(true);
+  const placed = (await status(page).boundingBox())!;
+  expect(placed.y + placed.height).toBeLessThanOrEqual(notice.y);
 });

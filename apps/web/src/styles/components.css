@@ -315,7 +315,7 @@ main.surface-publish {
   padding: 8px 10px;
   font-size: 0.875rem;
   line-height: 1.2;
-  z-index: 10;
+  z-index: 4;
 }
 /* The page gets this height at its end, so the notices cover no entry there. */
 .shell-notices {
