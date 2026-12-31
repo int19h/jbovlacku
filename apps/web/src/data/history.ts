@@ -440,6 +440,10 @@ async function readOwnHistory(
             const status = await getIdentity(retired, { ...request, snapshot: pin.snapshot, view: pin.view });
             if (!(status.successor === null || identityId(status.successor)) || typeof status.suspended !== "boolean")
               throw new Error("The server returned invalid continuity state.");
+            if (status.compromised) {
+              await timed(store.put("meta", rejected, true));
+              break;
+            }
             if (status.suspended) {
               if (saved !== "suspended") await timed(store.put("meta", key, [...links.set(root.id, "suspended")]));
               throw new Error(suspendedLink);
