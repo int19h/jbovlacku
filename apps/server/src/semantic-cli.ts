@@ -286,9 +286,12 @@ async function main() {
   let budget: SqliteAssistanceBudgetStore | undefined;
   let assistance: AssistanceService | undefined;
   const stop = new AbortController();
-  const signal = () => stop.abort();
-  process.on("SIGINT", signal);
-  process.on("SIGTERM", signal);
+  const signal = () => {
+    stop.abort();
+    void assistance?.stopAssistance();
+  };
+  process.once("SIGINT", signal);
+  process.once("SIGTERM", signal);
   try {
     await initializeCore(
       await readFile(
