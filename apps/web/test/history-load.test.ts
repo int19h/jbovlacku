@@ -2435,7 +2435,7 @@ test("replacing a fixed notice with an equal-height notice inside one task keeps
   await assertFooterHit("/about");
 });
 
-test("Stop during initial heads keeps focus and going offline ends the next read", async ({ page }) => {
+test("going offline ends the read during initial heads", async ({ page }) => {
   await seedSelectedHistory(page, 109, 2);
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -2451,17 +2451,8 @@ test("Stop during initial heads keeps focus and going offline ends the next read
   await first;
   await page.clock.runFor(1000);
   const notice = page.getByRole("region", { name: "Signing history" });
-  const stop = notice.getByRole("button", { name: "Stop" });
-  await expect(stop).toBeVisible();
-  await stop.focus();
-  await stop.press("Enter");
-  const retry = notice.getByRole("button", { name: "Retry" });
-  await expect(retry).toBeFocused();
-  const next = heads();
-  await retry.press("Enter");
-  await next;
-  await page.clock.runFor(1000);
-  await expect(stop).toBeFocused();
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole("button")).toHaveCount(0);
   await page.evaluate(() => {
     const link = document.createElement("a");
     link.href = "/identity";

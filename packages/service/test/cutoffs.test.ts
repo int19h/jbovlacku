@@ -386,3 +386,27 @@ test("a notice that waits for a record leaves the records of its key pending, an
     assert.deepEqual(decided.cutoff_pending, named([]));
     await service.prepareEvaluationShutdown();
   }));
+
+for (const cause of ["theft", "second transfer"])
+  test(`the home server stops naming a successor after a ${cause}`, () =>
+    withService(async (open, send) => {
+      const service = open();
+      const [old, next] = [key(21), key(22)];
+      const transfer = old.sign({ kind: "identity.transfer", successor: next.identity });
+      const acceptance = next.sign({ kind: "identity.accept", transfer: transfer.envelope.id });
+      const check = async (retired: boolean, successor: string | null, compromised = false) => {
+        const state = await read(service, `/identities/${old.identity}`);
+        assert.equal(state.retired, retired);
+        assert.equal(state.successor, successor);
+        assert.equal(state.compromised, compromised);
+        assert.equal(state.suspended, false);
+      };
+      await send(service, acceptance);
+      await check(false, null);
+      await send(service, transfer);
+      await check(true, next.identity);
+      await send(service, cause === "theft" ? old.notice()
+        : old.sign({ kind: "identity.transfer", successor: key(23).identity }, null, []));
+      await check(true, null, cause === "theft");
+      await service.prepareEvaluationShutdown();
+    }));
