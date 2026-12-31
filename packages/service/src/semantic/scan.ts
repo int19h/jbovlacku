@@ -1,5 +1,5 @@
 import { SemanticError } from "./types.ts";
-import { vectorFromBytes } from "./vector.ts";
+import { storedDistance } from "./vector.ts";
 import type { ExpectedAssociation, VectorAssociation } from "./vector-store.ts";
 
 export interface SemanticHit {
@@ -87,17 +87,10 @@ export async function scanPages(
           expected.extraction_version !== row.extraction_version)
       )
         continue;
-      const vector = vectorFromBytes(row.vector, query.length);
-      let dot = 0;
-      let vv = 0;
-      for (let i = 0; i < query.length; i++) {
-        dot += query[i] * vector[i];
-        vv += vector[i] * vector[i];
-      }
       const hit = {
         event: row.event,
         word: row.word,
-        distance: Math.max(0, Math.min(2, 1 - dot / Math.sqrt(qq * vv))),
+        distance: storedDistance(row.vector, query, qq),
         position: 0,
       };
       if (!Number.isFinite(hit.distance))

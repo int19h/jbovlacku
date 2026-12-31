@@ -2,7 +2,7 @@ import {
   STATE_EXPORT_VERSION,
   stateFrames,
 } from "../../../packages/core/src/state-export.ts";
-import { parentPort, workerData } from "node:worker_threads";
+import { parentPort, threadId, workerData } from "node:worker_threads";
 import { contentHash, initializeCore } from "../../../packages/core/src/index.ts";
 import {
   EvaluationSession,
@@ -24,6 +24,8 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
   let session: EvaluationSession | undefined;
   let faulted = false;
   const encoder = new TextEncoder();
+  let memory: WebAssembly.Memory;
+  let reservedBytes = 0;
   const sendState = (id: number, allowDelta = false) => {
     const delta = allowDelta ? session!.state_delta() : "null";
     const kind = delta === "null" ? "state" : "delta";
@@ -43,9 +45,9 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
     );
   };
   try {
-    await initializeCore(workerData.wasm);
+    ({ memory } = await initializeCore(workerData.wasm));
     // A refusal is no error. Memory then grows on demand.
-    reserve_memory(RESERVED_BYTES);
+    if (reserve_memory(RESERVED_BYTES)) reservedBytes = memory.buffer.byteLength;
     port.postMessage({ id: 0 });
   } catch (error) {
     port.postMessage({ id: 0, error: String(error) });
@@ -151,6 +153,17 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
       port.postMessage({ id, error: String(error), terminal });
       // A trap can leave Rust borrows and allocations unfinished. Never reuse it.
       if (terminal) port.close();
+    } finally {
+      const bytes = memory.buffer.byteLength;
+      if (reservedBytes && bytes > reservedBytes) {
+        console.warn(JSON.stringify({
+          event: "evaluation_memory_grew",
+          worker: threadId,
+          reserved_bytes: reservedBytes,
+          bytes,
+        }));
+        reservedBytes = 0;
+      }
     }
   });
 }

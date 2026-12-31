@@ -12,4 +12,4 @@ const port = parentPort!;
 const post = port.postMessage.bind(port);
 port.postMessage = (message, transfer) =>
   post({ ...message, initialPages, pages: pages() }, transfer);
-await serveEvaluationWorker();
+await serveEvaluationWorker(workerData.forceGrowth ? () => memory.grow(1) : undefined);
