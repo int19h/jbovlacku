@@ -2345,8 +2345,6 @@ test("a slow judgment refresh explains the wait and keeps focus", async ({ page 
   await expect(status(page)).not.toContainText("Updating your judgment…");
 });
 
-
-
 test("a reviewer count press survives the end of a judgment read", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 820 });
   await createIdentity(page);

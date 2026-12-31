@@ -333,8 +333,7 @@ export function judgmentControl(
   };
   let reads = 0;
   let released = false;
-  const applyOwn = async (change: OwnChange = {}) => {
-    const { judged } = change;
+  const applyOwn = async ({ judged }: OwnChange = {}) => {
     const read = ++reads;
     if (judged?.has(target.id)) {
       outdated = true;
