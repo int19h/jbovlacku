@@ -30,11 +30,14 @@ For example, on Render a [persistent disk](https://render.com/docs/disks) is una
    Save a copy of the current [policy](#stop-writes-or-refuse-one-key) as `policy` with writes stopped and both refusal lists intact.
 2. If you have a paid meaning index, save it separately with its profile and route.
    After a loss use the saved copy.
-   On the source, use Node 24 in a writable directory on the disk where `vectors` does not exist. Repeat a failed copy under a fresh name.
+   On the source, allow space for a second copy of the index.
+   Use Node 24 in a writable directory where `vectors` does not exist.
+   Run this command to omit free pages that can contain deleted text.
+   If the command fails or stops early, discard the incomplete copy and repeat the command.
    ```sh
-   node --input-type=module -e 'import {DatabaseSync,backup} from "node:sqlite";
+   node --input-type=module -e 'import {DatabaseSync} from "node:sqlite";
    const db=new DatabaseSync(process.argv[1],{readOnly:true});
-   await backup(db,"vectors"); db.close()' "$JVC_DATA_DIR/semantic-vectors.sqlite"
+   db.prepare("VACUUM INTO ?").run("vectors"); db.close()' "$JVC_DATA_DIR/semantic-vectors.sqlite"
    ```
 3. Mount a writable disk at `/var/lib/jbovlacku` in the [container](development.md#container-package).
    Leave `JVC_ALLOW_EMPTY`, `JVC_AI_ENABLED` and `JVC_SEMANTIC_INDEXING` unset.
@@ -249,7 +252,7 @@ A restore does not bring back these things. Set them again on the new host:
 
 Give the new server another `JVC_SERVER_ID`, because old page positions of readers belong to the old name.
 Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
-The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
+The first start builds the search packages and the evaluation again. [Save and restore the meaning search index separately](#first-load-and-recovery-on-a-host-with-one-disk) to avoid paying for it again. If you must rebuild it, set [spending limits](#meaning-index-limits) first.
 The archive omits import files, and a new journal can publish a second copy of a definition.
 Keep the source archive, `journal.sqlite`, and the importer's key separately from the backup, along with each external dump at its recorded path for a SQL import (see the [importer README](../packages/importer/README.md)).
 
@@ -261,7 +264,7 @@ If the source never had a policy, use the [empty policy](#stop-writes-or-refuse-
 
 1. Stop any separate index jobs. Restart the old server without `JVC_AI_ENABLED` or `JVC_SEMANTIC_INDEXING`.
 2. Change only `writes` to `stopped` in the old [policy](#stop-writes-or-refuse-one-key). Wait for `policy_loaded` with stopped writes and both refusal counts. Let any writes already in progress finish.
-3. Make and check the [backup](#save-the-dictionary-and-restore-it). For a destination with [one disk](#first-load-and-recovery-on-a-host-with-one-disk), follow that procedure with this backup. Otherwise restore the archive on the new host with its stopped policy and copy any vectors as in steps 2 and 7 of that procedure.
+3. Make and check the [backup](#save-the-dictionary-and-restore-it). For a destination with [one disk](#first-load-and-recovery-on-a-host-with-one-disk), follow that procedure with this backup. Otherwise, restore the archive on the new host with its stopped policy. For vectors, follow steps 2 and 7 of that procedure to save and install a compact copy.
 4. Keep AI and indexing off. Restore the source values of `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT`, including any explicit view override. For [meaning search](semantic-search.md), restore `JVC_SEMANTIC_PROFILE` and any `JVC_SEMANTIC_ROUTE`. Leave unused settings unset. An empty route prevents startup.
 5. Start the new server. Check the stopped policy and both counts in the log. Compare `snapshot` and `view` from `GET /api/v1/manifest` with the restore line. For a null view expect `jve1:` with 64 zeros. Investigate differences, including any newly withheld texts, before directing readers here.
 6. Use the [policy command](#stop-writes-or-refuse-one-key) to change only `writes` to `open` on the new server. Keep both `refused_keys` and `refused_bodies`. Check `policy_loaded` again.
@@ -276,7 +279,8 @@ These are the costs for a dictionary with 89,688 records on a virtual machine wi
 | Check | 65 s | 0.35 GB | none |
 | Restore | about 6 min | 1.3 GB | 2.9 GB for the new directory |
 
-In a one-disk trial with two processors and 8 GiB of memory, the first start took 31 seconds. The directory and archive used 5.2 GB together, including 2.1 GB of vectors.
+In a one-disk trial with two processors and 8 GiB of memory, the first start took 31 seconds. The directory and archive used 3.1 GB together without the vectors.
+In a separate trial, the command in [step 2](#first-load-and-recovery-on-a-host-with-one-disk) saved all 79,993 texts in 9 seconds. The source used 2,091 MB and the compact copy used 1,711 MB.
 The meaning search index of this dictionary has about 80,000 texts. From the recorded usage of earlier runs, a full rebuild needs about 8.6 million tokens, which cost between 0.09 and 0.34 USD at the [default prices](semantic-search.md).
 A server and a restore on one host need the memory of both at the same time.
 
