@@ -433,7 +433,7 @@ async function readOwnHistory(
             if (!(status.successor === null || identityId(status.successor)) || typeof status.suspended !== "boolean")
               throw new Error("The server returned invalid continuity state.");
             if (status.suspended) {
-              await timed(store.put("meta", key, [...links.set(root.id, "suspended")]));
+              if (saved !== "suspended") await timed(store.put("meta", key, [...links.set(root.id, "suspended")]));
               throw new Error(suspendedLink);
             }
             await getEnvelope(root.id, pin.snapshot, request);
