@@ -310,7 +310,7 @@ export async function meaningPage(
       const label = category ? (retired.size === 1 ? "retired result" : "retired results") : "retired";
       const counts = retired.size ? ` (${active ? `${active} active, ` : ""}${retired.size} ${label})` : "";
       typedStatus.append(el("p", { class: "small" },
-        text(retired.size && retired.size === serverTotal ? "Only retired definitions exist: " : "Already exists: "),
+        text(retired.size && retired.size === serverTotal ? "All definitions written for this word are retired: " : "Already exists: "),
         link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
