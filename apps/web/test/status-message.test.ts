@@ -110,6 +110,7 @@ for (const [width, height] of [
     await page.goto("/word/cukta");
     await settledWord(page);
     await page.clock.install();
+    await page.clock.pauseAt(new Date());
     await page.locator(".wordmark").focus();
     await announce(page);
     for (let i = 0; i < 120; i++) {
@@ -170,6 +171,7 @@ test("the whole message stays readable at double text size on a scrolled page", 
   await page.goto("/word/cukta");
   await settledWord(page);
   await page.clock.install();
+  await page.clock.pauseAt(new Date());
   await page.addStyleTag({ content: "html { font-size: 200%; }" });
   const summary = page
     .locator("article.definition summary")
@@ -313,6 +315,7 @@ for (const height of [640, 400]) {
       await page.locator(".wordmark").focus();
     }
     await page.clock.install();
+    await page.clock.pauseAt(new Date());
     await announce(
       page,
       height === 640
