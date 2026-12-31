@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { clickPageStatus, corePath, fixture } from "./helpers.ts";
 
 const chooseBack = "Back to the server's view";
 
@@ -290,7 +290,8 @@ test("Update this page keeps the offered views on Trust", async ({ page }) => {
       }),
     );
   });
-  await page.getByRole("button", { name: "Update this page" }).click();
+  await clickPageStatus(page, "Update this page");
+  await expect(page.getByRole("region", { name: "Page status" })).toHaveCount(0);
   await expect(message).toBeVisible();
   await expect(page.getByRole("button", { name: chooseBack })).toHaveCount(1);
 });

@@ -297,7 +297,10 @@ export async function openRequest(
         view,
         async () => {
           await start();
-          if (context.live()) navigate(location.pathname, { replace: true });
+          if (context.live()) {
+            const focus = new URL(address).searchParams.get("focus_place");
+            navigate(location.pathname + (focus ? "?focus_place=" + encodeURIComponent(focus) : ""), { replace: true });
+          }
         },
         "new",
         keep,

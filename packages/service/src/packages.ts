@@ -37,11 +37,11 @@ export interface SearchEntry {
   plain_text: string;
   classification: unknown;
   body: string;
+  conversions?: import("../../search/src/index.ts").LexicalEntry["conversions"];
   search_status?: "active" | "retired" | "ineligible";
 }
 interface PackageRow extends Omit<SearchEntry, "word" | "language"> {
   spelling: string;
-  conversions?: Record<string, unknown[]>;
   /** The signing identity of the publication. For imports, the importer. */
   issuer: string;
   /** Whether the definition has notes. */
@@ -487,22 +487,19 @@ export async function buildPackages(
       if (typeof value === "string") dates[label] = value;
     const status = searchDefinitions?.[record.id];
     const allowed = publications?.[record.id]?.conversions;
-    const { word, language, ...fields } = entry;
+    if (allowed?.length)
+      entry.conversions = Object.fromEntries(
+        allowed.map((key) => [
+          key,
+          body.frame?.places.find((p: { index: number }) => p.index === places[key])
+            ?.glosses ?? [],
+        ]),
+      );
+    const { word, language, conversions, ...fields } = entry;
     const row: PackageRow = {
       ...fields,
       spelling: word.spelling,
-      ...(allowed?.length && (status === "active" || status === "retired")
-        ? {
-            conversions: Object.fromEntries(
-              allowed.map((key) => [
-                key,
-                body.frame?.places.find(
-                  (p: { index: number }) => p.index === places[key],
-                )?.glosses ?? [],
-              ]),
-            ),
-          }
-        : {}),
+      ...(conversions && (status === "active" || status === "retired") ? { conversions } : {}),
       ...(searchDefinitions && searchView
         ? {
             search_status:

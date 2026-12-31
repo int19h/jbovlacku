@@ -82,7 +82,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import { claimCounts, collectWord, wordDefinitionCounter, wordsByEvent, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { claimCounts, collectWord, conversionEvents, wordDefinitionCounter, wordsByEvent, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
 import { KeptSearches, SEARCH_HITS } from "./kept-searches.ts";
@@ -789,7 +789,7 @@ export class DictionaryService {
     );
     for (const hit of rankNearby(searches)) {
       if (result.related.length === 30) break;
-      const entry = byEvent.get(hit.preview.event)!;
+      const entry = byEvent.get(hit.preview!.event)!;
       const identity = evaluation.publications[entry.event].word;
       if (supplied.has(entry.event) || words.has(identity)) continue;
       words.add(identity);
@@ -3542,8 +3542,9 @@ export class DictionaryService {
         });
       });
     }
-    if (request.method === "POST" && path === "/search") {
-      if (url.search)
+    const draftWord = request.method === "POST" && path.startsWith("/words/");
+    if (request.method === "POST" && (path === "/search" || draftWord)) {
+      if (!draftWord && url.search)
         throw new ApiError(
           400,
           "query",
@@ -3565,7 +3566,7 @@ export class DictionaryService {
           "Search body must contain a JSON object.",
         );
       }
-      const names = [
+      const names = draftWord ? ["spelling"] : [
         "q",
         "language",
         "snapshot",
@@ -3597,7 +3598,7 @@ export class DictionaryService {
       }
     }
     if (
-      request.method !== "GET" &&
+      request.method !== "GET" && !draftWord &&
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");
@@ -3851,7 +3852,7 @@ export class DictionaryService {
         );
       const cursorHash = (snapshot: string) =>
         this.hashJson({
-          search: "patterns-v3",
+          search: "conversions-v1",
           query,
           language,
           snapshot,
@@ -3890,7 +3891,12 @@ export class DictionaryService {
           packages.searchRafsi,
           this.options.patternScanner,
           request.signal,
-          { patterns: !literal, ...(group ? { group } : {}) },
+          {
+            patterns: !literal,
+            ...(group ? { group } : {}),
+            conversions: true,
+            shortEvents: (spelling) => conversionEvents(spelling, evaluation, packages),
+          },
           packages.searchMeta,
         );
         // Rafsi follow the claim states of the served view, as on the word
@@ -3901,7 +3907,7 @@ export class DictionaryService {
           : null;
         if (rafsiByWord)
           for (const hit of ordered)
-            hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+            if (hit.preview) hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
         const countDefinitions = wordDefinitionCounter(evaluation, packages);
         // Count only the kept prefix, or just the requested page beyond it.
         const beyond = offset + size > SEARCH_HITS;

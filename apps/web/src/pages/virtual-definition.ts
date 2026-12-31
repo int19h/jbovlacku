@@ -21,7 +21,7 @@ import {
 } from "../components/localview.ts";
 
 export const retiredConversion = "The base definition is retired. Judgments on this conversion are inactive.";
-const places = { se: 2, te: 3, ve: 4, xe: 5 };
+export const places = { se: 2, te: 3, ve: 4, xe: 5 };
 
 export function conversionLinks(head: HTMLElement, base: string, body: DefinitionBody) {
   if (!body.frame) return;
@@ -35,7 +35,7 @@ export function groupPath(base: string, conversion: string, language?: string) {
   return `/conversion/${encodeURIComponent(base)}/${conversion}${query}`;
 }
 
-function recognized(spelling: string) {
+export function recognized(spelling: string) {
   return conversionSpelling("extended-v4", stripAcuteAccents(spelling));
 }
 

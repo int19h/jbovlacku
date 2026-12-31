@@ -1772,8 +1772,9 @@ Signed headers also contain arbitrary bytes. Refusing one can make descendants p
 
 ### Derived conversion indexes
 
-Lexical search indexes virtual definitions by their canonical converted spelling, converted text, and new place 1 glosses.
-Canonical converted spellings retain every ordinary non-pattern match class, including prefix, token, and subsequence matches.
+Lexical search matches the canonical converted spelling, recognized aliases and new place 1 glosses.
+A gloss can match by prefix, even a bare conversion token such as `se` in `seller`. A canonical spelling prefix needs a complete conversion token and at least one letter of the base.
+Only the server resolves aliases that depend on eligible short rafsi claims.
 Within one match class, matching stored headwords precede virtual spellings. This preference changes presentation order, not membership.
 Pagination retains every hit. Pattern search keeps its separate stored-spelling rule below.
 The [frontend specification](frontend.md#search-package-contract) defines conversion-capable package version 3 and its bounded row and manifest shapes.
