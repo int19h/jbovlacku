@@ -73,7 +73,7 @@ export default defineConfig({
     {
       name: "firefox-offline",
       testMatch:
-        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load)\.test\.ts/,
+        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load|history-others)\.test\.ts/,
       grepInvert:
         /(?:lifecycle\.test\.ts (?!one planned handover gives each failed record one turn)|reading-trust\.test\.ts (?!a complete negative acceptance scan))/,
       use: { browserName: "firefox" },
@@ -136,7 +136,7 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-polish",
-      testMatch: /(?:ux-polish-search|search-row|search-choice)\.test\.ts/,
+      testMatch: /(?:ux-polish-search|search-row|search-choice|show-more)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {

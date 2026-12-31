@@ -1,4 +1,5 @@
 import { richField } from "../../components/rich-field.ts";
+import { expandFocus } from "../../app/focus.ts";
 import { detectWord, selectGismuSpelling } from "../../model/typed-headword.ts";
 import {
   assistanceAction,
@@ -1040,6 +1041,7 @@ export async function gismuPage(
     const tbody = el("tbody");
     const rowFor = (candidate: GismuCandidate, manual: boolean) => {
       const tr = el("tr", {
+        "data-form": candidate.form,
         style:
           candidate.form === state.selected
             ? "background:var(--accent-soft)"
@@ -1129,12 +1131,17 @@ export async function gismuPage(
       more.append(
         button(
           "More candidates",
-          () => {
-            state.window = Math.min(512, state.window + 12);
+          (event) => {
+            const moveFocus = expandFocus(event.currentTarget, more, context.focus);
+            const first = state.window;
+            state.window = Math.min(512, first + 12);
             saver.touch();
-            schedule();
+            schedule(() => {
+              const row = candidatesBox.querySelectorAll("tbody tr")[first];
+              moveFocus(row?.querySelector("button, [tabindex='-1']") ?? null);
+            });
           },
-          { class: "btn btn-quiet" },
+          { class: "btn btn-quiet", disabled: timer !== undefined },
         ),
       );
     for (const line of result.diagnostics) more.append(p(line, "meta"));
@@ -1312,7 +1319,7 @@ export async function gismuPage(
     selectedCard.append(reason.wrapper);
     refreshPrimary();
   };
-  const run = () => {
+  const run = (moreOnly = false) => {
     if (!context.live()) return;
     clearTimeout(timer);
     timer = undefined;
@@ -1360,16 +1367,26 @@ export async function gismuPage(
     // The rows stay, because the author can be typing in one.
     for (const show of shares) show();
     renderCandidates();
-    renderSelected();
+    if (moreOnly && result) refreshPrimary();
+    else renderSelected();
   };
-  const schedule = () => {
+  const schedule = (afterRun?: () => void) => {
     clearTimeout(timer);
     failure = null;
     status.textContent = pendingLetters()
       ? lettersReviewMessage
       : "Calculating…";
     refreshPrimary();
-    timer = setTimeout(run, 250);
+    more.querySelector("button")?.setAttribute("disabled", "");
+    timer = setTimeout(() => {
+      const form = afterRun && document.activeElement?.closest<HTMLElement>("tr[data-form]")?.dataset.form;
+      run(Boolean(afterRun));
+      const kept = form && candidatesBox.querySelector<HTMLElement>(
+        `tr[data-form="${CSS.escape(form)}"] :is(button, [tabindex="-1"])`,
+      );
+      if (kept) context.focus(kept, { preventScroll: true });
+      afterRun?.();
+    }, 250);
   };
   let bar: HTMLElement;
   const unacknowledged = (candidate: GismuCandidate) =>

@@ -193,7 +193,6 @@ The app provides these addressable routes:
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/search?q=...&lang=en`     | Search results and filters.                                                                                                                |
 | `/word/<word-id>?lang=en`   | All definitions and rafsi claims for a word.                                                                                               |
-| `/conversion/<encoded-base-spelling>/<se-or-te-or-ve-or-xe>?lang=en` | A computed place conversion of a base word. |
 | `/virtual-definition/<virtual-id>?base=E&conversion=te&rule=place-conversion-v1` | One exact virtual target and its verifiable base descriptor. |
 | `/definition/<event-id>`    | One immutable definition revision.                                                                                                         |
 | `/rafsi/<encoded-spelling>` | Assignments and conflicts for a rafsi.                                                                                                     |
@@ -504,8 +503,11 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 
 For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
-Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
-If a history read takes more than one second, the app shows the saved count at the bottom edge without moving the page. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
+Saved unfinished history from the current key’s home read blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
+If a history read takes more than one second, the app shows progress at the bottom edge without moving the page. The saved count appears when the read reports it. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
+When this browser saves a handover or accepts a transfer during recovery, it can follow the signed link offline and while the server still shows an older snapshot. If the server knows the acceptance but lacks the transfer, inherited choices stay unknown. If the server suspends the link, the browser explains why those choices are unavailable and offers no Retry. Once the home server has both records and rejects the link, the browser drops the inherited choices even offline. The new key can still make and clear its own choices.
+After a confirmed transfer, the browser saves the earlier key's signed records page by page. It follows the transfer and its predecessors for inherited choices. A stopped read keeps its saved pages. An inherited choice stays unknown until the browser can establish it. A choice made by a newer key is available as soon as its history is complete. A signature that needs an unknown choice waits. A definition signed by the current key can be retired while the earlier history loads.
+Moving to another page or saving a newer choice keeps the earlier read in progress. The word page counts saved earlier choices in its first order. The order stays in place while the page says whether the earlier choices are still loading or were not loaded.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -661,51 +663,31 @@ Only the frame cases in the format rule produce virtuals:
 
 The canonical converted spelling must also fit the format's word limit.
 An invalid conversion has no candidate or zero-score placeholder. For a three-place frame, both `ve` and `xe` are absent.
-The reader explains the unavailable conversion and links to “Describe the base places”.
-An unspecified frame reads “This definition does not describe its places.” Missing content remains a separate availability state.
-The app never extends arity, invents a repeated-tail declaration, or guesses a literal variable's scope.
-If literal place notation remains, show “Literal place notation stays as source text.”
-
-A base word page lists conversion links under “Place conversions”. It does not add the virtual definition blocks to the base's definition list.
-Each link names the converted form and its new place 1 glosses. At most four forms appear per exact base event.
-An available conversion opens its converted word page. An unavailable item explains the missing place or frame information.
+On a signed definition page, “Place conversions” lists only the conversions that the verified frame permits.
+Each link gives the exact spelling and the glosses of the place that becomes place 1. Opening this list needs no request.
+The page leaves literal numbers unchanged and maps each converted place to its base place in “Places in detail”.
 
 #### Identity, spelling, and pages
 
-The descriptor contains the exact base event, conversion, and `place-conversion-v1` rule.
-The [format](format.md#virtual-place-conversions) defines its canonical bytes and domain-separated hash.
-Display aliases, the snapshot, and the reader's trust view never change that target ID.
-One `te vecnu` virtual therefore appears under the same ID on the `te vecnu` and `tervecnu` pages.
-Those placements share judgments, scores, reviewer counts, and permanent links. They do not merge independently stored word identities or definitions.
+An exact link uses `/virtual-definition/<virtual-id>?base=E&conversion=te&rule=place-conversion-v1`.
+The descriptor contains the signed event ID, conversion and rule. The [format](format.md#virtual-place-conversions) defines its hash.
+The browser verifies the signed base and its body hash, checks the virtual ID and computes the content locally.
+The base link opens that revision. A newer definition has a separate conversion and never replaces it here.
 
-The canonical route is `/conversion/<encoded-base-spelling>/<conversion>?lang=en`.
-For example, `/conversion/vecnu/te?lang=en` opens the converted word page with the heading `te vecnu`.
-An unstored canonical conversion uses the word lookup with its canonical word ID and `spelling=te vecnu`.
-Optional `definition`, `snapshot`, and `view` parameters pin the exact base event, snapshot, and editorial view.
-The page makes sure that a pinned base matches the spelling and language. It never substitutes another revision after failure.
-Without a base pin, it shows every eligible computable alternative for that base word in the selected language.
-A `form=tervecnu` parameter keeps the requested spelling after the same morphological analysis establishes it.
-That alias page reads `GET /words/WORD_ID` for the alias word ID and includes stored `tervecnu` definitions and its matching virtuals.
-The client supplies `spelling` on every word page read. Without `spelling`, the response contains no virtuals.
-If the snapshot has no stored definition of the word, the `word` of the response is the requested spelling.
-The server requires its NFC word object to hash to `WORD_ID`. A mismatch returns HTTP 400.
+The site score comes from the exact endpoint. For personal ranking and site reviewer details the browser requests
+the canonical word with its spelling at the same snapshot and view. It takes only the exact virtual target.
+A spelling outside automatic recognition can still have an exact page without a personal score or reviewer list.
+Ordinary word pages and signed definition pages still use plain word reads.
+The HTTP cache distinguishes spellings. The personal ranker separates plain reads from reads with spelling,
+including unfinished work, completed scores and timeouts.
 
 The word response owns the combined `layers`, `scores`, `virtuals`, and `virtual_statuses`. Clients never concatenate independently ranked layer lists.
 It applies status precedence first, with deprecated candidates after active candidates, and excludes unavailable candidates from layers.
 For active candidates, the format's [comparison across contexts](format.md#bounded-calculation) subtracts separate score intervals when their weighted context graphs differ.
 The virtual keeps its canonical converted context. A stored alias definition keeps its own word context, with no third calculation or transferred score.
 
-An exact virtual link uses `/virtual-definition/<virtual-id>?base=E&conversion=te&rule=place-conversion-v1`.
-It can also pin `snapshot` and `view`. The client recomputes the ID from the descriptor before accepting that link.
-The page fetches and authenticates the base before presenting a locally computed definition or preparing a judgment.
-A missing base keeps the exact target visible with an availability explanation. It never redirects to a different definition.
-An expired snapshot follows the ordinary expiry flow without changing the target or descriptor.
-
-A converted word page combines its ordinary native definitions, ordinary imports, and matching virtual definitions in the normal editorial layers.
-Imported definitions remain visible as full candidates. There is no automatic collapsed import group or semantic duplicate verdict.
-Morphology identifies a possible spelling relationship. It does not establish that a separately written sense has the same meaning.
-A native lujvo with its own meaning remains an ordinary definition and records no conversion relationship.
-The page links related converted spellings without copying their stored definitions into another word identity.
+The server recognizes conversion spellings on word requests with `spelling`.
+The browser shows conversions individually on the exact page only.
 
 Conversion-shaped lujvo start with `sel`, `ter`, `vel`, or `xel` under the chosen morphology profile.
 Analysis must recover the first rafsi and the complete base with its joins. Removing three letters is insufficient.
@@ -719,19 +701,16 @@ A phrase whose base is a `zei` compound counts as one base word.
 Recognition excludes a `zei` compound that contains the conversion.
 The snapshot supplies the rafsi evidence. Missing evidence and parser limits produce an unavailable analysis, not a guessed base.
 Automatic spelling recognition is separate from the core's deterministic frame transformation. An exact descriptor can still identify an experimental base with an explicit predicate frame.
-When a short rafsi names several established bases, show their evidence in separate groups and offer an explicit base choice.
-Each base event supplies its own virtual ID. A shared surface spelling never merges their judgments.
 
 #### Reviews, authorship, and base changes
 
-A virtual block says “Derived from” with the exact base revision and its source author.
-Its detail says “This definition is computed from the base. The base author did not sign the converted text.”
-For imports, source author and importer remain separately inspectable. An unknown source author stays unknown.
-The block has its own Endorse, Oppose, Clear my judgment, score, and reviewer disclosure.
-Their exact target is the virtual ID, with the descriptor required by the format. Base judgments never supply these values.
-Before a first signature or an unlock wait, retain the virtual ID and descriptor. Afterward, resume that exact target.
+“Derived from” links to the base revision. Its author and any importer appear separately from the score.
+“Base definition” explains that the author did not sign the converted text.
+The exact page is read-only. A missing or withheld body, a conflict and a failed read each have a distinct explanation.
+The page keeps the link to the signed revision and shows no computed content or score in those cases.
+A retired base stays readable. Its judgments are inactive. Both views show the calculated score and details when available.
+If the server cannot serve the view, the page shows the cause and offers “Try again”.
 
-A reader can judge an unsigned virtual because the judgment's issuer signs that opinion.
 The derived content itself acquires no signer, root allocation, automatic author judgment, or inherited support.
 Public and personal calculations apply ordinary influence, scope, continuity, and conflict rules to its explicit reviewers.
 The virtual's score context uses its canonical converted word and base language on every alias page.
@@ -749,7 +728,7 @@ Those claims establish no expertise guarantee. This order adds no numerical scor
 Without a computable virtual, an ordinary imported definition stays in the candidate list and keeps its category.
 
 A new base revision creates a new virtual target. Judgments stay with the old base revision and never move automatically.
-When a known revision exists, the old block says “A newer base revision is available” and links to it separately.
+The signed revision page shows its known revisions.
 The page retains the exact old content, score, and target. An unavailable child does not replace that content or establish a new preferred revision.
 Deprecating or retracting the base deactivates its virtual's judgments. Restoring eligibility reactivates those same judgments.
 The format's [base-state table](format.md#identity-eligibility-and-authorship) defines score status, layers, virtual eligibility, and package status for every base state.
@@ -1748,7 +1727,7 @@ A keyboard- and tap-accessible disclosure exposes the same breakdown without hov
 The word page also provides an “N reviewers” disclosure with identities, their routes, and influence units.
 The interface uses “score,” not “votes.” Display rounding changes presentation only, never ranking or the calculation profile.
 An exact nonzero score never rounds to zero. Use sufficient precision, scientific notation, or a signed small-value indicator with exact details.
-“No judgments yet” requires a known zero direct-reviewer count. A zero net score or unknown evidence does not establish that state.
+“No judgments yet” requires a known zero direct-reviewer count on an active target. A zero net score or unknown evidence does not establish that state.
 Exact details retain the underlying values. A bounded score shows an honest range or “Order unresolved.”
 An unavailable score reads “Unavailable,” never an invented zero.
 
@@ -1976,7 +1955,10 @@ The UI states that distinction before key import on a new origin.
 ## 9. Planned handover and compromise
 
 Planned handover requires the old key and a fresh new key. The app generates and backs up the new key first.
-It then retrieves current old-key heads from configured peers and shows any known conflicts.
+It then loads the old key's accepted signed records from the configured peers and shows any known conflicts.
+Handover, acceptance recovery, and an online theft notice save each page before asking for the next. Each request has its own time limit. The pages show progress and a reason with Retry if a check stops.
+Each server keeps its own saved position. An interrupted check of another server keeps its pages separate from the history used for ordinary signing. The online check asks every configured server. A peer that answered during this check and failed later leaves it incomplete, even if its snapshot expired. The page can ask for approval to proceed without a peer only when that peer gave no answer at all, and only for an ordinary handover.
+A key has complete saved history when the browser makes the key, signs its first acceptance, or completes a read from its home server. A read from another server or a read that stops at a transfer supplies evidence without advancing the heads used for ordinary signing. With “Sign from history saved in this browser only”, handover and theft reporting ask no server. The theft report page shows saved records while the history is unfinished and explains that others can be missing. The cutoff preview and signing wait for complete history.
 The preview states that transfer retires the old key and that conflicting transfers suspend automatic continuity.
 It also states that unseen concurrent old-key actions lose ordinary authority. The client searches local history and configured peers before signing lifecycle events.
 
@@ -2050,10 +2032,10 @@ It also retains known latest event references for each local signing identity.
 These references identify accepted history through predecessor links. They do not require a complete local copy of that history.
 Language search packages contain searchable dictionary data, not the complete event graph.
 The browser retrieves missing signing or handover evidence from configured peers and exposes unresolved dependencies before proceeding.
-When that history read fails at the network level, times out, or answers 502, 503 or 504, signing falls back to the history saved in this browser, provided this browser already holds at least one own event for the signing key and the parent list computed from it is not empty.
+When that history read fails at the network level, times out, or answers 502, 503 or 504, signing can fall back to the saved history if it is complete. If the failed read reported a head the browser still lacks, signing waits.
 A 502, 503 or 504 answer keeps its status when its body is larger than the browser accepts, so the fallback also applies then.
-The explicit setting “Sign from history saved in this browser only” follows the same rule: it needs an own event for the key in this browser and a parent list that is not empty. Its message also says to clear the setting and publish with a connection.
-A key with no own event in this browser does not sign in either case. The page says that publishing needs a connection the first time this key publishes in this browser, and nothing is signed.
+The explicit setting “Sign from history saved in this browser only” also requires complete saved history. If that history is incomplete, the message says to clear the setting and connect.
+A key made here can sign its first record offline. A key opened from a backup on a fresh browser waits for a complete home server read before it can sign. A same-key restore keeps the history already saved in this browser.
 A status choice signs from saved history only on a card that established control before the connection failed. A successor key also needs its saved handover proof.
 After the home server accepts a status record, the open card reads the page once more. A dialog that is open then stays, and the page does not refresh by itself. “Refresh status” reads the page and the own history again and never sends a record.
 The browser's online report is only a hint for explicit actions. Publish and “Try now” attempt delivery to eligible unfinished recipients even when the browser reports offline. Resume first saves any pending results for the record. If a save fails, Resume leaves the record stopped. On the Not delivered page, “Try now” of a record is not available while this tab works for that record. One manual action gives each unfinished group member at most one turn per recipient. A signature gives each recipient one first attempt, also for a handover, a recovery and a compromise notice. If that attempt fails, its saved outcome and its wait apply. An earlier failure can hold the recipients that still depend on it. Automatic retries wait until the browser reports a connection.
@@ -2934,9 +2916,9 @@ The implementer must demonstrate these end-to-end cases before public release:
     Refuse `se` with `minimum: 1` and explicit places 1 and 2. Permit it with `minimum: 2` without changing the minimum or which places are required.
 37. Find `te vecnu` through `buyer`, `te vecnu`, and `tervecnu` with local and remote conversion coverage. Expose absent package coverage without a query upload.
 38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified starting order without numerical author weight.
-39. Route typed forms and `existing.conversion` through the same virtual target. Judge that target independently and edit the base in its original order.
-40. Read mappings, compare ordinary and virtual candidates, judge a virtual, and edit base places with keyboard and screen-reader controls at narrow widths.
-41. Keep virtual judgments on their exact old base after a revision. Show a newer-base notice without changing the old target or copying its judgments.
+39. Open a place conversion from a signed revision and return to that same revision. Verify the base before showing its converted text.
+40. Read the converted text, place mappings, author and score at narrow widths. The conversion has no voting controls.
+41. Keep an exact conversion link on the same base after a revision. Keep plain reads and spelling-based personal scores separate.
 42. Deactivate and restore virtual judgments with base eligibility. Distinguish missing content, invalid conversion, source-author blocks, and unrelated reviewer influence.
 43. Share one virtual ID across converted spelling aliases. Keep ambiguous short-rafsi bases separate and use canonical converted score contexts.
 44. Verify conversions against their exact signed base. Reject invented virtual bodies, mismatched descriptors, and mixed-snapshot inputs.

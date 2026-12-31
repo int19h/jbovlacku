@@ -36,15 +36,14 @@ import { unlockKey } from "../data/keys.ts";
 import type { OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
-  askPeers,
-  fetchBranches,
+  readLifecycleHistory,
   cutoffPreview,
   LifecycleConflictError,
   outboxItem,
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
   type KeyBackup,
@@ -204,18 +203,16 @@ export async function compromisePage(
   });
   historyBox.append(historyTitle);
   const listBox = el("div", { class: "stack", "aria-live": "polite" });
+  const checkHistory = lifecycleProgress(context.signal, historyBox);
   historyBox.append(listBox);
   main.append(historyBox);
   const previewBox = el("section", { "aria-labelledby": "h-preview" });
   const previewTitle = el("h2", {
     id: "h-preview",
     class: "section",
-    text: "Preview",
   });
-  previewBox.append(previewTitle);
   const previewBody = el("div", { class: "stack", "aria-live": "polite" });
-  previewBox.append(previewBody);
-  main.append(previewBox);
+  previewBox.append(previewTitle, previewBody);
   const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
   main.append(actionBox);
   let history: OwnHistory | null = null;
@@ -276,7 +273,7 @@ export async function compromisePage(
       listBox.append(
         p(failure, "notice"),
         button(
-          "Try again",
+          "Retry",
           async () => {
             await load();
             focusIfBody(listBox, actionBox, keyField.input);
@@ -295,7 +292,8 @@ export async function compromisePage(
       );
       return;
     }
-    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"));
+    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"),
+      p("Other records of this key may be missing from this list.", "small"));
     const index = await localTransports(identity);
     if (generation !== loadGeneration || !context.live() || !history) return;
     const words = new Map<string, string>();
@@ -307,13 +305,15 @@ export async function compromisePage(
       if (plain) localPlain.set(id, plain);
     }
     const { order } = causalOrder(history);
-    if (!order.length)
+    if (!order.length) {
+      if (!history.complete) return;
       listBox.append(
         p(
           "This key has no known records. An empty frontier is the only choice.",
           "small",
         ),
       );
+    }
     const ul = el("ul", {
       class: "small",
       style:
@@ -393,7 +393,7 @@ export async function compromisePage(
         renderPreview();
       });
       boxes.push(input);
-      const mark = el("span", { text: "Excluded" });
+      const mark = el("span", { text: history.complete ? "Excluded" : "" });
       const subjectNode = el("bdi", { text: row.subject });
       const restNode = el("span");
       const paintName = () => {
@@ -533,8 +533,9 @@ export async function compromisePage(
     paintMarks();
   };
   const renderPreview = () => {
+    if (!history?.complete || failure) return resetPreview();
+    actionBox.before(previewBox);
     previewBody.replaceChildren();
-    if (!history || failure) return;
     const preview = cutoffPreview(history, [...safe]);
     lastPreview = preview;
     retainedCount = preview.retained.length;
@@ -554,13 +555,6 @@ export async function compromisePage(
         "small",
       ),
     );
-    if (!history.complete)
-      previewBody.append(
-        p(
-          "Missing records are not listed. A server that also lacks them keeps the notice pending, and no record of this key counts there until they arrive.",
-          "warn",
-        ),
-      );
     if (retainedCount === 0)
       previewBody.append(
         p(
@@ -572,7 +566,7 @@ export async function compromisePage(
   };
   const renderActions = () => {
     actionBox.replaceChildren();
-    if (!history || failure) return;
+    if (!history?.complete || failure) return;
     const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
       if (noticeApproval.frozen()) return;
       apply(value);
@@ -608,8 +602,6 @@ export async function compromisePage(
     });
     signButton = sign;
     sign.disabled = !(noticeApproval.holds(noticeFacts()) && noticeApproval.idle());
-    if (!history.complete)
-      sign.title = MISSING_HISTORY;
     actionBox.append(
       approvals,
       el(
@@ -620,31 +612,16 @@ export async function compromisePage(
       ),
     );
   };
-  const gather = async (identity: string) => {
+  const gather = (identity: string) => checkHistory(async (signal, progress) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const current = await app.own.load(identity, {
-      offline,
-      probe: identity !== app.session.identity,
-      signal: context.signal,
-    });
-    if (!current.complete)
-      throw new Error(
-        MISSING_HISTORY,
-      );
-    if (!offline) {
-      const knowledge = await askPeers(peers, identity, null, context.signal);
-      for (const peer of knowledge)
-        if (
-          peer.outcome !== "complete" ||
-          !peer.complete ||
-          peer.unverified.length
-        )
-          throw new Error(
-            `${peer.peer.label}: ${peer.status}. A compromise notice needs a complete scan of every configured peer.`,
-          );
-      await fetchBranches(app.store, current, knowledge, context.signal);
-    }
+    const { history: current, knowledge, stopped } = await readLifecycleHistory(
+      app.store, identity, offline ? [] : peers, !offline, signal, progress,
+    );
+    const failed = stopped ?? knowledge.find((peer) => peer.outcome !== "complete");
+    if (failed)
+      throw new Error(`${failed.peer.label}: ${failed.status}. A compromise notice needs a complete scan of every configured peer.`);
+    if (!current.complete && !offline) throw new Error(MISSING_HISTORY);
     const heads = current.storedHeads;
     return {
       history: current,
@@ -658,11 +635,11 @@ export async function compromisePage(
         frontier: current.frontier,
       }),
     };
-  };
+  });
   const resetPreview = () => {
     lastPreview = null;
     retainedCount = 0;
-    previewTitle.textContent = "Preview";
+    previewBox.remove();
     previewBody.replaceChildren();
     actionBox.replaceChildren();
   };
@@ -675,7 +652,6 @@ export async function compromisePage(
     approveEmpty = false;
     noticeApproval.cancel();
     historyTitle.hidden = true;
-    previewBox.hidden = true;
     actionBox.hidden = true;
     signButton = null;
     resetPreview();
@@ -698,7 +674,6 @@ export async function compromisePage(
     }
     formClosed = false;
     historyTitle.hidden = false;
-    previewBox.hidden = false;
     actionBox.hidden = false;
     if (indexedFor !== identity) {
       transportIndex = null;
@@ -906,6 +881,7 @@ export async function compromisePage(
         return;
       }
       const same =
+        fresh.history.complete &&
         fresh.digest === copy.digest &&
         [...fresh.heads].sort().join(" ") === copy.heads.join(" ") &&
         keyField.input.value === copy.identity &&

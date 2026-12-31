@@ -45,8 +45,11 @@ test("a failed local write never reports a saved group and sends nothing", async
       return new Response("{}");
     };
     const store = {
-      get: async (name: string) =>
-        name === "heads" ? [envelope.id] : undefined,
+      get: async (name: string, key: string) => {
+        if (name === "heads") return [envelope.id];
+        if (name === "keys" && key === `own-load:${created.backup.identity}`)
+          return { complete: true };
+      },
       list: async (name: string) =>
         name === "ownhistory" ? [{ ...envelope, ownCheck: { version: 1, valid: true } }] : [],
       saveOwnLoad: async () => ({}),
@@ -309,7 +312,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         let pages = 0;
         let eventReads = 0;
         const store = new LocalStore(scenario.name);
-        if (scenario.remembered) await store.recordBranch(identity, [parent, heads[64]]);
+        if (scenario.remembered) await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [parent, heads[64]]);
         window.fetch = async (url, options) => {
           const path = String(url);
           if (!path.includes("/api/v1/"))
@@ -322,6 +325,10 @@ test("own-history pagination rejects loops and malformed pages while preserving 
             const nextPage = scenario.pages[pages++] ?? scenario.pages.at(-1);
             return new Response(JSON.stringify(nextPage));
           }
+          if (path.includes("/activity?")) {
+            const envelopes = [parent, heads[0], heads[1]].sort((a, b) => a.id.localeCompare(b.id));
+            return Response.json({ snapshot, identity, history: "accepted", envelopes, next: null });
+          }
           eventReads++;
           const id = decodeURIComponent(
             path.split("/events/")[1].split("?")[0],
@@ -331,7 +338,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         try {
           results.push({
             name: scenario.name,
-            frontier: (await loadOwnHistory(store, identity, { probe: true })).frontier,
+            frontier: (await loadOwnHistory(store, identity)).frontier,
             pages,
             eventReads,
           });
@@ -657,6 +664,7 @@ test("a history read that meets another one reports the stored heads as they are
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const { seedOwn } = await import(String("/test/seed-own.ts"));
     const record = core.createEvent(
       crypto.getRandomValues(new Uint8Array(32)),
       [],
@@ -668,7 +676,7 @@ test("a history read that meets another one reports the stored heads as they are
     const snapshot = "sha256:" + "a".repeat(64);
     const oldFetch = window.fetch;
     window.fetch = async (input, options) =>
-      String(input).includes("/api/v1/")
+      String(input).includes("/own-history-test/identity-heads/")
         ? Response.json({ snapshot, identity, heads: [record.id], next: null })
         : oldFetch(input, options);
     const store = new LocalStore();
@@ -679,11 +687,10 @@ test("a history read that meets another one reports the stored heads as they are
     const list = store.list.bind(store);
     let saved: Promise<string[]> | undefined;
     store.list = async (name: string) => {
-      await (saved ??= other.restoreServerOwn(identity, [record]));
+      await (saved ??= seedOwn(other, identity, [record]));
       return list(name);
     };
     const history = await loadOwnHistory(store, identity, {
-      accepted: true,
       peer: { id: "isolated", base: "/own-history-test", label: "test peer" },
     });
     return {

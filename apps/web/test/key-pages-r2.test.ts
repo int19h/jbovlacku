@@ -308,7 +308,7 @@ test("show record names the word and the rafsi it just read", async ({
   await measure(page, 2);
 });
 
-test("a failed first read offers try again on the notice page", async ({
+test("a failed first read offers Retry on the notice page", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -318,7 +318,7 @@ test("a failed first read offers try again on the notice page", async ({
     `/identity/compromise?key=${encodeURIComponent(identity.identity)}`,
   );
   await expect(page.getByText("Could not check the history.")).toBeVisible();
-  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  const retry = page.locator("main").getByRole("button", { name: "Retry", exact: true });
   await expect(retry).toBeVisible();
   const url = page.url();
   await page.unroute("**/api/v1/identity-heads/**");
@@ -330,7 +330,7 @@ test("a failed first read offers try again on the notice page", async ({
   await expect(retry).toHaveCount(0);
 });
 
-test("a failed first read offers try again and keeps the new key", async ({
+test("a failed first read offers Retry and keeps the new key", async ({
   page,
 }) => {
   test.setTimeout(180000);
@@ -338,7 +338,7 @@ test("a failed first read offers try again and keeps the new key", async ({
   await failHeads(page);
   await page.getByRole("link", { name: "Start", exact: true }).click();
   await expect(page.getByText("Could not check the history.")).toBeVisible();
-  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  const retry = page.locator("main").getByRole("button", { name: "Retry", exact: true });
   await expect(retry).toBeVisible();
   await createSuccessor(page);
   await expect(

@@ -335,6 +335,8 @@ export interface UncountedRecords {
   rafsi: string[];
 }
 export interface WordResponse {
+  withSpelling?: boolean;
+  virtuals?: { id: string }[];
   status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
   view: string;

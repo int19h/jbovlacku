@@ -11,6 +11,7 @@ import {
   trustRows,
   trustSubjects,
   OwnHistoryInterrupted,
+  type HistoryOptions,
   type OwnHistory,
   type OwnRegisters,
   type TrustRow,
@@ -18,7 +19,8 @@ import {
 import { getIdentity, getManifest } from "../data/api.ts";
 import { describe } from "../lib/dom.ts";
 
-export type OwnProgress = { saved?: number; cause?: string };
+export type OwnProgress = { saved?: number; cause?: string; earlier?: boolean };
+const historyBlocked = (status: OwnProgress | null) => !status?.earlier && status?.saved !== undefined;
 
 /** The reader's public trust choices, one row for each person and scope. */
 export interface TrustView {
@@ -45,6 +47,8 @@ export interface OwnChange {
   restated?: ReadonlySet<string>;
 }
 interface OwnRead {
+  controller: AbortController;
+  finished: Promise<OwnHistory | null>;
   history: Promise<OwnHistory | null>;
   registers?: Promise<OwnRegisters | null>;
   /** The server did not confirm the whole history, so the next page reads again. */
@@ -57,12 +61,13 @@ interface OwnRead {
  */
 export class OwnState {
   private cache: OwnRead | null = null;
+  private ancestor: { transfer: string; controller: AbortController; result: Promise<OwnHistory> } | null = null;
   private listeners = new Set<(change: OwnChange) => void>();
   constructor(
     private store: LocalStore,
     private session: Session,
     private offline: () => boolean,
-    private progress?: (status: OwnProgress | null) => void,
+    private progress?: (status: OwnProgress | null, previous: OwnProgress | null) => void,
   ) {
     store.onOwnBranchSaved = (identity) => {
       if (identity === session.identity) this.invalidate();
@@ -71,11 +76,7 @@ export class OwnState {
     session.subscribe(() => {
       if (session.identity === identity) return;
       identity = session.identity;
-      this.reads = new Set();
-      this.loading = null;
-      this.loadStatus = null;
-      this.progress?.(null);
-      this.invalidate();
+      this.reset();
     });
   }
   subscribe(listener: (change: OwnChange) => void) {
@@ -83,16 +84,14 @@ export class OwnState {
     return () => this.listeners.delete(listener);
   }
   /** Returns the authenticated history, or null when it cannot be read. */
-  history(): Promise<OwnHistory | null> {
-    return this.current((read) => read.history);
+  history(earlier: boolean): Promise<OwnHistory | null> {
+    return this.current((read) => earlier ? read.finished : read.history);
   }
   /** Returns the judgments, or null when no history can be read. */
   registers(): Promise<OwnRegisters | null> {
-    return this.current((read) => {
-      return (read.registers ??= read.history.then(
-        (history) => history && deriveRegisters(history),
-      ));
-    });
+    return this.current((read) => read.registers ??= read.history.then(
+      (history) => history && deriveRegisters(history),
+    ));
   }
   /**
    * Returns the public trust choices, or null when no history can be read.
@@ -118,86 +117,123 @@ export class OwnState {
     result: (read: OwnRead) => Promise<T | null>,
   ): Promise<T | null> {
     const identity = this.session.identity;
-    if (!identity || !this.session.storageAvailable || this.loadStatus?.saved !== undefined) return null;
+    if (!identity || !this.session.storageAvailable || (!this.cache && historyBlocked(this.loadStatus))) return null;
     const read = this.cache ??= this.read(identity);
+    const history = read.history;
     const value = await result(read);
     if (identity !== this.session.identity) return null;
-    return read === this.cache ? value : this.current(result);
+    return read === this.cache && history === read.history ? value : this.current(result);
   }
   private read(identity: string, offline = this.offline()): OwnRead {
-    const load = (offline: boolean) =>
-      this.load(identity, { offline, registers: true }, read);
-    const read: OwnRead = {
-      history: Promise.resolve().then(() => load(offline)).then(
-        (history) => {
-          read.onePage = !offline && !history.complete;
-          return history;
-        },
-        (error) => {
-          read.onePage = true;
-          return offline || error instanceof OwnHistoryInterrupted ? null : load(true).catch(() => null);
-        },
-      ),
-      onePage: false,
+    let resolve!: (history: OwnHistory | null) => void;
+    const first = new Promise<OwnHistory | null>((done) => { resolve = done; });
+    const controller = new AbortController();
+    const read: OwnRead = { controller, history: first, finished: first, onePage: false };
+    const publish = (history: OwnHistory | null) => {
+      const previous = read.history;
+      read.history = Promise.resolve(history);
+      read.registers = undefined;
+      resolve(history);
+      if (this.cache === read && previous !== first)
+        this.invalidate({}, read);
     };
+    const load = (offline: boolean) =>
+      this.load(identity, { offline, registers: true, signal: controller.signal, prefix: publish }, read);
+    read.finished = Promise.resolve().then(() => load(offline)).then(
+      (history) => {
+        read.onePage = !offline && !history.complete;
+        return history;
+      },
+      (error) => {
+        read.onePage = true;
+        return offline || controller.signal.aborted || error instanceof OwnHistoryInterrupted ? null : load(true).catch(() => null);
+      },
+    ).then((history) => {
+      publish(history);
+      return history;
+    });
     return read;
   }
-  private reads = new Set<Promise<OwnHistory>>();
-  private loadStatus: OwnProgress | null = null;
-  private loaded = 0;
-  private loading: { registers?: boolean; result: Promise<OwnHistory> } | null = null;
-  private showProgress(status: OwnProgress | null, owner?: OwnRead) {
-    const wasBlocked = this.loadStatus?.saved !== undefined;
-    this.loadStatus = status;
-    this.progress?.(status);
-    if (wasBlocked !== (status?.saved !== undefined)) this.invalidate({}, owner);
+  private reads = new Map<AbortController, OwnProgress>();
+  loadStatus: OwnProgress | null = null;
+  private stopAncestor() {
+    this.ancestor?.controller.abort();
+    this.ancestor = null;
   }
-  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }, owner?: OwnRead) {
-    const current = identity === this.session.identity;
-    const reads = this.reads;
-    const visible = () => current && reads === this.reads;
-    const share = current && !options.offline && !options.signal;
-    const loading = this.loading;
-    if (share && loading && (loading.registers || !options.registers)) return loading.result;
-    const loaded = this.loaded;
-    const result = loadOwnHistory(this.store, identity, {
-      ...options,
-      progress: (saved) => {
-        if (!visible()) return;
-        if (share) this.loading = { registers: options.registers, result };
-        this.showProgress({ saved }, owner);
-      },
-    }).then((history) => {
-      if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
-        this.loaded++;
-        this.showProgress(null, owner);
-      } else if (visible() && history.pending && this.offline() && !reads.size)
-        this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });
-      return history;
-    }, (error) => {
-      reads.delete(result);
-      if (visible() && !options.offline && !reads.size && (this.loadStatus || loaded === this.loaded))
-        this.showProgress({
-          saved: this.loadStatus?.saved,
-          cause: options.signal?.aborted ? "You left before the read finished."
-            : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space."
-            : describe(error),
-        });
-      throw error;
-    }).finally(() => {
-      reads.delete(result);
-      if (this.loading?.result === result) this.loading = null;
+  private follow(identity: string, transfer: string) {
+    if (this.ancestor?.transfer === transfer) return this.ancestor.result;
+    this.stopAncestor();
+    const controller = new AbortController();
+    const progress = (saved: number) => {
+      if (this.ancestor?.result !== result) return;
+      this.showProgress({ saved, earlier: true }, this.cache ?? undefined);
+    };
+    const result = loadOwnHistory(this.store, identity, { transfer, signal: controller.signal, progress });
+    void result.catch(() => {
+      if (this.ancestor?.result === result) this.ancestor = null;
     });
-    if (current && !options.offline) {
-      if (!reads.size && (!this.loadStatus || this.loadStatus.cause)) this.progress?.({});
-      reads.add(result);
-    }
+    this.ancestor = { transfer, controller, result };
+    progress(0);
     return result;
+  }
+  private showProgress(status: OwnProgress | null, owner?: OwnRead) {
+    const previous = this.loadStatus;
+    this.loadStatus = status;
+    this.progress?.(status, previous);
+    if (historyBlocked(previous) !== historyBlocked(status)) this.invalidate({}, owner);
+    else if (status?.earlier && !previous?.earlier && this.cache) this.invalidate({}, this.cache);
+  }
+  async load(identity: string, options: HistoryOptions, owner?: OwnRead) {
+    if (identity !== this.session.identity) return loadOwnHistory(this.store, identity, options);
+    const controller = owner?.controller ?? new AbortController();
+    const signal = options.signal && !owner ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    const visible = () => (!owner || this.cache === owner) &&
+      (options.offline ? identity === this.session.identity : this.reads.has(controller));
+    const progress = (saved?: number) => {
+      const status = { saved };
+      this.reads.set(controller, status);
+      if (!this.ancestor) this.showProgress(status, owner);
+    };
+    if (!options.offline) progress();
+    let end: OwnProgress | null = null;
+    try {
+      const history = await loadOwnHistory(this.store, identity, {
+        ...options, signal,
+        follow: options.registers && !options.offline ? (key, transfer) => this.follow(key, transfer) : undefined,
+        progress: (saved) => { if (visible()) progress(saved); },
+      });
+      if (history.earlier)
+        end = { cause: history.earlier, saved: this.loadStatus?.earlier ? this.loadStatus.saved : undefined, earlier: true };
+      else if (history.pending && this.offline())
+        end = { saved: history.events.size, cause: "Connect to finish loading your history." };
+      else if (options.offline && !history.currentComplete) end = this.loadStatus;
+      return history;
+    } catch (error) {
+      end = { saved: this.reads.get(controller)?.saved,
+        cause: signal.aborted ? "You left before the read finished."
+          : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space." : describe(error) };
+      throw error;
+    } finally {
+      const current = visible();
+      this.reads.delete(controller);
+      if (current && !this.reads.size) this.stopAncestor();
+      if (current && !this.ancestor)
+        this.showProgress(this.reads.values().next().value ?? end, owner);
+    }
+  }
+  reset() {
+    for (const controller of this.reads.keys()) controller.abort();
+    this.reads.clear();
+    this.stopAncestor();
+    this.showProgress(null);
+    this.invalidate();
   }
   retry() {
     const identity = this.session.identity;
     if (!identity) return;
-    this.cache = this.read(identity, false);
+    this.cache?.controller.abort();
+    this.stopAncestor();
+    this.cache = this.read(identity);
     for (const listener of this.listeners) notifyListener(listener, {});
   }
   /**
@@ -255,7 +291,11 @@ export class OwnState {
   }
   /** Reads the history again, for a change of the saved records. */
   invalidate(change: OwnChange = {}, keep?: OwnRead) {
-    if (this.cache !== keep) this.cache = null;
+    if (this.cache !== keep) {
+      const identity = this.cache && this.reads.delete(this.cache.controller) ? this.session.identity : null;
+      this.cache?.controller.abort();
+      this.cache = identity ? this.read(identity) : null;
+    }
     for (const listener of [...this.listeners])
       notifyListener(listener, change);
   }
