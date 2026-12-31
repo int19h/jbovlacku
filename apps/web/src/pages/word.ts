@@ -88,9 +88,11 @@ import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
 import { conversionFailure, conversionRows, derive, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { redraw, watchPresses } from "../lib/redraw.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
   const { main } = context;
+  watchPresses();
   main.className = "surface-word";
   const base = route.segments[1] ?? "";
   const prefix = route.segments[0] === "conversion" ? route.segments[2] : null;
@@ -692,7 +694,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           const label = anchor.querySelector("bdi");
           // A chosen label, such as "you", stays. Only the short fallback moves.
           if (label && label.textContent === fallback)
-            label.textContent = known;
+            redraw(label, [document.createTextNode(known)]);
         }
       },
       () => {},

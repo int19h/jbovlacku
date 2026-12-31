@@ -1,5 +1,6 @@
 import { statusFixtures } from "./status-fixture.ts";
 import { test, expect, type Page, type Request } from "@playwright/test";
+import type { WordResponse } from "../src/model/types.ts";
 import {
   acceptFirstSignature,
   corePath,
@@ -2573,9 +2574,13 @@ test("an omitted site ranking stays visible and the next visit asks again", asyn
   await expect(notice.first()).toBeVisible();
   await expect(page.locator(".judgment .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByText("No judgments yet.")).toHaveCount(0);
+  await settledWord(page);
   const links = page.locator("article.definition .byline a[href^='/definition/']");
-  await expect(links).toHaveCount(4);
   const order = await links.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href")));
+  const { cukta1, cukta2, cukta3, cuktaRev } = fixture().definitions;
+  expect(order).toEqual(expect.arrayContaining(
+    [cukta1, cukta2, cukta3, cuktaRev].map((id) => `/definition/${encodeURIComponent(id)}`),
+  ));
   expect(order).toEqual([...order].sort());
   await expect(page.locator(".no-rank")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("word.png") });
@@ -2748,13 +2753,26 @@ for (const omitted of [false, true]) {
 }
 
 test("exact conversion keeps ordinary reads unchanged", async ({ page }) => {
+  const words: WordResponse[] = [];
+  await page.route("**/api/v1/words/**", async (route) => {
+    const response = await route.fetch();
+    words.push(await response.json());
+    await route.fulfill({ response });
+  });
   for (const path of ["/word/cukta?lang=en", "/definition/" + fixture().definitions.cukta1]) {
     const counts = countReads(page);
     await page.goto(path);
-    if (path.startsWith("/word")) await settledWord(page);
+    const wordPage = path.startsWith("/word");
+    if (wordPage) await settledWord(page);
     await expect(page.locator("article.definition").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
-    expect(counts).toEqual({ word: 1, event: 5, body: 5 });
+    // The word page reads each claim. The definition page reads its first
+    // header and body before it reads the definitions at the word snapshot.
+    const word = words.pop()!;
+    const records = word.definitions.length + (wordPage
+      ? word.assignments.reduce((total, pair) => total + pair.claims.length, 0)
+      : 1);
+    expect(counts).toEqual({ word: 1, event: records, body: records });
   }
 });
 

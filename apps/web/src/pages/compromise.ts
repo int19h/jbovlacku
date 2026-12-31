@@ -33,7 +33,7 @@ import {
 import type { App } from "../app/context.ts";
 import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
-import type { OwnHistory } from "../data/history.ts";
+import { requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
   readLifecycleHistory,
@@ -918,6 +918,7 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
+      requireSigningRoom(fresh.history);
       await app.store.requireOwnRevision(copy.identity, fresh.history.revision);
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
         if (context.live() && noticeApproval.owns(attempt)) {
