@@ -1,4 +1,5 @@
 /** Your key: the local identity, backup test, lock state, and key lifecycle entry points. */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -218,7 +219,7 @@ export async function identityPage(
             }
             rerender();
           },
-          { class: "btn btn-primary" },
+          { ...onePress, class: "btn btn-primary" },
         ),
       );
     else resume.append(text("Unlock below to continue."));
@@ -449,6 +450,7 @@ export async function identityPage(
       });
       pass.wrapper.style.flex = "1 1 200px";
       const submit = el("button", {
+        ...onePress,
         type: "submit",
         class: "btn",
         text: "Unlock",
@@ -737,6 +739,7 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
     { class: "btn btn-quiet" },
   );
   const submit = el("button", {
+    ...onePress,
     type: "submit",
     class: "btn btn-primary",
     text: "Create a key",
@@ -862,6 +865,7 @@ function importBackupForm(
     { class: "btn btn-quiet" },
   );
   const submit = el("button", {
+    ...onePress,
     type: "submit",
     class: "btn",
     text: "Open backup locally",

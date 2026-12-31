@@ -1,4 +1,5 @@
 /** The trust panel on a public identity page, and the public-decision preview. */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -93,6 +94,7 @@ export function confirmPublicTrust(
   return new Promise((resolve) => {
     const opener = document.activeElement as HTMLElement | null;
     const dialog = el("dialog", {
+      ...onePress,
       class: "sheet",
       "aria-labelledby": "trust-preview-title",
     });
@@ -290,7 +292,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     input.addEventListener("input", updateScope);
   updateScope();
   panel.append(scopeLine, scopeForm);
-  const actions = el("div", { class: "actions", style: "margin-top:14px" });
+  const actions = el("div", { ...onePress, class: "actions", style: "margin-top:14px" });
   const go = button(
     mode === "trust" ? "Trust" : "Ignore",
     async () => {
