@@ -807,13 +807,13 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
       focus.dispose();
       rerender();
     } catch (error) {
-      showKeyError(app, createError, error);
       submit.disabled = false;
       if (session.identity !== identityBefore) {
         focus.dispose();
         rerender();
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
+      showKeyError(app, createError, error);
     }
   });
   main.append(form);
@@ -907,7 +907,6 @@ function importBackupForm(
       focus.dispose();
       rerender();
     } catch (error) {
-      showKeyError(app, importError, error);
       submit.disabled = false;
       // A rerender is only for a changed selected identity. Otherwise the
       // form, its alert and focus stay where the user left them.
@@ -916,6 +915,7 @@ function importBackupForm(
         rerender();
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
+      showKeyError(app, importError, error);
     }
   });
   void mode;
