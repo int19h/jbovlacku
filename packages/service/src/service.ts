@@ -3575,7 +3575,6 @@ export class DictionaryService {
         "after",
         "retired",
         "literal",
-        "stored",
         "group",
       ];
       if (!fields || typeof fields !== "object" || Array.isArray(fields))
@@ -3843,9 +3842,6 @@ export class DictionaryService {
       const literalFlag = url.searchParams.get("literal");
       if (literalFlag !== null && literalFlag !== "1")
         throw new ApiError(400, "literal", "literal must be 1 when present.");
-      const stored = url.searchParams.has("stored");
-      if (stored && url.searchParams.get("stored") !== "1")
-        throw new ApiError(400, "stored", "stored must be 1 when present.");
       const literal = literalFlag === "1";
       const group = url.searchParams.get("group");
       if (group !== null && group !== "lojban" && group !== "definitions")
@@ -3856,14 +3852,13 @@ export class DictionaryService {
         );
       const cursorHash = (snapshot: string) =>
         this.hashJson({
-          search: "patterns-v3",
+          search: "conversions-v1",
           query,
           language,
           snapshot,
           view,
           retired: includeRetired,
           literal,
-          stored,
           group,
         }).slice(7);
       const size = this.limit(url, 100);
@@ -3899,7 +3894,7 @@ export class DictionaryService {
           {
             patterns: !literal,
             ...(group ? { group } : {}),
-            conversions: !stored,
+            conversions: true,
             shortEvents: (spelling) => conversionEvents(spelling, evaluation, packages),
           },
           packages.searchMeta,

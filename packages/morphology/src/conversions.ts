@@ -82,6 +82,9 @@ export function conversionSpelling(
       return null;
     const trimmed = trimWord(spelling);
     if (!trimmed) return null;
+    // A single word of plain letters can only start with a conversion rafsi.
+    // Leave punctuation, accents and phrases to the full parser.
+    if (/^[a-z]+$/i.test(trimmed) && !/^(sel|ter|vel|xel)/i.test(trimmed)) return null;
 
     const phraseMatch = /^([^\t\n\r ]+)[\t\n\r ]+([\s\S]+)$/.exec(trimmed);
     if (phraseMatch !== null) {

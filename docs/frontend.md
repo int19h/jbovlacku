@@ -537,7 +537,7 @@ At equal match rank, an active definition comes before every other one. Event ID
 If the word has several definitions, a separate line links the count to its word page from the first draw.
 Online, each result carries the count from its search snapshot. It is the same as All on the word page, including place conversions, other languages, retired definitions, and definitions that did not match.
 A failed word read leaves the count in place. The local count names the definitions in the download. Local rows make no ranking request and have no “See first” link.
-An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
+A derived row makes no word request and leaves ranking and judgments to the word page. An online row with a signed preview and a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
 If another definition is alone in the first layer, “See first” links to it on the count line. For a conversion it opens the exact conversion of the base revision. A tie or unavailable order gives no link.
 The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
@@ -758,7 +758,7 @@ A short rafsi such as `kla` in `selkla` requires an eligible claim. Only the ser
 Pattern, rafsi and builder searches use stored rows only.
 
 Each group shows a word once. The usual match classes apply, with stored rows first within a class.
-A derived row names the base and links to its converted page with the exact spelling of the winning base.
+A derived row names the base. It opens the same word and language as a written match for that spelling. Both show the full online count. A download counts only definitions written for that spelling.
 The `derived` field carries the signed base event ID `base`, `base_word`, `conversion` and `status`. The converted word has no signed preview or stored definition IDs of its own.
 The word page supplies the definitions and their joint ranking. Search does not rank the base again.
 Known-word ordering uses complete converted spellings and established aliases only when their candidates pass the selected view's ordering filters.
@@ -783,8 +783,8 @@ Index jobs bound work and expose coverage for eligible stored and virtual target
 
 #### Editing and accessibility
 
-Typed headwords and `existing.conversion` use the same core resolver. An offer reads “Use te vecnu” for either supported spelling.
-It opens the converted word page and preserves the current draft. It creates no publication or automatic judgment.
+The wizard checks typed headwords with the word page’s resolver. An offer reads “Use te vecnu” for either supported spelling.
+It opens the exact conversion of the chosen revision and preserves the current draft. It creates no publication or automatic judgment.
 “Edit base places” starts a native revision of the exact base in its original place order and opens its relevant descriptions and glosses.
 For `te vecnu`, the editor focuses base place 3 and says “You are editing vecnu. Its place 3 supplies te vecnu.”
 The preview states that publication creates a new virtual target and retains old judgments on the old target.
@@ -2209,13 +2209,12 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records: envelope, body, and body status, bounded by count and bytes.                                                                                                                                      |
 
 The `POST /search` body requires string fields `q` and `language`.
-Optional fields are `snapshot`, `view`, `after`, `retired`, `literal`, `stored`, `group`, and `limit`.
+Optional fields are `snapshot`, `view`, `after`, `retired`, `literal`, `group`, and `limit`.
 The string fields use the same values as GET. `limit` accepts a positive integer or its decimal string.
 Unknown fields and query parameters on a POST search return HTTP 400.
 Both search methods apply the same bounds, cursor rules, and result selection. Draft text stays in the POST body.
 Both methods accept the pattern syntax in section 4 by default.
 With `literal=1`, they search the query literally instead. Any other `literal` value returns HTTP 400.
-With `stored=1`, both methods exclude conversions before paging. Other values return HTTP 400.
 The meaning wizard sets `literal` to `"1"` and includes conversions in its consented POST search. Ordinary word searches keep pattern mode.
 Optional `group` selects `lojban` or `definitions` before matching and pagination. Other values return HTTP 400.
 Without it, the earlier combined lexical order remains available. Signed records do not change.
@@ -2553,12 +2552,13 @@ SearchResponse = {
   snapshot: ID, view: event-ID, query: string, language: string,
   segmentation?: "complete" | "limited", all_lojban?: boolean,
   hits: [{word: WordObject, word_id: word-ID, match: match-kind,
-          definitions: [candidate-ID], definition_count: integer, preview?: SearchPreview}],
-  virtuals: [VirtualReference],
-  virtual_statuses: [VirtualStatus], next: cursor | null
+          definitions: [event-ID], definition_count: integer, preview?: SearchPreview,
+          derived?: {base: event-ID, base_word: WordObject, conversion: "se" | "te" | "ve" | "xe",
+                     status: "active" | "retired"}}],
+  next: cursor | null
 }
 SearchPreview = {
-  event: candidate-ID, word_kind: string, plain_text: string,
+  event: event-ID, word_kind: string, plain_text: string,
   status: string, rafsi?: [string] (≤ 16, each ≤ 64 units),
   selmaho?: [string] (≤ 8, each ≤ 32 units),
   issuer?: identity-ID, notes?: boolean,
@@ -2637,11 +2637,10 @@ A client authenticates each envelope and body through the shared core as it stor
 
 A candidate ID is a signed definition event ID or a `jvv1:` virtual ID. Word layers contain those candidate IDs only.
 Every returned virtual target has one `VirtualReference` in the same response. References sort by virtual ID without duplicates.
-In `VirtualReference`, `word` and `base_word` are both null only if the snapshot has no body for the base. In a search response they are never null, because a search hit comes from a body.
+In `VirtualReference`, `word` and `base_word` are both null only if the snapshot has no body for the base.
 Virtual statuses refer to their real base status. They never fabricate a publication-status event for the virtual.
 `statuses` contains signed publications only. `virtual_statuses` contains one entry for each returned virtual target.
-The search response's `virtuals` array describes every virtual ID in its hits. A display alias does not replace its canonical score word.
-Its `virtual_statuses` supplies each virtual preview's base-derived state under the format's base-state table, including retired hits.
+A derived lexical hit has an empty `definitions` array and no `preview`. Its `derived` field identifies the base and its status. The word page reads the virtual targets.
 `eligible` permits active ranking. `inactive` identifies readable content from a known deprecated base. `unavailable` supplies no ranked or ordinary search candidate.
 The table's unavailable score status returns no numerical `Score`. Direct lookups use null, and word responses use `unavailable_scores`.
 For import-derived virtuals, ordinary word responses include selected bases only, even without an exact base-event pin.
@@ -2939,7 +2938,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 37. Find `te vecnu` through `buyer`, `te vecnu`, and `tervecnu` with local and remote conversion coverage. Expose absent package coverage without a query upload.
 38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified starting order without numerical author weight.
 39. Open a place conversion from a signed revision and return to that same revision. Verify the base before showing its converted text.
-40. Read the converted text, place mappings, author and score at narrow widths. The conversion has no voting controls.
+40. Read the converted text, place mappings, author and score at narrow widths. Use the judgment controls on the exact conversion.
 41. Keep an exact conversion link on the same base after a revision. Keep plain reads and spelling-based personal scores separate.
 42. Deactivate and restore virtual judgments with base eligibility. Distinguish missing content, invalid conversion, source-author blocks, and unrelated reviewer influence.
 43. Share one virtual ID across converted spelling aliases. Keep ambiguous short-rafsi bases separate and use canonical converted score contexts.
@@ -2948,7 +2947,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 46. Place virtual spelling matches in Lojban words, converted gloss and text matches in Definitions, and vector matches in Similar in meaning.
 47. Keep virtual identities across search groups and aliases. Bind known-word ordering to the package's view and snapshot without expanding virtual pattern candidates.
 48. Admit both semantic target kinds under one procedure and sort equal distances by full target ID. Reject mismatched base bindings and inputs.
-49. Return active virtual lexical hits and base-derived retired previews. Give `tervecnu` the same known-word ordering locally and remotely under identical filters.
+49. Return active converted hits and label retired bases when the reader includes them. Give `tervecnu` the same known-word ordering locally and remotely under identical filters.
 50. Match canonical converted prefixes and tokens. Within each class, put stored matches first and retain virtual matches through pagination.
 51. Return combined stored and virtual layers for an alias word. Keep its score contexts separate and recover aliases with the package's pinned morphology.
 52. Reconcile profile and search coverage through `SemanticCoverage`, including failed targets, shared vectors, and bases with indeterminate conversions.

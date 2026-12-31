@@ -1,5 +1,6 @@
 import {
   BuilderError,
+  conversionBases,
   conversionSpelling,
   segmentText,
   stripAcuteAccents,
@@ -872,13 +873,12 @@ export function conversionWins(
   match: MatchKind,
   candidate: { event: string; status: string },
   current: { match: MatchKind; derived?: Derived } | undefined,
-  priorEvent?: string,
 ) {
   if (!current || matchRank(match) < matchRank(current.match)) return true;
   return (
     !!current.derived &&
     prefersPreview(match, candidate, current.match, {
-      event: priorEvent!,
+      event: current.derived.base,
       status: current.derived.status,
     })
   );
@@ -897,8 +897,7 @@ function conversionMatcher<T extends LexicalEntry>(
   const prefix = rest.replace(/[.,]/gu, "");
   const parsed = query.alias;
   const key = parsed?.conversion ?? (phrase?.[1] as keyof Slots | undefined);
-  const bases = new Set(parsed?.bases);
-  if (parsed?.form === "phrase") bases.add(stripAcuteAccents(raw.replace(/^\S+\s+/u, "")));
+  const bases = new Set(parsed ? conversionBases(parsed, stripAcuteAccents(raw)) : []);
   const claimed = parsed?.rafsi ? options.shortEvents?.(raw) : undefined;
   return (entry: T, index: PreparedEntry) => {
     let exact = false;
@@ -1082,7 +1081,6 @@ export function selectMatches<T extends LexicalEntry>(
   const aliases = new Map<string, [keyof Slots, string][]>();
   if (convert && queryWords.length > 1 && queryWords.length <= SEARCH_QUERY_WORD_LIMIT)
     for (const token of querySpellings) {
-      if (!/^(sel|ter|vel|xel)/u.test(token)) continue;
       const alias = conversionSpelling("extended-v4", token);
       if (alias?.form !== "lujvo") continue;
       for (const base of alias.rafsi ? (options.shortEvents?.(token) ?? []) : alias.bases) {

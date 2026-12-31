@@ -196,7 +196,7 @@ export function lexicalSearch(
       const id = identify(word);
       const old = hits.get(id);
       const status = publication.status === "active" ? "active" : "retired";
-      if (conversionWins(match, { event: entry.event, status }, old, old?.preview.event)) {
+      if (conversionWins(match, { event: entry.event, status }, old)) {
         hits.set(id, {
           word,
           word_id: id,

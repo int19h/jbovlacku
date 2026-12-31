@@ -926,6 +926,7 @@ export function resolvePackageHits(
       if (hit.conversion)
         return {
           word_id: hit.word_id,
+          definition_count: hit.definition_count,
           match: hit.match,
           definitions: [],
           entries: [],

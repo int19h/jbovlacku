@@ -502,7 +502,7 @@ export function localSearch(
       const id = wordId(word);
       const old = grouped.get(id);
       const status = entry.search_status === "retired" ? "retired" : "active";
-      if (conversionWins(match, { event: entry.event, status }, old, old?.entries[0].event)) {
+      if (conversionWins(match, { event: entry.event, status }, old)) {
         grouped.set(id, {
           word,
           word_id: id,

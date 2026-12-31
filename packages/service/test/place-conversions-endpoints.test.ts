@@ -287,6 +287,7 @@ async function createFixture(
     selections?: string[][];
     limits?: ServiceOptions["limits"];
     runtime?: NodeEvaluationRuntime;
+    refusedBodies?: Set<string>;
   } = {},
 ) {
   await mkdir(process.env.JVC_TEST_ROOT ?? tmpdir(), { recursive: true });
@@ -346,6 +347,7 @@ async function createFixture(
     selectedView: view.envelope.id,
     limits: options.limits,
     evaluationRuntime: options.runtime,
+    writePolicy: () => ({ writes: "open", refusedKeys: new Set(), refusedBodies: options.refusedBodies ?? new Set() }),
   });
 
   for (const selection of options.selections ?? []) {
@@ -408,6 +410,8 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     // The word answer and the package still leave the unselected import out.
     const word = await convertedWord(svc, "te djan zei ctuca");
     assert.ok(!word.definitions.includes(unselected.envelope.id));
+    const search = await read(await svc.fetch(request("/search?q=te%20djan%20zei%20ctuca&language=en&retired=1")));
+    assert.deepEqual(search.hits.filter((h: any) => h.derived), []);
     assert.deepEqual(word.outside_retained_history, { definitions: [], rafsi: [] });
     const base = await read(
       await svc.fetch(request(`/words/${wordId({ language: "jbo", spelling: plainZei })}`)),
@@ -1920,11 +1924,6 @@ test("converted spellings and place glosses share one ordered search across both
     assert.equal(hit.preview, undefined);
     assert.equal(hit.derived.base_word.spelling, "vecnu");
     if (query === "tervecnu") assert.equal(result.hits[0].word.spelling, "tervecnu");
-    const stored = await read(await service.fetch(request(path + "&stored=1")));
-    assert.deepEqual(
-      stored.hits,
-      result.hits.filter((h: any) => !h.derived),
-    );
   }
 });
 
@@ -1940,6 +1939,7 @@ test("conversion groups keep base identity and cursor context", async () => {
   for (const hit of derived) {
     assert.equal(hit.word.spelling, "te " + hit.derived.base_word.spelling);
     const w = await convertedWord(service, hit.word.spelling);
+    assert.equal(hit.definition_count, w.definitions.length + w.virtuals.length);
     assert.ok(
       w.virtuals.some((v: any) => v.base_word.spelling === hit.derived.base_word.spelling),
     );
@@ -1948,8 +1948,6 @@ test("conversion groups keep base identity and cursor context", async () => {
   const next = path + "&after=" + first.next;
   const rest = await read(await service.fetch(request(next)));
   assert.deepEqual([...first.hits, ...rest.hits], whole.hits);
-  assert.equal((await service.fetch(request(next + "&stored=1"))).status, 400);
-  assert.equal((await service.fetch(request(path + "&stored=0"))).status, 400);
 });
 
 test("a stored canonical headword wins the single row", async () => {
@@ -1961,6 +1959,11 @@ test("a stored canonical headword wins the single row", async () => {
   assert.equal(hits.filter((h: any) => h.word.spelling === "te vecnu").length, 1);
   assert.deepEqual(hits[0].definitions, [stored.envelope.id]);
   assert.equal(hits[0].derived, undefined);
+  const gloss = await read(await service.fetch(request("/search?q=p3-vecnu&language=en&group=definitions")));
+  const derived = gloss.hits.find((h: any) => h.derived);
+  assert.equal(derived.word_id, hits[0].word_id);
+  assert.equal(derived.definition_count, 2);
+  assert.equal(hits[0].definition_count, 2);
 });
 
 test("a converted hit uses the same accented base as its link", async () => {
@@ -1977,4 +1980,28 @@ test("a converted hit uses the same accented base as its link", async () => {
   const spelling = a.envelope.id < b.envelope.id ? plainZei : accentedZei;
   assert.equal(converted[0].word.spelling, "te " + spelling);
   assert.equal(converted[0].derived.base_word.spelling, spelling);
+});
+
+test("selkla finds each eligible claim once and leaves withheld bases out", async () => {
+  const extra = ["klama", "klani", "klaku"].flatMap((spelling, i) => {
+    const seed = new Uint8Array(32).fill(90 + i);
+    const base = define(seed, "81", spelling, 2);
+    const word = { language: "jbo" as const, spelling };
+    const claim = createEvent(seed, [base.envelope.id], "82".repeat(16), {
+      kind: "rafsi.publish", word: wordId(word), assignment: rafsiPairId(wordId(word), "kla"), origin: "native",
+    }, { word, rafsi: "kla", rationale: [], sources: [], legacy: null });
+    return [base, claim];
+  });
+  const refusedBodies = new Set([extra[4].envelope.header.content!.hash]);
+  const { service } = await createFixture({ loadReviewed: false, extra, refusedBodies });
+  const path = "/search?language=en&q=selkla&group=lojban&limit=1";
+  const first = await read(await service.fetch(request(path)));
+  assert.ok(first.next);
+  const last = await read(await service.fetch(request(path + "&after=" + first.next)));
+  assert.equal(last.next, null);
+  assert.deepEqual([...first.hits, ...last.hits].map(h => h.word.spelling).sort(), ["se klama", "se klani"]);
+  const other = await read(await service.fetch(request("/search?q=selkla&language=fr")));
+  assert.deepEqual(other.hits, []);
+  const hidden = await read(await service.fetch(request("/search?q=se%20klaku&language=en&retired=1")));
+  assert.deepEqual(hidden.hits, []);
 });

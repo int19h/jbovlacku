@@ -1,5 +1,5 @@
-import { definitionExclusion } from "../components/cutoff.ts";
 import { groupPath } from "./virtual-definition.ts";
+import { definitionExclusion } from "../components/cutoff.ts";
 import { meaningPrivacy } from "../components/meaning-privacy.ts";
 import { meaningSearchGroup } from "../components/meaning-search.ts";
 import {
@@ -987,9 +987,12 @@ function hitRow(
 ): HTMLElement {
   const row = el("article", { class: "hit", "data-key": `${matchGroup(hit.match)}:${hit.word_id}` });
   const line1 = el("div", { class: "line1" });
+  const href = hit.derived
+    ? groupPath(hit.derived.base_word.spelling, hit.derived.conversion, language)
+    : routes.word(hit.word.spelling, language);
   const headword = link(
     hit.word.spelling,
-    routes.word(hit.word.spelling, language),
+    href,
     { class: "hw", lang: "jbo" },
   );
   if (hit.match === "rafsi-pattern" && !isPatternQuery(query))
@@ -1003,23 +1006,25 @@ function hitRow(
     line1.append(
       el("span", { class: "zbalermorna", "aria-hidden": "true", text: zb }),
     );
+  const count = hit.definition_count ?? 0;
+  const wordLinks =
+    count > 1
+      ? el(
+          "div",
+          { class: "meta hit-links" },
+          link(
+            plural(count, "definition") + (remote ? "" : " in this download"),
+            href,
+          ),
+        )
+      : null;
   if (hit.derived) {
-    const { base_word, conversion, status } = hit.derived;
-    headword.href =
-      groupPath(base_word.spelling, conversion) + "?lang=" + encodeURIComponent(language);
-    row.append(
-      line1,
-      el(
-        "p",
-        { class: "meta" },
-        text(
-          status === "retired"
-            ? "Made from a retired definition of "
-            : "Made from a definition of ",
-        ),
-        link(base_word.spelling, routes.word(base_word.spelling, language)),
-      ),
-    );
+    const { base_word, status } = hit.derived;
+    row.append(line1, el("p", { class: "meta" },
+      text(status === "retired" ? "Made from a retired definition of " : "Made from a definition of "),
+      link(base_word.spelling, routes.word(base_word.spelling, language)),
+    ));
+    if (wordLinks) row.append(wordLinks);
     return row;
   }
   const kind = hit.preview?.word_kind;
@@ -1055,18 +1060,6 @@ function hitRow(
   const controlSlot = el("div", { class: "hit-judgment" });
   line3.append(attributionSlot, controlSlot);
   row.append(line3);
-  const count = hit.definition_count ?? 0;
-  const wordLinks =
-    count > 1
-      ? el(
-          "div",
-          { class: "meta hit-links" },
-          link(
-            plural(count, "definition") + (remote ? "" : " in this download"),
-            routes.word(hit.word.spelling, language),
-          ),
-        )
-      : null;
   if (wordLinks) row.append(wordLinks);
   // The server preview already carries the bounded row fields, so the row
   // shows them at once. The signed record read below then upgrades the

@@ -83,9 +83,6 @@ function baseCandidates(
   evaluation: Evaluation,
   packages: MaterializedPackages,
 ): { conversion: Conversion; words: Set<string | null> } | null {
-  // A single word of plain letters can only start with a conversion rafsi.
-  // Leave punctuation, accents and phrases to the full parser.
-  if (/^[a-z]+$/i.test(spelling) && !/^(sel|ter|vel|xel)/i.test(spelling)) return null;
   const parsed = conversionSpelling(
     CONVERSION_MORPHOLOGY_PROFILE,
     stripAcuteAccents(spelling),
