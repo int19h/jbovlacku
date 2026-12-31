@@ -533,7 +533,7 @@ test("Make public on the Trust page previews a shun under the profile of the sig
   // The settings text names the chooser and the missing history endpoint apart.
   await page.getByText("Settings and history").click();
   await expect(page.locator("main")).toContainText(
-    "You can use another retained signed view by its exact event ID in the chooser above.",
+    "You can choose a signed view that this server offers by its exact event ID.",
   );
   await expect(page.locator("main")).toContainText(
     "need a view history endpoint that this server does not expose yet.",

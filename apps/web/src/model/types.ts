@@ -430,6 +430,7 @@ export interface Manifest {
   snapshot: string;
   /** Absent on older servers. This is the declared selection, without an evaluation claim. */
   view?: string;
+  served_views?: string[];
   packages_available?: boolean;
   logical_inventory: string;
   manifest: unknown;
@@ -438,7 +439,7 @@ export interface Manifest {
   packages: { language: string; hash: string; bytes: number }[];
 }
 export type ReadingManifest = Pick<Manifest,
-  "snapshot" | "view" | "packages" | "packages_available">;
+  "snapshot" | "view" | "served_views" | "packages" | "packages_available">;
 export interface PackageEntry {
   issuer: string;
   notes: boolean;

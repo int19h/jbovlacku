@@ -8,7 +8,7 @@ import {
 } from "../../../packages/core/src/index.ts";
 import { importFixture } from "../../../packages/importer/test/fixtures/detail-capture.ts";
 import { admit } from "./seed.ts";
-import { fixture } from "./helpers.ts";
+import { fixture, offerFixtureView } from "./helpers.ts";
 
 test("imported places, official rafsi, source name and source date reach word and search pages", async ({
   page,
@@ -49,6 +49,7 @@ test("imported places, official rafsi, source name and source date reach word an
     imported.journal.entries["89991"].versions[0].carrier.body.legacy
       .attribution.dates.time,
   ).toBe("1046655416");
+  await offerFixtureView(imported.view.envelope.id);
   await admit(
     fixture().origin,
     imported.carriers,
@@ -155,6 +156,7 @@ test("SQL imported definitions show exact original text in the Source disclosure
         item.envelope.header.action.kind === "definition.publish" &&
         item.body.legacy.record.id === 4,
     );
+    await offerFixtureView(view.envelope.id);
     await admit(fixture().origin, records, view, selection);
     await expect
       .poll(async () => {
