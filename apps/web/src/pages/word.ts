@@ -88,7 +88,7 @@ import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
 import { conversionFailure, conversionRows, derive, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
-import { redraw, watchPresses } from "../lib/redraw.ts";
+import { actsOn, redraw, watchPresses } from "../lib/redraw.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
   const { main } = context;
@@ -1114,16 +1114,17 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     return choices;
   }, { id: "place-conversions" });
   const showConversions = () => {
-    choices.replaceChildren();
+    const nodes: Node[] = [];
     for (const id of word.definitions) {
       const body = records.get(id)?.body;
       if (!visible.has(id) || !body?.frame) continue;
       const rows = conversionRows(id, body);
       if (rows.length)
-        choices.append(link(`${body.word.spelling} · ${shortEvent(id)}`, routes.definition(id)), ...rows);
+        nodes.push(link(`${body.word.spelling} · ${shortEvent(id)}`, routes.definition(id)), ...rows.map((row, index) => actsOn(row, [id, index])));
     }
-    if (!choices.childElementCount)
-      choices.append(p("No place conversions for the definitions shown.", "small"));
+    if (!nodes.length)
+      nodes.push(p("No place conversions for the definitions shown.", "small"));
+    redraw(choices, nodes, undefined, context.live, conversions.querySelector("summary")!);
   };
   if (word.definitions.length) after.append(conversions);
   if (namedSpelling) part.append(after);
