@@ -1,3 +1,4 @@
+import { labelIndex, type OutboxItem } from "../data/store.ts";
 import { judgmentSubject } from "../app/word-link.ts";
 import { onePress } from "../lib/double-press.ts";
 import {
@@ -494,7 +495,9 @@ export async function personPage(
         view: response?.view,
       });
       if (!context.live()) return;
-      for (const item of page.items) list.append(activityRow(item, identity));
+      const labels = identity === app.session.identity ? labelIndex(await app.store.list<OutboxItem>("outbox").catch(() => [])) : new Map<string, string>();
+      if (!context.live()) return;
+      for (const item of page.items) list.append(activityRow(item, identity, labels));
       after = page.next;
       const added = list.childElementCount > firstNew;
       more.replaceChildren();
@@ -616,6 +619,7 @@ async function ownChoices(
 function activityRow(
   item: import("../model/types.ts").ActivityItem,
   issuer: string,
+  labels: Map<string, string>,
 ): HTMLElement {
   const li = el("li", { class: "row", style: "padding:8px 0", tabindex: "-1", "data-key": item.id });
   const action = item.action;
@@ -639,7 +643,8 @@ function activityRow(
     const value = String(action.value);
     const target = String(action.target);
     const { subject, href, descriptor } = judgmentSubject(action);
-    const targetLink = href ? link(subject, href, { class: "fingerprint" }) : text(subject);
+    const name = target.startsWith("jvr1:") ? labels.get(item.id) ?? subject : subject;
+    const targetLink = href ? link(name, href, { class: "fingerprint" }) : text(name);
     if (descriptor || target.startsWith("jve1:"))
       void loadRecord(descriptor?.base ?? target)
         .then((record) => {

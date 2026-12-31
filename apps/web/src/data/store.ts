@@ -1590,7 +1590,7 @@ export const exportLines = (items: OutboxItem[]) =>
 /** Label with a record-ID subject replaced by the target record's word, when that record is in the same list. */
 export function resolvedLabel(
   item: OutboxItem,
-  source: OutboxItem[] | Map<string, string>,
+  source: Map<string, string>,
 ): OutboxLabel {
   if (!item.label.subject.startsWith("jve1:") && !item.label.href.startsWith("/virtual-definition/") &&
       !item.label.href.startsWith("/rafsi-pair/jvv1")) return item.label;
@@ -1603,10 +1603,7 @@ export function resolvedLabel(
       const { href, subject } = judgmentSubject(action);
       return { ...item.label, href, subject: item.label.subject.startsWith("jvv1:") ? subject : item.label.subject };
     }
-    const subject =
-      source instanceof Map
-        ? source.get(target)
-        : labelIndex(source).get(target);
+    const subject = source.get(target);
     return subject ? { ...item.label, subject } : item.label;
   } catch {
     return item.label;

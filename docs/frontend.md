@@ -204,7 +204,7 @@ The app provides these addressable routes:
 | `/trust`                    | Public decisions and private view controls.                                                                                                |
 | `/identity`                 | Local key, backup, transfer, and loss controls.                                                                                            |
 | `/outbox`                   | “Not delivered,” with waiting and stopped records. The header marker counts both. A direct visit shows an empty state when neither exists. |
-| `/preferences`              | Settings, in groups: Languages, Assistance, Search, Appearance, Servers, and Your data.                                                    |
+| `/preferences`              | Settings, in groups: Languages, Assistance, Search, Delivery, Storage, Export, Appearance, and Optional services.                                                    |
 
 Every route preserves browser back and forward behavior. Query changes use replace-state while typing, then a stable navigation state when selected.
 A word address can also contain an encoded spelling instead of the word ID. The shared core composes that spelling to NFC and does not trim it. The host's own Unicode tables take no part.

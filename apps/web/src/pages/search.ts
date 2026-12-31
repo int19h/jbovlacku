@@ -64,6 +64,7 @@ import {
   loadDefinition,
   remoteSearch,
   selfPeer,
+  serverReadEvents,
   TransportError,
 } from "../data/api.ts";
 import type {
@@ -185,7 +186,7 @@ export async function searchPage(
   context.title(query ? `Search: ${query}` : "Search");
   main.className = "surface-search";
   main.append(
-    el("h1", { class: "sr", text: query ? `Search: ${query}` : "Search" }),
+    el("h1", { class: "sr", tabindex: "-1", text: query ? `Search: ${query}` : "Search" }),
   );
   const countLine = el("div", { class: "count-line" });
   const count = el("p", {
@@ -436,6 +437,17 @@ export async function searchPage(
   let expanding = true;
   let loadingGroup: SearchGroup | null = null;
   const pattern = isPatternQuery(query);
+  const missingText = p("Missing a word for this?");
+  const missingLink = link("Add it", `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`, { class: "btn" });
+  const hideMissing = (hidden: boolean) => {
+    if (hidden && document.activeElement === missingLink) main.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+    missingText.hidden = missingLink.hidden = hidden;
+  };
+  const updateMissing = () => {
+    const unavailable = context.viewRefused?.() || (pattern ? [groups.lojban] : Object.values(groups)).some((group) => !group.loaded);
+    hideMissing(Boolean(unavailable));
+  };
+  serverReadEvents.addEventListener("unoffered-view", () => hideMissing(true), { signal: context.signal });
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
     "notice",
@@ -603,6 +615,7 @@ export async function searchPage(
       ),
     );
     segmentationNote.hidden = segmentation !== "limited";
+    updateMissing();
     const ordered = orderedGroups();
     // Keep the DOM order equal to the reading and keyboard order.
     const before = results.firstElementChild;
@@ -931,12 +944,8 @@ export async function searchPage(
     }),
   );
   missing.append(
-    p("Missing a word for this?"),
-    link(
-      "Add it",
-      `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`,
-      { class: "btn" },
-    ),
+    missingText,
+    missingLink,
     retired,
   );
   if (!pattern) {
