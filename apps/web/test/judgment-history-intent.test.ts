@@ -8,11 +8,11 @@ import {
   finger,
   fixture,
   hold,
+  openTrust,
   openWord,
   PASSPHRASE,
   press,
   presses,
-  settledPerson,
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
@@ -64,14 +64,6 @@ const lastAction = async (page: Page) =>
 const savedHere = /signed and saved here|Signed and saved here/;
 const unknown = "Your judgment is unknown here";
 const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
-const openTrust = async (page: Page) => {
-  if (await page.locator('ol[aria-label="Recent activity"]').count())
-    await settledPerson(page);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "Site view", exact: true }),
-  ).toBeVisible();
-};
 /** The row that links to a key on the Trust page. */
 const trustRow = (page: Page, key: string) =>
   page
@@ -691,7 +683,7 @@ test("an accepted handover carries public trust and Undo clears its inherited he
   await createIdentity(page);
   await publicTrust(page, subject);
   const accept = await handover(page, signed);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeVisible();
   await undo.click();

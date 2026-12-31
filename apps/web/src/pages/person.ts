@@ -598,7 +598,7 @@ async function ownChoices(
   if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
   if (others.length)
     sentences.push(
-      `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when you have a key and the ranking inputs connect it to that key.`,
     );
   if (noIssuer.length)
     sentences.push(
