@@ -1569,6 +1569,7 @@ for (const action of ["publication", "Try now"] as const)
     await page.getByRole("button", { name: "Unlock", exact: true }).click();
     await acceptFirstSignature(page);
     const progress = "saved-publication-progress: Saved. Sending.";
+    const failedAttempt = [progress, "notice: Saved. Outcome unconfirmed."];
     if (action === "publication") await expect(page).toHaveURL(/\/word\/brodu/);
     else {
       const saved = page.getByRole("region", { name: "Saved publication" });
@@ -1580,19 +1581,17 @@ for (const action of ["publication", "Try now"] as const)
         )
         .toEqual(["unknown", "unknown"]);
       // A real failure shows its warning, also while the last record is sent.
-      expect(await shown()).toEqual([
-        progress,
-        "notice: Saved. Outcome unconfirmed.",
-      ]);
+      expect(await shown()).toEqual(failedAttempt);
       failing = false;
-      await page.evaluate(() => {
-        (window as any).shownStatus.length = 0;
-      });
       await retry.click();
       await expect(saved).toContainText("All 2 signed records were accepted.");
       await expect(retry).toHaveCount(0);
     }
-    expect(await shown()).toEqual([progress, "notice: Published."]);
+    expect(await shown()).toEqual([
+      ...(action === "Try now" ? failedAttempt : []),
+      progress,
+      "notice: Published.",
+    ]);
   });
 
 /** Opens the outbox with refused records, the first one on top. */

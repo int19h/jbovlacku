@@ -203,13 +203,18 @@ for (const action of ["create", "import"] as const) {
       await other.getByLabel("Backup passphrase").fill("another passphrase");
       await other.getByRole("button", { name: "Open backup locally" }).click();
     }
-    await expect(other.getByRole("status")).toHaveText(
-      "Another tab selected an identity. This browser kept its existing key. Unlock that identity or keep your backup file.",
-    );
+    const error =
+      "Another tab selected an identity. This browser kept its existing key. Unlock that identity or keep your backup file.";
     await expect(
       other.getByText(fingerprintText(original.identity), { exact: true }),
     ).toBeVisible();
     await expect(other.getByText("Locked", { exact: true })).toBeVisible();
+    const status = other.getByRole("status");
+    await expect(status).toHaveText(error);
+    await expect(status).toHaveAttribute("aria-live", "polite", { timeout: 1000 });
+    await expect(
+      other.getByRole("alert").filter({ hasText: error }),
+    ).toHaveCount(0);
     await expect(
       other.getByLabel("New passphrase", { exact: true }),
     ).toHaveCount(0);
