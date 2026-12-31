@@ -560,6 +560,7 @@ for (const kind of ["report", "claim", "profile"] as const)
       await expect(
         page.getByRole("region", { name: "Profile preview" }),
       ).toContainText(fingerprintText(successor));
+    if (kind === "claim") await refuseDelivery(page); // Keep the shared rafsi of cukta unchanged.
     await sign.click();
     await unlockNow(page);
     await expect
