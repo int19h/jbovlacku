@@ -943,6 +943,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     once: true,
   });
   const refresh = () => {
+    if (context.signal.aborted) return;
     void (async () => {
       try {
         await getWord(id, {
