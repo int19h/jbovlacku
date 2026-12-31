@@ -1,16 +1,18 @@
 import {
   applicableConversions,
+  stripAcuteAccents,
   convertDefinition,
   virtualDefinitionId,
   wordId,
   type Conversion,
   type VirtualDescriptor,
 } from "../../../../packages/core/src/browser.ts";
+import { conversionSpelling } from "../../../../packages/morphology/src/index.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext, type Route } from "../app/router.ts";
 import { button, describe, disclosure, el, link, p, text } from "../lib/dom.ts";
-import { eventId, type DefinitionBody } from "../model/types.ts";
-import { getConversion, getWord, loadDefinition, RequestError } from "../data/api.ts";
+import { eventId, type ConversionReference, type ConversionStatus, type DefinitionBody } from "../model/types.ts";
+import { getConversion, getWord, loadDefinition, RequestError, type LoadedRecord } from "../data/api.ts";
 import {
   applyPersonalScore, definitionBlock, glossNodes, updateDefinitionScore, type ConvertedContent,
 } from "../components/definition.ts";
@@ -25,17 +27,55 @@ export function conversionLinks(head: HTMLElement, base: string, body: Definitio
   if (!body.frame) return;
   const choices = applicableConversions(body);
   if (!choices.length) return;
-  head.append(disclosure("Place conversions", () =>
-    choices.map((conversion) => {
-      const href = routes.virtualDefinition({ base, conversion, rule: "place-conversion-v1" });
-      const place = body.frame!.places.find((p) => p.index === places[conversion]);
-      const row = p("", "small");
-      row.append(link(`${conversion} ${body.word.spelling}`, href, { lang: "jbo" }));
-      for (const gloss of place?.glosses ?? [])
-        row.append(text(" · "), ...glossNodes(gloss));
-      return row;
-    }),
-  ));
+  head.append(disclosure("Place conversions", () => conversionRows(base, body, choices)));
+}
+
+export function groupPath(base: string, conversion: string, language?: string) {
+  const query = language ? `?lang=${encodeURIComponent(language)}` : "";
+  return `/conversion/${encodeURIComponent(base)}/${conversion}${query}`;
+}
+
+function recognized(spelling: string) {
+  return conversionSpelling("extended-v4", stripAcuteAccents(spelling));
+}
+
+export function conversionRows(base: string, body: DefinitionBody, exact?: Conversion[]) {
+  return (exact ?? applicableConversions(body)).map((conversion) => {
+    const spelling = `${conversion} ${body.word.spelling}`;
+    const href = exact || !recognized(spelling)
+      ? routes.virtualDefinition({ base, conversion, rule: "place-conversion-v1" })
+      : groupPath(body.word.spelling, conversion, body.language);
+    const place = body.frame!.places.find((p) => p.index === places[conversion]);
+    const row = p("", "small");
+    row.append(link(spelling, href, { lang: "jbo" }));
+    for (const gloss of place?.glosses ?? [])
+      row.append(text(" · "), ...glossNodes(gloss));
+    return row;
+  });
+}
+
+export function conversionFailure(source: LoadedRecord<DefinitionBody>, status: ConversionStatus) {
+  const cause = source.bodyCause;
+  if (cause instanceof RequestError && cause.code === "withheld")
+    return "This server withholds the text of the base definition.";
+  if (cause instanceof RequestError && cause.code === "missing")
+    return "The text of the base definition is missing.";
+  if (source.body && status.eligibility === "unavailable")
+    return status.reasons.includes("conflicted")
+      ? "The status of the base definition is in conflict."
+      : status.reasons.includes("not_selected") ? "This view did not select the base definition."
+      : "This conversion is unavailable in this view.";
+  return null;
+}
+
+export function derive(source: LoadedRecord<DefinitionBody>, ref: ConversionReference, view: string, snapshot: string) {
+  const { id, descriptor } = ref;
+  if (!source.body || source.envelope.id !== descriptor.base ||
+      source.envelope.header.action.kind !== "definition.publish" ||
+      source.envelope.header.content?.hash !== ref.base_body ||
+      virtualDefinitionId(descriptor) !== id) return null;
+  const content = convertDefinition<ConvertedContent>(source.body, descriptor.conversion);
+  return { id, content, descriptor: { ...descriptor }, snapshot, word: wordId(content.word), view, place: places[descriptor.conversion] };
 }
 
 export async function virtualDefinitionPage(route: Route, context: RenderContext, app: App) {
@@ -69,27 +109,14 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     const { snapshot, view, status } = exact;
     const source = await loadDefinition(base, snapshot, { signal });
     if (!context.live()) return;
-    if (!source.body) {
-      const cause = source.bodyCause;
-      if (cause instanceof RequestError && cause.code === "withheld")
-        return unavailable("This server withholds the text of the base definition.");
-      if (cause instanceof RequestError && cause.code === "missing")
-        return unavailable("The text of the base definition is missing.");
-      throw cause ?? new Error(source.bodyError ?? "The base definition could not be read.");
-    }
-    if (status.eligibility === "unavailable")
-      return unavailable(status.reasons.includes("conflicted")
-        ? "The status of the base definition is in conflict."
-        : status.reasons.includes("not_selected") ? "This view did not select the base definition."
-        : "This conversion is unavailable in this view and snapshot.");
-    if (source.envelope.header.action.kind !== "definition.publish" ||
-        source.envelope.header.content?.hash !== exact.base_body ||
-        virtualDefinitionId(descriptor) !== id)
-      return unavailable("The browser could not verify this conversion.");
-
-    const content = convertDefinition<ConvertedContent>(source.body, conversion);
-    key = wordId(content.word);
-    const spelling = content.word.spelling;
+    const reasonUnavailable = conversionFailure(source, status);
+    if (reasonUnavailable) return unavailable(reasonUnavailable);
+    if (!source.body)
+      throw source.bodyCause ?? new Error(source.bodyError ?? "The base definition could not be read.");
+    const converted = derive(source, exact, view, snapshot);
+    if (!converted) return unavailable("The browser could not verify this conversion.");
+    key = converted.word;
+    const spelling = converted.content.word.spelling;
     context.title(spelling);
     head.className = "word-head";
     heading.className = "";
@@ -100,6 +127,8 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
         link(source.body.word.spelling, baseLink, { lang: "jbo" }), text(" · "),
         text(personal ? "Personal view" : "Site view")),
     );
+    if (recognized(spelling))
+      main.append(link("All definitions", groupPath(source.body.word.spelling, conversion, source.body.language)));
     const retired = status.eligibility === "inactive";
     if (retired) main.append(p(retiredConversion, "notice"));
     let noRank: string | undefined;
@@ -114,7 +143,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       status: retired ? "deprecated" : undefined,
       calculation: personal ? null : exact.calculation,
       deferScoreDetails: personal,
-      converted: { id, content, word: key, view, place: places[conversion] },
+      converted,
     });
     main.append(block);
     if (!personal) return;

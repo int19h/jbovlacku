@@ -203,7 +203,7 @@ function retainedRecords(items: OutboxItem[], delivered: OutboxItem[]) {
   const labels = labelIndex(items);
   const ol = el("ol", { class: "small" });
   for (const item of delivered.slice(-50).reverse()) {
-    const { subject, action } = resolvedLabel(item, labels);
+    const { subject, action, href } = resolvedLabel(item, labels);
     const li = el("li", { class: "row", "data-outbox-record": item.id });
     li.append(
       el(
@@ -224,8 +224,8 @@ function retainedRecords(items: OutboxItem[], delivered: OutboxItem[]) {
             .join(" · "),
         }),
       ),
-      link("open", item.label.href, { class: "small" }),
     );
+    if (href) li.append(link("open", href, { class: "small" }));
     ol.append(actsOn(li, item.id));
   }
   return [ol];
@@ -257,7 +257,9 @@ function row(
       el(
         "strong",
         { style: "font-weight:650;font-size:17px" },
-        el("bdi", { text: label.subject }),
+        label.href.startsWith("/virtual-definition/")
+          ? link(label.subject, label.href)
+          : el("bdi", { text: label.subject }),
       ),
       text(` ${label.action}${when ? ` · ${when}` : ""}`, "meta"),
     ),

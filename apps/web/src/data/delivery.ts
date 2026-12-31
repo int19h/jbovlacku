@@ -1770,7 +1770,7 @@ export class DeliveryEngine {
       if (state === "accepted") {
         rememberAcceptedReceipt(receipt, target);
         const { envelope } = JSON.parse(item.transport) as Transport;
-        keyRecordAccepted(envelope.header.action.kind, receipt, target);
+        keyRecordAccepted(envelope.header.action.kind, receipt, target, !!envelope.header.action.virtual);
       }
       return {
         state,

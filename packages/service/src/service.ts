@@ -82,10 +82,10 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
-import { publicationsByWord, wordDefinitionCounter } from "./word-publications.ts";
+import { claimCounts, collectWord, wordDefinitionCounter, wordsByEvent, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { publicationsByWord } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
-import { KeptSearches } from "./kept-searches.ts";
+import { KeptSearches, SEARCH_HITS } from "./kept-searches.ts";
 import {
   authorSpelling,
   canonicalize,
@@ -3460,7 +3460,8 @@ export class DictionaryService {
           "semantic_unavailable",
           "Meaning search is unavailable on this server.",
         );
-      const countDefinitions = wordDefinitionCounter(context.evaluation);
+      const packages = await this.packages(snapshot);
+      const countDefinitions = wordDefinitionCounter(context.evaluation, packages);
       const result = await this.semantic.search(
         context,
         {
@@ -3476,7 +3477,7 @@ export class DictionaryService {
         ...result,
         hits: result.hits.map((hit) => ({
           ...hit,
-          definition_count: countDefinitions(hit.word),
+          definition_count: countDefinitions(hit.word, wordsByEvent(packages).get(hit.event)!.spelling),
         })),
       });
     }
@@ -3866,8 +3867,10 @@ export class DictionaryService {
       );
       await this.requireView(snapshot, view);
       const hash = cursorHash(snapshot.snapshot);
+      const offset = after === null ? 0 : Number(after.slice(hash.length + 1));
+      let start = 0;
       let result = after?.startsWith(hash + ".")
-        ? this.keptSearches.get(hash, Number(after.slice(hash.length + 1)), size)
+        ? this.keptSearches.get(hash, offset, size)
         : undefined;
       if (!result) {
         const evaluation = await this.evaluation(snapshot, view);
@@ -3899,19 +3902,21 @@ export class DictionaryService {
         if (rafsiByWord)
           for (const hit of ordered)
             hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
-        const countDefinitions = wordDefinitionCounter(evaluation);
+        const countDefinitions = wordDefinitionCounter(evaluation, packages);
+        // Count only the kept prefix, or just the requested page beyond it.
+        const beyond = offset + size > SEARCH_HITS;
+        if (beyond) start = offset;
         result = {
-          hits: ordered.map((hit) => ({
+          hits: ordered.slice(start, beyond ? start + size : SEARCH_HITS).map((hit) => ({
             ...hit,
-            definition_count: countDefinitions(hit.word_id),
+            definition_count: countDefinitions(hit.word_id, hit.word.spelling),
           })),
           segmentation: ordered.segmentation,
           allLojban: ordered.allLojban,
           total: ordered.length,
         };
-        if (ordered.length > size) this.keptSearches.set(hash, result);
+        if (!beyond && ordered.length > size) this.keptSearches.set(hash, result);
       }
-      let offset = 0;
       if (after !== null) {
         const prefix = hash + ".";
         if (
@@ -3923,7 +3928,6 @@ export class DictionaryService {
             "bad_cursor",
             "Search cursor identifies another query.",
           );
-        offset = Number(after.slice(prefix.length));
         if (
           !Number.isSafeInteger(offset) ||
           offset > result.total ||
@@ -3931,7 +3935,7 @@ export class DictionaryService {
         )
           throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
       }
-      const page = result.hits.slice(offset, offset + size);
+      const page = result.hits.slice(offset - start, offset - start + size);
       return json({
         snapshot: snapshot.snapshot,
         view,
@@ -3986,9 +3990,8 @@ export class DictionaryService {
         .filter((p) => p.kind === "rafsi.publish")
         .map((p) => p.id)
         .sort();
-      const entries = packages.entries;
       const word =
-        entries.find((entry) => definitions.includes(entry.event))?.word ??
+        wordsByEvent(packages).get(definitions[0]) ??
         (spelling !== null && !definitions.length
           ? { language: "jbo", spelling }
           : null);
@@ -4089,6 +4092,12 @@ export class DictionaryService {
               },
         word,
         definitions,
+        languages: Object.fromEntries(
+          [...definitions, ...virtuals.map(v => v.reference.descriptor.base)].map(id => [
+            id,
+            snapshot.events.get(id)!.header.action.language,
+          ]),
+        ),
         rafsi,
         outside_retained_history: excluded,
         cutoff_pending: waiting,

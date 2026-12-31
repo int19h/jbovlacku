@@ -140,7 +140,7 @@ export function lexicalSearch(
   const hits = new Map<
     string,
     {
-      word: unknown;
+      word: SearchEntry["word"];
       word_id: string;
       match: MatchKind;
       position: number;
