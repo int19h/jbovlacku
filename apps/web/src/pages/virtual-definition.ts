@@ -172,6 +172,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     }
   } catch (error) {
     if (!context.live()) return;
+    if (error instanceof RequestError && error.unofferedView) return;
     if (error instanceof RequestError && error.code === "missing")
       return unavailable("This conversion is not in this snapshot.");
     if (error instanceof RequestError && error.code === "invalid_virtual")

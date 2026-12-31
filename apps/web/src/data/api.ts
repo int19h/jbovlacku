@@ -58,8 +58,16 @@ export class RequestError extends Error {
     public retryAt: number | null = retryAfterMs === null
       ? null
       : Date.now() + retryAfterMs,
+    public event: string | null = null,
+    public field: string | null = null,
   ) {
     super(message);
+  }
+  get unofferedView(): string | null {
+    return this.code === "view_not_offered" &&
+      this.field === "view" && eventId(this.event)
+      ? this.event
+      : null;
   }
 }
 /** A network or timeout failure where the request outcome is unknown. */
@@ -236,6 +244,11 @@ export async function objectBytes(
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
 export const serverReadEvents = new EventTarget();
+// Shared reads can finish after the page that started them closes.
+let readPage: AbortSignal | undefined;
+export function setReadPage(signal: AbortSignal) {
+  readPage = signal;
+}
 export interface MissedRead {
   snapshot: string;
   started: number;
@@ -271,6 +284,7 @@ async function readResponse(
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
   const { onRetryAfter, readStarted: _started, readSnapshot: _snapshot, ...fetchOptions } = options;
+  const page = readPage;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -329,10 +343,14 @@ async function readResponse(
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
     let code: string | null = null;
+    let event: string | null = null;
+    let field: string | null = null;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes));
       if (typeof parsed.message === "string") message = parsed.message;
       if (typeof parsed.code === "string") code = parsed.code;
+      if (typeof parsed.event === "string") event = parsed.event;
+      if (typeof parsed.field === "string") field = parsed.field;
     } catch {}
     const error = new RequestError(
       response.status,
@@ -340,7 +358,13 @@ async function readResponse(
       code,
       retryAt === null ? null : Math.max(0, retryAt - received),
       retryAt,
+      event,
+      field,
     );
+    if (error.unofferedView && localPeer(peer) && page && !page.aborted && !signal.aborted)
+      serverReadEvents.dispatchEvent(
+        new CustomEvent("unoffered-view", { detail: error.unofferedView }),
+      );
     if (code === "starting" && localPeer(peer) &&
         (!options.method || options.method === "GET"))
       serverReadEvents.dispatchEvent(new CustomEvent("starting", { detail: error }));
@@ -823,6 +847,10 @@ export async function getManifest(
     !isObject(value) ||
     !hashId(value.snapshot) ||
     (value.view !== undefined && !eventId(value.view)) ||
+    (value.served_views !== undefined &&
+      (!Array.isArray(value.served_views) ||
+        !value.served_views.every(eventId) ||
+        (!eventId(value.view) || !value.served_views.includes(value.view)))) ||
     (value.packages_available !== undefined &&
       typeof value.packages_available !== "boolean") ||
     !Array.isArray(value.packages) ||

@@ -16,6 +16,59 @@ Both import commands propose `simple-routes-shun-v1` with `work` set to `200000`
 To adopt the proposal, follow [Load a signed proposal](../packages/importer/README.md#load-a-signed-proposal).
 `load-cli.ts` saves the proposed view in `loaded-view.json`. At startup, `JVC_VIEW` overrides the saved view.
 
+## First load and recovery on a host with one disk
+
+Use this procedure when only the running service can reach the disk.
+For example, on Render a [persistent disk](https://render.com/docs/disks) is unavailable to build commands and [one-off jobs](https://render.com/docs/one-off-jobs).
+
+1. For a move, use the backup from [move steps 1–3](#move-the-dictionary).
+   For an importer proposal, [load it locally](development.md#initial-lensisku-data).
+   If the import has no `local-policy.json`, write `{"version":1,"writes":"stopped","refused_keys":[],"refused_bodies":[]}` there.
+   Make a [backup](#save-the-dictionary-and-restore-it) of the import.
+   After a loss use the latest verified backup instead.
+   Keep the printed line separately.
+   Save a copy of the current [policy](#stop-writes-or-refuse-one-key) as `policy` with writes stopped and both refusal lists intact.
+2. If you have a paid meaning index, save it separately with its profile and route.
+   After a loss use the saved copy.
+   On the source, allow space for a second copy of the index.
+   Use Node 24 in a writable directory where `vectors` does not exist.
+   Run this command to omit free pages that can contain deleted text.
+   If the command fails or stops early, discard the incomplete copy and repeat the command.
+   ```sh
+   node --input-type=module -e 'import {DatabaseSync} from "node:sqlite";
+   const db=new DatabaseSync(process.argv[1],{readOnly:true});
+   db.prepare("VACUUM INTO ?").run("vectors"); db.close()' "$JVC_DATA_DIR/semantic-vectors.sqlite"
+   ```
+3. Mount a writable disk at `/var/lib/jbovlacku` in the [container](development.md#container-package).
+   Leave `JVC_ALLOW_EMPTY`, `JVC_AI_ENABLED` and `JVC_SEMANTIC_INDEXING` unset.
+   Set the [health check](https://render.com/docs/health-checks) to `/api/health/live`.
+   Deploy with this temporary start command (on Render, [Docker Command](https://render.com/docs/docker)).
+   It answers the health check and returns HTTP 503 for everything else.
+   ```sh
+   node -e 'process.on("SIGTERM",()=>process.exit());require("http").createServer((q,r)=>{r.writeHead(q.url==="/api/health/live"?200:503);r.end()}).listen(+process.env.PORT,"0.0.0.0")'
+   ```
+
+4. Open a [shell on the running instance](https://render.com/docs/ssh) after it passes the check.
+   In each shell run `cd /app; D=/var/lib/jbovlacku; B=apps/server/dist/backup.js; df -h "$D"`.
+   If the old directory survived, choose another unused name in place of `new` here and in steps 6–8.
+   For a fresh restore, check that both `new` and `new.restore-incomplete` are unused.
+   Check [disk space](#move-the-dictionary) including room for growth and any old directory.
+5. Upload each file to the disk under a temporary name, for example `scp -s archive USER@HOST:/var/lib/jbovlacku/archive.part` from your machine.
+   Compare `sha256sum` on both machines before renaming the files to `archive`, `policy` and, if available, `vectors`.
+   Repeat any interrupted upload.
+6. Run `node "$B" --check "$D/archive"` and compare the digest with the saved one.
+   Run `node "$B" restore "$D/archive" "$D/new" --policy "$D/policy"`.
+   Check for `restore_complete` and review any policy differences.
+   If you lose the shell, restart with the temporary command to end any remaining restore.
+   Open a new shell as in step 4 and run `ls -la "$D"`.
+   If `new` exists, the restore finished. Compare `$D/new/local-policy.json` with `$D/new/local-policy.archived.json` if present and use the backup line for the start checks.
+   Otherwise remove only this attempt’s `new.restore-incomplete` if present and repeat step 6 from the files on disk.
+7. If you saved vectors, run `mv "$D/vectors" "$D/new/semantic-vectors.sqlite"` before starting the server.
+   After an interruption check the digest at the new name. Repeat the move only if the file is still at the old name.
+8. Set `JVC_DATA_DIR=/var/lib/jbovlacku/new` and the [public settings](#public-server-configuration) with a fresh `JVC_SERVER_ID`.
+   Apply [move step 4](#move-the-dictionary) before removing the temporary command.
+   Redeploy with the image default and continue with the checks in move steps 5–7.
+
 ## Public server configuration
 
 Set these environment variables when you run the server on the public internet behind a reverse proxy.
@@ -28,6 +81,11 @@ An empty `JVC_SERVER_ID` also stops the start.
 Each character is an ASCII character from `!` through `~`.
 The name has no space.
 The server checks the name before it accepts records.
+
+With `JVC_PUBLIC_ORIGIN` set, the server refuses to start unless the directory holds at least one accepted record.
+Check `JVC_DATA_DIR` and the disk mount if the server reports no records.
+Only for an intentionally empty dictionary, set `JVC_ALLOW_EMPTY=enabled` until the first record is accepted.
+Remove this setting afterwards so a wrong path stops the next start.
 
 | Variable                          | Value for a public server                                                                          | Reason                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -77,6 +135,11 @@ An unrecognized proxy that forwards no client header can look like one ordinary 
 Build and run the server either from the [container package](development.md#container-package) or from the [standalone app](development.md#standalone-app) bundle (`npm run build` and `npm run start:built`).
 To load an existing dictionary proposal before the first start, follow [initial Lensisku data](development.md#initial-lensisku-data).
 
+The public API offers only the view selected by `JVC_VIEW` or by the loader.
+The `served_views` list in `GET /api/v1/manifest` shows this offer.
+A read that names another view gets HTTP 422 with `view_not_offered` and `field: "view"`. It starts no evaluation.
+Readers can still fetch signed records, bodies and accepted history. They can use Mine in the browser with the server's view.
+
 The server keeps at most two live evaluations. Each starts a ranking worker on first demand.
 One calculation runs at a time across the server. Up to eight readers can wait, including readers of the same word.
 After one second a reader can see the definitions without the ranking. A later visit can use the finished answer.
@@ -99,6 +162,7 @@ A ready server accepts requests. If it cannot use a saved evaluation, it compute
 Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
 An open page that got this answer says that the server is starting, and reads itself again when the evaluation is there. The answer tells you nothing about whether a word has definitions.
 
+After an evaluation worker stops, a read of the server view can start its repair. The read can use the completed state during repair.
 After a write, the server evaluates the new state beside the requests. A record counts in the public view at the latest after the running evaluation and one more.
 Writes that come without a pause do not stop this. They cost one evaluation after the other, and the server saves an evaluation at most once a minute.
 
@@ -194,22 +258,23 @@ A restore does not bring back these things. Set them again on the new host:
 
 Give the new server another `JVC_SERVER_ID`, because old page positions of readers belong to the old name.
 Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
-The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
+The first start builds the search packages and the evaluation again. [Save and restore the meaning search index separately](#first-load-and-recovery-on-a-host-with-one-disk) to avoid paying for it again. If you must rebuild it, set [spending limits](#meaning-index-limits) first.
 The archive omits import files, and a new journal can publish a second copy of a definition.
 Keep the source archive, `journal.sqlite`, and the importer's key separately from the backup, along with each external dump at its recorded path for a SQL import (see the [importer README](../packages/importer/README.md)).
 
-To move the dictionary to another host without a lost write:
+### Move the dictionary
 
-1. Restart the old server without `JVC_AI_ENABLED`. Running requests for AI help end with the old process.
-2. Set `"writes":"stopped"` in the [policy](#stop-writes-or-refuse-one-key) of the old directory, and keep its `refused_keys`. Wait until the server logs `policy_loaded` with `"writes":"stopped"`.
-3. Make the backup and check it. Bring the archive to the new host and restore it without `--policy`.
-4. Start the new server without `JVC_AI_ENABLED`. If the old server had `JVC_VIEW` or `JVC_STATE_TRAVERSAL_LIMIT`, set the same values. The writes are still stopped, because the archive holds that policy.
-5. Wait until `GET /api/v1/manifest` answers. Make sure that its `snapshot` and `view` are those in the printed line of the restore. For a dictionary without a view, the line has `"view":null` and the manifest has `jve1:` with 64 zeros. Then send the readers to the new server.
-6. Set `"writes":"open"` in `local-policy.json` of the new directory, and keep its `refused_keys`. The server applies it within ten seconds.
-7. Compare the spending records with the provider's bill. Then restart the new server with `JVC_AI_ENABLED=enabled`.
+Keep the old directory until the new server works. Never reopen writes on the old server.
+If the policy file vanished, put it back before any restart. Otherwise the server loses its restrictions.
+If the source never had a policy, use the [empty policy](#stop-writes-or-refuse-one-key) with `writes` set to `stopped`.
 
-Keep the old directory until the new server works, and do not open its writes again. On a managed host, run the restore in the shell of the service, then change `JVC_DATA_DIR` in the settings of the service and restart it.
-If `local-policy.json` vanished while the server ran, its restrictions exist only in the memory of that server. Put the file back before the backup.
+1. Stop any separate index jobs. Restart the old server without `JVC_AI_ENABLED` or `JVC_SEMANTIC_INDEXING`.
+2. Change only `writes` to `stopped` in the old [policy](#stop-writes-or-refuse-one-key). Wait for `policy_loaded` with stopped writes and both refusal counts. Let any writes already in progress finish.
+3. Make and check the [backup](#save-the-dictionary-and-restore-it). For a destination with [one disk](#first-load-and-recovery-on-a-host-with-one-disk), follow that procedure with this backup. Otherwise, restore the archive on the new host with its stopped policy. For vectors, follow steps 2 and 7 of that procedure to save and install a compact copy.
+4. Keep AI and indexing off. Restore the source values of `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT`, including any explicit view override. For [meaning search](semantic-search.md), restore `JVC_SEMANTIC_PROFILE` and any `JVC_SEMANTIC_ROUTE`. Leave unused settings unset. An empty route prevents startup.
+5. Start the new server. Check the stopped policy and both counts in the log. Compare `snapshot` and `view` from `GET /api/v1/manifest` with the restore line. For a null view expect `jve1:` with 64 zeros. Investigate differences, including any newly withheld texts, before directing readers here.
+6. Use the [policy command](#stop-writes-or-refuse-one-key) to change only `writes` to `open` on the new server. Keep both `refused_keys` and `refused_bodies`. Check `policy_loaded` again.
+7. Compare spending records with the provider’s bill. To resume AI, set [`JVC_AI_KEY_FILE`](development.md#optional-ai-assistance) and restart with `JVC_AI_ENABLED=enabled`. Check meaning search before enabling indexing.
 
 These are the costs for a dictionary with 89,688 records on a virtual machine with fast local disks. Another host gives other times.
 
@@ -220,13 +285,22 @@ These are the costs for a dictionary with 89,688 records on a virtual machine wi
 | Check | 65 s | 0.35 GB | none |
 | Restore | about 6 min | 1.3 GB | 2.9 GB for the new directory |
 
-The first start after a restore showed the current dictionary after 32 seconds. The search packages, the saved evaluations and the meaning search index come on top of the 2.9 GB. In the original directory, the meaning search index alone had 2.1 GB.
+In a one-disk trial with two processors and 8 GiB of memory, the first start took 31 seconds. The directory and archive used 3.1 GB together without the vectors.
+In a separate trial, the command in [step 2](#first-load-and-recovery-on-a-host-with-one-disk) saved all 79,993 texts in 9 seconds. The source used 2,091 MB and the compact copy used 1,711 MB.
 The meaning search index of this dictionary has about 80,000 texts. From the recorded usage of earlier runs, a full rebuild needs about 8.6 million tokens, which cost between 0.09 and 0.34 USD at the [default prices](semantic-search.md).
 A server and a restore on one host need the memory of both at the same time.
 
 ### Stop writes or refuse one key
 
 `local-policy.json` in the data directory controls writes without a restart. Write a complete new file beside it and rename it over the old name. A rename is atomic, so the server never reads a half-written file.
+Without an editor, upload a replacement under a temporary name and check its digest before renaming it.
+To change only the write state, run this in the data directory with `stopped` or `open` as the last argument:
+
+```sh
+node -e 'const fs=require("fs"), p="local-policy.json", policy=JSON.parse(fs.readFileSync(p));
+policy.writes=process.argv[1]; fs.writeFileSync(p+".new",JSON.stringify(policy)); fs.renameSync(p+".new",p)' stopped
+```
+
 This empty policy clears every restriction:
 
 ```json
@@ -269,7 +343,7 @@ Until that restart, readers can still get a text that the server already has. If
 4. Wait for `policy_loaded` in the log. Its `refused_bodies` is the number of your rules.
 5. Leave free space equal to twice the size of the largest database file in the data directory. Restart the server with the same data directory. If records lost stored bodies, `bodies_withheld` gives their count.
 6. Search for the sentence again.
-7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. An older archive still holds the text.
+7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. Older archives and saved copies of `semantic-vectors.sqlite` can still hold the text. Delete those vector copies or keep them private.
 
 Each entry has exactly `hash`, `reason` and `since`. The rule names the text and not the record. If an entry has the field `event`, the server refuses the file and names that field.
 Keep the rule after the restart. It refuses the text when an author, another reader or an import sends it again. The answer to such a write has `"body_status":"withheld"`. `GET /api/v1/bodies/HASH` answers 403 `withheld`.
@@ -289,13 +363,14 @@ The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. T
 The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other indexed records use.
 Removal makes no provider calls. A record still waiting for indexing can need a new request for an input that the removal deleted. An interrupted provider call with no saved result follows the usual retry rules.
 
-The removal rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
+The server also checks a restored meaning index for refused texts that the dictionary no longer holds. Start the server with the policy before running a separate index job.
+The removal rewrites the affected databases, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
 If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
 A stop signal during the removal can take some seconds.
 
 The removal does not reach these copies:
 
-- old archives and disk snapshots
+- old archives, saved copies of `semantic-vectors.sqlite` and disk snapshots
 - browsers, proxies, saved search packages, other servers, and AI providers that already got the text
 
 ### Give the dictionary more room

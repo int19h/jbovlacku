@@ -156,7 +156,7 @@ export function personalScoresNote(
       clearTimer();
       timer = setTimeout(() => {
         timer = null;
-        if (finished || !context.live()) return;
+        if (finished || !context.live() || context.viewRefused?.()) return;
         noteText.data = options.order
           ? `${PERSONAL_NOT_READY_REASON} ${options.order}`
           : PERSONAL_NOT_READY_REASON;
@@ -167,7 +167,8 @@ export function personalScoresNote(
     showUnavailable(reason, retry) {
       finished = true;
       clearTimer();
-      if (!context.live()) return;
+      if (context.viewRefused?.()) note.remove();
+      if (!context.live() || context.viewRefused?.()) return;
       const orderPart = options.order ? ` ${options.order}` : "";
       noteText.data = retry
         ? `${reason}${orderPart}`

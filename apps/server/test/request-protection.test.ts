@@ -410,6 +410,7 @@ test("3.8.1 forged matching Host and Origin without public origin get 421", asyn
 test("3.8.2 forged matching Host and Origin with JVC_PUBLIC_ORIGIN set get 421", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const headers = {
@@ -814,6 +815,7 @@ test("3.8.13 configured JVC_PUBLIC_ORIGIN and JVC_CORS_ORIGINS read and write wh
   const srv = await spawnServer(
     {
       JVC_PUBLIC_ORIGIN: "https://dict.example",
+      JVC_ALLOW_EMPTY: "enabled",
       JVC_CORS_ORIGINS: "https://reader.example",
       JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
     },
@@ -890,6 +892,7 @@ test("3.8.13 configured JVC_PUBLIC_ORIGIN and JVC_CORS_ORIGINS read and write wh
 test("3.8.14 Host matching public origin with wrong http scheme in Origin gets 403 on the API", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const res = await sendHttp(srv.port, {
@@ -959,6 +962,7 @@ test("3.8.15 JVC_ALLOWED_HOSTS permits listed private host and rejects unlisted 
 test("3.8.16 GET /api/health/live and /api/health/ready succeed for any syntactically valid Host", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const liveRes = await sendHttp(srv.port, {
@@ -1258,6 +1262,7 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
     const abortController = new AbortController();
     abortController.abort();
@@ -1534,6 +1539,7 @@ test("R3-F3 aborted uploads and disconnected clients never call reportError whil
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
 
     const abortController = new AbortController();
@@ -1685,9 +1691,32 @@ test("disconnect after upload or during read still reports server failures once 
       ].join("\n"),
     );
 
+    const view = createEvent(
+      new Uint8Array(32).fill(59),
+      [],
+      "f".repeat(32),
+      { kind: "view.publish", parents: [] },
+      {
+        name: "R4 pattern view",
+        description: [],
+        roots: [],
+        rafsi_threshold: { numerator: 1, denominator: 1 },
+        H: { numerator: 3, denominator: 1 },
+        alpha: { numerator: 1, denominator: 2 },
+        excluded: [],
+        calculation: "simple-routes-bounds-v1",
+        work: 1000,
+        import_sets: [],
+        account_witnesses: [],
+        account_authority: false,
+        notes: [],
+      },
+    );
+
     const srv = await spawnServer(
       {
         JVC_PROTOTYPE_BATCH: "enabled",
+        JVC_VIEW: view.envelope.id,
         JVC_TEST_HOOK_FILE: hookStatePath,
       },
       { withAi: true, entryPath },
@@ -1749,27 +1778,6 @@ test("disconnect after upload or during read still reports server failures once 
       });
       assert.equal(seedRes.status, 201);
 
-      const view = createEvent(
-        new Uint8Array(32).fill(59),
-        [],
-        "f".repeat(32),
-        { kind: "view.publish", parents: [] },
-        {
-          name: "R4 pattern view",
-          description: [],
-          roots: [],
-          rafsi_threshold: { numerator: 1, denominator: 1 },
-          H: { numerator: 3, denominator: 1 },
-          alpha: { numerator: 1, denominator: 2 },
-          excluded: [],
-          calculation: "simple-routes-bounds-v1",
-          work: 1000,
-          import_sets: [],
-          account_witnesses: [],
-          account_authority: false,
-          notes: [],
-        },
-      );
       const viewRes = await sendHttp(srv.port, {
         method: "POST",
         path: "/api/v1/events",

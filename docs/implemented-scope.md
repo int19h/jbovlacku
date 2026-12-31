@@ -231,7 +231,7 @@ Settings can show Zbalermorna beside Latin headwords on word and search pages. A
 Remote lexical search, word pages, and downloaded language packages exclude definitions whose receipts are not effective.
 Word pages and language packages retain effective deprecated definitions.
 Remote search includes them through its retired-results filter and shows each publication's status.
-Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches also use their requested view.
+Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches accept pins for the server's view.
 The author of a native definition can retire and restore it from the word page and the definition page, also with a successor key after an accepted handover. One signed record settles a conflict between devices.
 The card shows the status to every reader and shows the author the saved choice, its delivery and the known result. Rafsi claims and imported definitions have no such controls yet.
 
@@ -704,7 +704,10 @@ Offline browser meaning search remains unfinished. An unconfigured host reports 
 
 ## Ranking and views
 
-The site view is the server's selected signed view, and the Trust page can use another retained signed view by its event ID.
+The server's selected view is the only view in its `served_views` list.
+Public reads return HTTP 422 with `view_not_offered` for other views, including requests for older snapshots. The server checks the view before evaluation. Signed records, bodies and accepted history remain readable.
+The Trust page checks the list before it saves a signed view choice.
+A refusal names the view and offers one action to return to the server's view. Mine and its private choices stay saved.
 A signed view names `simple-routes-bounds-v1`, `simple-routes-shun-v1`, or `simple-routes-shun-f64-v1` as its calculation profile.
 The float profile supports admission, row preparation, propagation, decisions, and owned session word results in Rust.
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.

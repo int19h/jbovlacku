@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { shareKeyChanges, stopPosts } from "./data/api.ts";
+import { forgetHere, serverReadEvents, setReadPage, shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -276,6 +276,7 @@ async function start() {
     controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    setReadPage(signal);
     const { again } = options;
     const update = takePageUpdate(options.restoringHistory);
     if (!again && !update?.depth) shell.resetNoticeSpace();
@@ -308,11 +309,13 @@ async function start() {
     main.style.flexBasis = again || place ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
+    let viewNotice: HTMLElement | undefined;
     const context: RenderContext = {
       main,
       live: () => current === revision,
       signal,
       readRetryAttempt,
+      viewRefused: () => Boolean(viewNotice),
       restoringHistory: options.restoringHistory,
       again,
       samePage,
@@ -323,6 +326,30 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
+    serverReadEvents.addEventListener("unoffered-view", (event) => {
+      const view = (event as CustomEvent<string>).detail;
+      if (!context.live() || route.segments[0] === "trust" || viewNotice) return;
+      const back = button("Back to the server's view", async () => {
+        try {
+          if (session.preferences.view) await session.setPreferences({ view: null });
+        } catch {
+          return;
+        }
+        if (!context.live()) return;
+        const target = new URL(location.href);
+        target.searchParams.delete("after");
+        forgetHere();
+        navigate(target.href, { replace: true, state: {} });
+      }, { class: "btn" });
+      viewNotice = el(
+        "section",
+        { class: "shell-notice", "aria-label": "View unavailable" },
+        p(`This server does not offer view ${view}.`),
+        back,
+      );
+      shell.notices.append(viewNotice);
+    }, { signal });
+    signal.addEventListener("abort", () => viewNotice?.remove(), { once: true });
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";

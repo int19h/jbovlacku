@@ -1854,7 +1854,13 @@ Remove deletes the saved name with its entry. Another private choice about the s
 Removing a root removes its starting allocation, but independent incoming routes can still supply influence.
 Ignore blocks the identity and routes through it in the personal view.
 The trust page distinguishes public records, private overrides, and the active public view.
-The site view is the server's selected signed view by default. The reader can choose another retained signed view by its event ID, and can return to the server's view. Each signed view names its calculation profile, so this explicit choice is the only way to change the profile. The page names the profile of the view in use and its route rule. No view is rewritten and no view ID changes.
+The site view is the server's selected signed view by default. The reader can choose a signed view by its event ID if the server offers it.
+The Trust page checks the server's list before it saves a choice. Each signed view names its calculation profile, and the page shows that profile and its route rule.
+When browser Back or Forward restores Trust, the page reads the server's current list. An immediate page update uses the list it just read.
+If the server refuses a view from a saved choice or page, the page names that view and offers “Back to the server's view”.
+The refusal belongs to the page that asked for that view. A late answer from a page the reader left cannot open a notice on the next page.
+That action clears the signed view choice and reads the page again. It keeps Mine and the reader's private choices.
+A definition page can still show its signed text while its scores are unavailable.
 A result from a calculation profile this client does not know gives no scores and no order. The word page then shows definitions in event order and says so, with the profile name. Nothing substitutes another profile or a number.
 Remembered search results belong to the view choice that produced them: a signed view ID, or the server's view. After a different choice, browser Back starts a new search under the current choice instead of restoring old hits and cursors. Under the same choice the results are restored without a request, with their fixed snapshot and view for later pages.
 Private preferences remain local unless the user explicitly exports them. The export file holds the saved names inside their entries. A public publish button never appears as an automatic save for private changes.
@@ -1867,7 +1873,7 @@ Each import entry exposes its source, importer, and exact publication selection.
 
 It labels H as “Outward allowance,” not reach or a depth limit.
 It labels H=3 and alpha=1/2 as initial values for real-use tuning.
-Users can pin a retained view version by choosing its exact event ID, or create a personal overlay. Browsing a view's history and following the later changes of another view need a view history endpoint.
+Users can pin an offered view version by choosing its exact event ID, or create a personal overlay. Browsing a view's history and following the later changes of another view need a view history endpoint.
 Results always name an exact view event. If a known newer view body is unavailable, label the older selection explicitly.
 
 The reference personal overlay adds the current identity with `q=1` only when no allocation already names its continuity group.
@@ -2459,7 +2465,7 @@ Capabilities = {
 }
 ManifestResponse = {
   snapshot: ID, logical_inventory: ID, manifest: FormatManifest,
-  view: event-ID, packages_available: boolean,
+  view: event-ID, served_views: [event-ID], packages_available: boolean,
   accepted_cursor: cursor, materialized_cursor: cursor,
   packages: [{language: string, hash: ID, bytes: integer}],
   package_versions: [{language: string, version: integer, hash: ID, bytes: integer}]
@@ -2772,12 +2778,16 @@ A no-judgment candidate has an exact zero score when complete graph inputs suppo
 
 The server returns HTTP 200 for the manifest when publication receipts cannot be evaluated.
 Its snapshot, inventory manifest, cursors, and declared `view` remain available for record synchronization and policy inspection.
-The declared view does not claim successful evaluation. Readers can choose another view without changing the server's declaration.
-Without a configured view, the declaration uses `jve1:` followed by 64 zeroes. This sentinel does not identify an available signed policy.
+The manifest lists the views that the operator offers in `served_views`, starting with the server's own `view`.
+This list declares which views the server offers. A listed view can still lack a result.
+If a read names an unlisted view, the server returns HTTP 422 with `code: "view_not_offered"`, `field: "view"`, and the requested ID in `event`.
+This applies to query and JSON parameters, including requests with a snapshot. A refusal starts no evaluation.
+Signed records, bodies and accepted history remain available under their usual retention rules.
 
+Without a configured view, the declaration uses `jve1:` followed by 64 zeroes. This sentinel does not identify an available signed policy.
 Clients treat this sentinel as no selected view and do not fetch a signed policy for it.
 Record synchronization requires a real view selection and never saves this sentinel as the inventory's view.
-A reader's explicit selection of a real signed view still overrides the server declaration.
+Older servers can omit `served_views`.
 
 When publication receipts cannot be evaluated, the manifest sets `packages_available: false` and returns empty `packages` and `package_versions` arrays.
 Package downloads then return HTTP 503 with `resource_unavailable`. Existing downloaded packages remain available in the browser under their saved snapshots.

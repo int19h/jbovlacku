@@ -31,6 +31,7 @@ export interface RenderContext {
   signal: AbortSignal;
   /** The numbered read retry for this render, or zero for an ordinary visit. */
   readRetryAttempt?: number;
+  viewRefused?: () => boolean;
   /** Back or Forward restores saved result context without repeating inference. */
   restoringHistory?: boolean;
   /** This render reads the same page again after a start of the server. */

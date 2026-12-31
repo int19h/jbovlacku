@@ -769,7 +769,8 @@ test("the identity fields stay for the last four published snapshots under the c
   for (const snapshot of snapshots) await read(snapshot);
   assert.deepEqual(started, []);
 
-  // A view that the server does not publish takes the usual way.
+  // An offered alternate uses its own evaluation.
+  h.service.options.servedViews = [other.envelope.id];
   assert.equal(
     (await read(snapshots[3], other.envelope.id)).view,
     other.envelope.id,
