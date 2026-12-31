@@ -53,13 +53,13 @@ export async function runImportCommand(detail: boolean) {
       throw new Error(`The import command requires ${flag}.`);
   if (!sign && !checkExisting)
     throw new Error(
-      "This command signs a local proposal. Add --sign to use the supplied disposable seed.",
+      "This command signs a local proposal. Add --sign to use the supplied seed.",
     );
   const output = resolve(flags.get("--output")!);
   const seedPath = resolve(flags.get("--seed")!);
   if (seedPath === output || seedPath.startsWith(`${output}${sep}`))
     throw new Error(
-      "Keep the disposable seed outside the import output directory.",
+      "Keep the seed outside the import output directory.",
     );
   await initializeCore(
     await readFile(
@@ -69,7 +69,7 @@ export async function runImportCommand(detail: boolean) {
   const seedText = (await readFile(seedPath, "utf8")).trim();
   if (!/^[0-9a-f]{64}$/.test(seedText))
     throw new Error(
-      "The disposable seed file must contain 64 lowercase hexadecimal digits.",
+      "The seed file must contain 64 lowercase hexadecimal digits.",
     );
   const roots = parseProtocolJson<Roots>(
     await readFile(flags.get("--roots")!),

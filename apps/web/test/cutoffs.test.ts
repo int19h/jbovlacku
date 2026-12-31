@@ -835,7 +835,7 @@ test("a record page takes a cutoff only from the answer that it shows", async ({
     });
   });
   await page.goto("/about");
-  await expect(page.locator("#main h1")).toBeVisible();
+  await expect(main(page).locator("h1")).toHaveText("About jbovlacku");
   await page.evaluate(async () => {
     const { setPreferredView } = await import(String("/src/data/api.ts"));
     setPreferredView("jve1:" + "1".repeat(64));
@@ -967,7 +967,7 @@ test("after a person signs a theft notice, no page of this browser shows the old
     await expect(activityRow(target, idOf(definition))).toBeVisible();
     await silent(main(target));
     await openInApp(target, `/word/${spelling}`);
-    await expect(target.locator("article.definition")).toHaveCount(1);
+    await expect(target.locator(`article.definition[data-key="${idOf(definition)}"]`)).toHaveCount(1);
   };
   // Both tabs read the word and the key just before the signature.
   const second = await context.newPage();

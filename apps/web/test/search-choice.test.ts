@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
-import { offerFixtureView, corePath, fixture } from "./helpers.ts";
+import { clickPageStatus, offerFixtureView, corePath, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
@@ -184,7 +184,7 @@ test("remote search keeps its starting view on Show more, reruns on Back, and up
     await setSignedViewInTab(second, page, shun);
     await page.unroute(/\/api\/v1\/search\?.*[?&]after=/);
     const beforeUpdate = calls.length;
-    await updateButton.click();
+    await clickPageStatus(page, "Update this page");
     await expect
       .poll(() => calls.slice(beforeUpdate).some((c) => c.view === shun))
       .toBe(true);
