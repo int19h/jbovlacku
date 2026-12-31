@@ -361,7 +361,7 @@ export async function compromisePage(
             : ""),
         note: noteOf(transport.body, kind),
       };
-      if (target.startsWith("jvr1:") && labels.get(envelope.id) !== target) row.subject = labels.get(envelope.id) ?? "";
+      if (target.startsWith("jvr1:") && labels.get(envelope.id) !== target) row.subject = labels.get(envelope.id) ?? row.subject;
       if (target.startsWith("jve1:")) row.subject = words.get(target) ?? "";
       else if (described.subject.startsWith("ed25519:"))
         row.subject = compact(described.subject);
