@@ -33,6 +33,12 @@ import {
   forgetProfile,
 } from "../components/attribution.ts";
 
+function showKeyError(app: App, alert: HTMLElement, error: unknown) {
+  alert.textContent = describe(error);
+  alert.hidden = false;
+  app.announce(alert.textContent, alert.checkVisibility({ visibilityProperty: true }) ? "off" : "polite");
+}
+
 /**
  * Tracks focus from a form submit until its key work settles. Focus may be
  * moved only when it is still on the element that was focused at submit, or
@@ -486,9 +492,7 @@ export async function identityPage(
               state.focus({ preventScroll: true });
           }
         } catch (error) {
-          unlockError.textContent = describe(error);
-          unlockError.hidden = false;
-          app.announce(unlockError.textContent);
+          showKeyError(app, unlockError, error);
           submit.disabled = false;
           if (focus.shouldRestore())
             pass.input.focus({ preventScroll: true });
@@ -770,14 +774,14 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
     if (Array.from(pass.input.value).length < 12) {
       createError.textContent = "Use at least 12 characters.";
       createError.hidden = false;
-      app.announce(createError.textContent);
+      app.announce(createError.textContent, "off");
       pass.input.focus();
       return;
     }
     if (pass.input.value !== repeat.input.value) {
       createError.textContent = "The passphrases do not match.";
       createError.hidden = false;
-      app.announce(createError.textContent);
+      app.announce(createError.textContent, "off");
       return;
     }
     const focus = trackSubmitFocus();
@@ -803,15 +807,13 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
       focus.dispose();
       rerender();
     } catch (error) {
-      createError.textContent = describe(error);
-      createError.hidden = false;
-      app.announce(createError.textContent);
       submit.disabled = false;
       if (session.identity !== identityBefore) {
         focus.dispose();
         rerender();
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
+      showKeyError(app, createError, error);
     }
   });
   main.append(form);
@@ -886,7 +888,7 @@ function importBackupForm(
     if (!selected) {
       importError.textContent = "Select a backup file.";
       importError.hidden = false;
-      app.announce(importError.textContent);
+      app.announce(importError.textContent, "off");
       return;
     }
     const focus = trackSubmitFocus();
@@ -905,9 +907,6 @@ function importBackupForm(
       focus.dispose();
       rerender();
     } catch (error) {
-      importError.textContent = describe(error);
-      importError.hidden = false;
-      app.announce(importError.textContent);
       submit.disabled = false;
       // A rerender is only for a changed selected identity. Otherwise the
       // form, its alert and focus stay where the user left them.
@@ -916,6 +915,7 @@ function importBackupForm(
         rerender();
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
+      showKeyError(app, importError, error);
     }
   });
   void mode;
@@ -977,7 +977,7 @@ function backupTestForm(
     if (!selected) {
       testError.textContent = "Select a backup file.";
       testError.hidden = false;
-      app.announce(testError.textContent);
+      app.announce(testError.textContent, "off");
       return;
     }
     const focus = trackSubmitFocus();
@@ -988,9 +988,7 @@ function backupTestForm(
       app.announce("The backup unlocked and matches this identity.");
       succeed(focus.shouldRestore());
     } catch (error) {
-      testError.textContent = describe(error);
-      testError.hidden = false;
-      app.announce(testError.textContent);
+      showKeyError(app, testError, error);
       submit.disabled = false;
       if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });

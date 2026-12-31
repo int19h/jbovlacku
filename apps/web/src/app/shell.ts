@@ -15,7 +15,8 @@ export interface Shell {
   notices: HTMLElement;
   resetNoticeSpace: () => void;
   status: HTMLElement;
-  announce: (message: string) => void;
+  /** Use "off" when an inline alert already reads the same text. */
+  announce: (message: string, live?: "polite" | "off") => void;
   searchInput: HTMLInputElement;
   setViewLabel: (label: string) => void;
   /** Called when the search query changes while typing. */
@@ -140,6 +141,7 @@ export function buildShell(
     if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
     noticeTop = nextTop;
     viewHeight = innerHeight;
+    placeStatus();
   };
   new ResizeObserver(syncNotices).observe(notices);
   new MutationObserver(syncNotices).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
@@ -205,17 +207,52 @@ export function buildShell(
   // before that would start a send whose answer nothing can check.
   delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let watchedFocus: Element | null = null;
+  const placeStatus = () => {
+    const active = status.textContent ? document.activeElement : null;
+    const target = active === document.body || active === main ? null : active;
+    if (target !== watchedFocus) {
+      if (watchedFocus) statusResize.unobserve(watchedFocus);
+      if (target) statusResize.observe(target);
+      watchedFocus = target;
+    }
+    if (!status.textContent) return;
+    const { left, right, height } = status.getBoundingClientRect();
+    const top = (visualViewport?.offsetTop ?? 0) + 8;
+    const bottom = Math.max(top, top + (visualViewport?.height ?? innerHeight) - height - 16);
+    const aboveNotices = Math.max(top, Math.min(bottom, innerHeight - noticeHeight - height));
+    const focus = active === document.body ? undefined : active?.getBoundingClientRect();
+    const overlap = (y: number) => focus &&
+      focus.left < right && focus.right > left
+      ? Math.max(0, Math.min(y + height, focus.bottom) - Math.max(y, focus.top)) : 0;
+    // Try the window edge too when making room for notices would cover focus.
+    const y = [aboveNotices, top, bottom].reduce((best, next) => overlap(next) < overlap(best) ? next : best);
+    if (status.style.top !== `${y}px`) status.style.top = `${y}px`;
+  };
+  const statusResize = new ResizeObserver(placeStatus);
+  statusResize.observe(status);
+  statusResize.observe(main);
+  for (const event of ["focusin", "focusout", "scroll"])
+    addEventListener(event, () => queueMicrotask(placeStatus), true);
+  visualViewport?.addEventListener("resize", placeStatus);
+  visualViewport?.addEventListener("scroll", placeStatus);
   return {
     main,
     notices,
     resetNoticeSpace: () => { setSpace(fixedHeight()); syncNotices(); },
     status,
     searchInput,
-    announce(message: string) {
+    announce(message, live = "polite") {
+      status.ariaLive = live;
       status.textContent = message;
       clearTimeout(statusTimer);
-      if (message)
-        statusTimer = setTimeout(() => (status.textContent = ""), 8000);
+      if (message) {
+        placeStatus();
+        statusTimer = setTimeout(() => {
+          status.textContent = "";
+          placeStatus();
+        }, Math.max(8000, message.length * 60));
+      }
     },
     setViewLabel(label: string) {
       viewLink.textContent = label;
