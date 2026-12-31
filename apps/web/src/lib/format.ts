@@ -180,16 +180,17 @@ export function retryDate(atMs: number, now = new Date()): string {
   return dayMonth(new Date(atMs), now);
 }
 /** Local clock or date text for a Retry-After deadline. */
-export function retryTime(atMs: number, now = new Date()): string {
+export function retryTime(atMs: number, until = false, now = new Date()): string {
   const date = new Date(atMs);
-  if (atMs - now.getTime() >= 2 * 86400000) return dayMonth(date, now);
+  if (atMs - now.getTime() >= 2 * 86400000)
+    return `${until ? "until" : "on"} ${dayMonth(date, now)}`;
   const sameDay =
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
   return sameDay
-    ? clockTime(date)
-    : `${dayMonth(date, now)} at ${clockTime(date)}`;
+    ? `${until ? "until" : "at"} ${clockTime(date)}`
+    : `${until ? "until" : "on"} ${dayMonth(date, now)} at ${clockTime(date)}`;
 }
 /** Relative duration text for retry schedules, such as "in 2 minutes". */
 export function inDuration(milliseconds: number): string {

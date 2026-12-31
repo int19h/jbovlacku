@@ -1770,3 +1770,61 @@ for (const change of ["identity", "choices"]) {
     assert.notEqual(ranking.overlay, overlayDigest(worker.messages[0]!.overlay));
   });
 }
+
+for (const groupedFirst of [true, false]) {
+  test(`plain and grouped reads do not share a running or timed out job, grouped first = ${groupedFirst}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const started = gate();
+    const slow = new FakeWorker(() => { started.release(); return null; });
+    const next = new FakeWorker();
+    const ranker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: null },
+      async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+      () => slow.terminated ? next : slow,
+    );
+    const read = (withSpelling: boolean) => ranker.rank(word("1"), {
+      ...makeWordResponse(hash("a")), withSpelling,
+    });
+    const first = assert.rejects(read(groupedFirst), /took too long/);
+    await started.wait;
+    const second = read(!groupedFirst);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(60_000);
+    await first;
+    assert.equal((await second).scores.length, 1);
+    await assert.rejects(read(groupedFirst), /took too long/);
+    await read(!groupedFirst);
+    assert.equal(next.messages.length, 1);
+  });
+}
+
+test("completed plain and grouped rankings survive a held reply separately", async () => {
+  const hold = gate();
+  const started = gate();
+  const worker = new FakeWorker(async request => {
+    started.release();
+    await hold.wait;
+    return {
+      type: "ranked", id: request.id,
+      result: coreResult(overlayDigest(request.overlay)),
+    };
+  });
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: null },
+    async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+    () => worker,
+  );
+  const read = (withSpelling: boolean) =>
+    ranker.rank(word("1"), { ...makeWordResponse(hash("a")), withSpelling });
+  const grouped = read(true);
+  await started.wait;
+  const plain = read(false);
+  await new Promise(resolve => setImmediate(resolve));
+  hold.release();
+  await Promise.all([plain, grouped]);
+  assert.equal(worker.messages.length, 2);
+  await Promise.all([read(true), read(false)]);
+  assert.equal(worker.messages.length, 2);
+});
