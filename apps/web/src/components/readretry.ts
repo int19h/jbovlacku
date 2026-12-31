@@ -26,7 +26,7 @@ export function appendReadRetry(
   error: unknown,
   context: RenderContext,
   announce: (message: string) => void,
-  options?: { label?: string; always?: boolean; preserveMeaning?: boolean },
+  label?: string,
 ): boolean {
   const attempt = context.readRetryAttempt ?? 0;
   if (attempt > 0) {
@@ -34,21 +34,21 @@ export function appendReadRetry(
     container.append(p(message, "notice"));
     announce(`${message} ${describe(error)}`);
   }
-  if (!options?.always && (!(error instanceof RequestError) || error.status !== 503)) return false;
-  container.append(retryReading(context, options));
+  if (!label && (!(error instanceof RequestError) || error.status !== 503)) return false;
+  container.append(retryReading(context, label));
   return true;
 }
-function retryReading(context: RenderContext, options?: { label?: string; preserveMeaning?: boolean }): HTMLButtonElement {
+function retryReading(context: RenderContext, label?: string): HTMLButtonElement {
   const target = currentTarget();
   const attempt = (context.readRetryAttempt ?? 0) + 1;
-  const control = button(options?.label ?? "Retry reading", async () => {
+  const control = button(label ?? "Retry reading", async () => {
     control.disabled = true;
     try {
-      if ((await context.allowRedraw?.()) !== false && context.live())
-        await redraw({
-          ...(options?.preserveMeaning ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {}),
-          [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) },
-        });
+      if ((await context.allowRedraw?.()) !== false && context.live()) {
+        const meaning = control.closest("[aria-labelledby='meaning-heading']") ? { dictionaryMeaning: undefined }
+          : context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
+        redraw({ ...meaning, [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+      }
     } finally {
       if (context.live()) control.disabled = false;
     }

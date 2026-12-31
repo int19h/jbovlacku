@@ -906,7 +906,7 @@ export async function searchPage(
       const reason = errorReason(error);
       if (!seen.has(reason.key)) { seen.add(reason.key); block.append(reason.node); }
     }
-    appendReadRetry(block, initialErrors[0], context, app.announce, { label: "Retry search", always: true, preserveMeaning: true });
+    appendReadRetry(block, initialErrors[0], context, app.announce, "Retry search");
     results.replaceChildren(block);
   }
   expanding = false;
@@ -1108,8 +1108,9 @@ function hitRow(
     spelling: hit.word.spelling,
     choice,
   };
+  let defStatus = retired ? "deprecated" : undefined;
   const mount = (options: JudgmentOptions) => {
-    const live: JudgmentOptions = { ...options, view: remote?.view, signal: context.signal };
+    const live: JudgmentOptions = { status: defStatus, ...options, view: remote?.view, signal: context.signal };
     if (choice.unavailable) {
       controlSlot.replaceChildren();
       const slot = scoreSlot(app, target, live, controlSlot, false, true);
@@ -1117,7 +1118,7 @@ function hitRow(
     }
     const control = judgmentControl(app, target, live);
     controlSlot.replaceChildren(control);
-    return (patch: JudgmentOptions) => updateJudgmentControl(control, patch);
+    return (patch: JudgmentOptions) => updateJudgmentControl(control, { status: defStatus, ...patch });
   };
   const applyBody = (body: DefinitionBody) => {
     previewRich(textNode, body.text, query);
@@ -1141,6 +1142,7 @@ function hitRow(
       const prefetched = recordPromise ? await recordPromise : null;
       if (!context.live()) return;
       if (prefetched?.body) applyBody(prefetched.body);
+      if (word) defStatus = word.statuses.find((s) => s.event === previewId)?.state;
       const applyView = (view: ViewScores, update?: (patch: JudgmentOptions) => void) => {
         const first = view.calculation ? view.layers[0] : null;
         if (wordLinks && first?.length === 1 && first[0] !== previewId)
@@ -1164,15 +1166,9 @@ function hitRow(
         else mount(options);
       };
       const noRank = definitionExclusion(word, previewId);
-      if (!word || noRank) {
-        mount({ score: null, unavailable: true, noRank });
-      } else if (personal) {
-        const update = mount({
-          score: null,
-          unavailable: true,
-          personal: true,
-          reason: PERSONAL_NOT_READY_REASON,
-        });
+      if (!word || noRank) mount({ score: null, unavailable: true, noRank });
+      else if (personal) {
+        const update = mount({ score: null, unavailable: true, personal: true, reason: PERSONAL_NOT_READY_REASON });
         const rank = () => void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,

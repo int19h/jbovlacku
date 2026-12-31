@@ -886,3 +886,314 @@ test("wizard first step marks retired definitions and does not count them as act
   await expect(typed).toContainText("Only retired definitions exist: cukta (1 retired).");
   await expect(typed.locator("li").first()).toContainText("Retired");
 });
+
+test("only Retry reading inside Similar in meaning starts a meaning search", async ({
+  page,
+}) => {
+  const realManifest = await (await page.request.get("/api/v1/manifest")).json();
+  const meaning = await meaningService(page, 1);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+
+  await page.goto("/search?q=seed&lang=en");
+  const meaningRegion = page.getByRole("region", { name: "Similar in meaning" });
+  await meaningRegion.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
+
+  await page.route("**/api/v1/words/**", (route) => route.abort());
+  let failMode: "none" | "partial" | "starting" | "all" = "partial";
+  await page.route("**/api/v1/search?*", (route) => {
+    const grp = new URL(route.request().url()).searchParams.get("group");
+    if (failMode === "all" || (failMode !== "none" && grp === "definitions"))
+      return route.fulfill({
+        status: 503,
+        headers: failMode === "starting" ? { "retry-after": "60" } : {},
+        json: {
+          code: failMode === "starting" ? "starting" : "resource_unavailable",
+          message: failMode === "starting" ? "The server is starting." : "Definitions temporarily down.",
+          event: null,
+          field: null,
+        },
+      });
+    return route.fulfill({
+      json: {
+        snapshot: realManifest.snapshot,
+        view: fixture().view,
+        all_lojban: true,
+        hits: grp === "lojban" ? [{ ...remoteHit(1), match: "headword" }] : [remoteHit(2)],
+        next: null,
+      },
+    });
+  });
+
+  const defs = page.getByRole("region", { name: "Definitions", exact: true });
+  const words = page.getByRole("region", { name: "Lojban words", exact: true });
+
+  // 1. Partial failure + failed meaning search: group "Retry reading" sends 0 meaning requests.
+  failMode = "partial";
+  meaning.fail = true;
+  await page.goto("/search?q=partfail&lang=en");
+  await expect(words.locator("article")).toHaveCount(1);
+  await expect(defs.getByRole("button", { name: "Retry reading", exact: true })).toBeVisible();
+  await expect(meaningRegion).toContainText("Synthetic meaning failure.");
+  let before = meaning.calls.length;
+  failMode = "none";
+  meaning.fail = false;
+  await defs.getByRole("button", { name: "Retry reading", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(meaningRegion.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  expect(meaning.calls.length - before).toBe(0);
+
+  // 2. Partial failure + held (in-flight) meaning search: group "Retry reading" sends 0 meaning requests.
+  failMode = "partial";
+  let sawRunning = () => {};
+  const runningStarted = new Promise<void>((r) => { sawRunning = r; });
+  let releaseRunning = () => {};
+  meaning.onSemanticCall = () => sawRunning();
+  meaning.holdSemantic = () => new Promise<void>((r) => { releaseRunning = r; });
+  await page.goto("/search?q=partrunning&lang=en");
+  await expect(words.locator("article")).toHaveCount(1);
+  await expect(defs.getByRole("button", { name: "Retry reading", exact: true })).toBeVisible();
+  await runningStarted;
+  before = meaning.calls.length;
+  meaning.onSemanticCall = null;
+  meaning.holdSemantic = null;
+  failMode = "none";
+  await defs.getByRole("button", { name: "Retry reading", exact: true }).click();
+  releaseRunning();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(meaningRegion.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  expect(meaning.calls.length - before).toBe(0);
+
+  // 3. Partial failure + saved meaning search: group "Retry reading" keeps existing meaning results.
+  failMode = "partial";
+  await page.goto("/search?q=partsaved&lang=en");
+  await expect(defs.getByRole("button", { name: "Retry reading", exact: true })).toBeVisible();
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
+  before = meaning.calls.length;
+  failMode = "none";
+  await defs.getByRole("button", { name: "Retry reading", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
+  expect(meaning.calls.length - before).toBe(0);
+
+  // 4. Bottom Page status notice + failed meaning search: "Retry reading" sends 0 meaning requests.
+  failMode = "starting";
+  meaning.fail = true;
+  await page.goto("/search?q=startnotice&lang=en");
+  const pageStatus = page.getByRole("region", { name: "Page status" });
+  await expect(pageStatus.getByRole("button", { name: "Retry reading", exact: true })).toBeVisible();
+  await expect(meaningRegion).toContainText("Synthetic meaning failure.");
+  before = meaning.calls.length;
+  failMode = "none";
+  meaning.fail = false;
+  await pageStatus.getByRole("button", { name: "Retry reading", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(meaningRegion.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  expect(meaning.calls.length - before).toBe(0);
+
+  // 5. After Retry search left dictionaryMeaning === null, "Retry reading" inside Similar in meaning runs in one press.
+  failMode = "all";
+  meaning.fail = true;
+  await page.goto("/search?q=meaningretry&lang=en");
+  const results = page.getByRole("region", { name: "Search results" });
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toBeVisible();
+  await expect(meaningRegion).toContainText("Synthetic meaning failure.");
+  failMode = "none";
+  await results.getByRole("button", { name: "Retry search", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await meaningRegion.getByRole("button", { name: "Try meaning search again" }).click();
+  await expect(meaningRegion).toContainText("Synthetic meaning failure.");
+  const meaningRetry = meaningRegion.getByRole("button", { name: "Retry reading", exact: true });
+  await expect(meaningRetry).toBeVisible();
+  meaning.fail = false;
+  before = meaning.calls.length;
+  await meaningRetry.click();
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
+  expect(meaning.calls.length - before).toBe(1);
+});
+
+test("retired search hits match word-page score wording in both views, in Similar in meaning, and in saved packages", async ({
+  page,
+}) => {
+  const f = fixture();
+  const realWord = await (
+    await page.request.get(`/api/v1/words/${encodeURIComponent(f.words.cukta)}?inputs=1`)
+  ).json();
+  const cuktaEnv = await (
+    await page.request.get(`/api/v1/events/${encodeURIComponent(f.definitions.cukta1)}`)
+  ).json();
+  const meaning = await meaningService(page, 1);
+  const meaningRec = meaning.records[0];
+
+  const RETIRED_TITLE = "Retired. Its judgments do not count toward its score.";
+  const RETIRED_ARIA = "Retired definition. Its judgments do not count toward its score.";
+  const RETIRED_NOTE =
+    "This definition is retired. Its judgments stay on record but do not count toward its score.";
+  const RET_W1 = `jvw1:${"8".repeat(64)}`;
+  const RET_W2 = `jvw1:${"9".repeat(64)}`;
+  const zero = { numerator: "0", denominator: "1" };
+  const retiredWordFor = (event: string) => ({
+    ...realWord,
+    definitions: [event],
+    layers: [],
+    statuses: [{ ...realWord.statuses[0], event, state: "deprecated" }],
+    scores: [
+      {
+        target: event,
+        support: [zero, zero],
+        opposition: [zero, zero],
+        net: [zero, zero],
+        direct_reviewers: 0,
+        status: "deprecated",
+      },
+    ],
+    unavailable_scores: [],
+    ranking_inputs: realWord.ranking_inputs
+      ? {
+          ...realWord.ranking_inputs,
+          publications: [
+            {
+              ...realWord.ranking_inputs.publications.find((p: any) => p.id === f.definitions.cukta1),
+              id: event,
+              status: "deprecated",
+            },
+          ],
+          judgments: {},
+        }
+      : undefined,
+  });
+
+  await page.route("**/api/v1/search?*", (route) => {
+    const grp = new URL(route.request().url()).searchParams.get("group");
+    return route.fulfill({
+      json: {
+        snapshot: realWord.snapshot,
+        view: realWord.view,
+        all_lojban: false,
+        hits:
+          grp === "definitions"
+            ? [
+                {
+                  word: { language: "jbo", spelling: "cukta" },
+                  word_id: RET_W1,
+                  definitions: [f.definitions.cukta1],
+                  definition_count: 1,
+                  match: "token",
+                  preview: {
+                    event: f.definitions.cukta1,
+                    word_kind: "gismu",
+                    plain_text: "Retired with text.",
+                    status: "retired",
+                  },
+                },
+                {
+                  word: { language: "jbo", spelling: "klama" },
+                  word_id: RET_W2,
+                  definitions: [f.definitions.cukta1],
+                  definition_count: 1,
+                  match: "token",
+                },
+              ]
+            : [],
+        next: null,
+      },
+    });
+  });
+  await page.route("**/api/v1/words/*", (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    if (id === RET_W1 || id === RET_W2)
+      return route.fulfill({ json: retiredWordFor(f.definitions.cukta1) });
+    if (id === meaningRec.word)
+      return route.fulfill({ json: retiredWordFor(meaningRec.envelope.id) });
+    return route.fallback();
+  });
+  await page.route(`**/api/v1/bodies/${encodeURIComponent(cuktaEnv.header.content.hash)}*`, (route) =>
+    route.fulfill({ status: 404, json: { code: "missing", message: "Missing body" } }),
+  );
+
+  for (const viewMode of ["site", "personal"] as const) {
+    await page.evaluate(async (mode) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().setPreferences({
+        viewMode: mode,
+        searchMode: "remote",
+        remoteSearchDisclosed: true,
+      });
+    }, viewMode);
+
+    await page.goto(`/search?q=ret${viewMode}&lang=en&retired=1`);
+    const defs = page.getByRole("region", { name: "Definitions", exact: true });
+    const rows = defs.locator("article.hit");
+    await expect(rows).toHaveCount(2);
+
+    // Server retired hit with text.
+    await expect(rows.nth(0).locator(".score:not(.unavailable)")).toHaveAttribute("title", RETIRED_TITLE);
+    await expect(rows.nth(0).locator(".score:not(.unavailable)")).toHaveAttribute("aria-label", RETIRED_ARIA);
+
+    // Server retired hit without text.
+    await expect(rows.nth(1).getByRole("button", { name: "Endorse" })).toHaveCount(0);
+    const details = rows.nth(1).locator("details.judgment-details");
+    await expect(details).toBeVisible();
+    await details.locator("summary").click();
+    await expect(details).toContainText("Direct reviewers");
+    await expect(details).toContainText(RETIRED_NOTE);
+    await expect(details).not.toContainText("No judgments yet.");
+
+    // Similar in meaning retired hit.
+    const meaningRegion = page.getByRole("region", { name: "Similar in meaning" });
+    if (viewMode === "site")
+      await meaningRegion.getByRole("button", { name: "Allow meaning search" }).click();
+    const meaningHit = meaningRegion.locator("article.hit").first();
+    await expect(meaningHit.locator(".score:not(.unavailable)")).toHaveAttribute("title", RETIRED_TITLE);
+    await expect(meaningHit.locator(".score:not(.unavailable)")).toHaveAttribute("aria-label", RETIRED_ARIA);
+  }
+
+  // Saved package: matching view knows retired status; another view does not claim retired.
+  await page.evaluate(
+    async ({ view }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore();
+      await store.setPreferences({
+        viewMode: "site",
+        searchMode: "local",
+        useAiAssistance: false,
+      });
+      await store.put("packages", "en", {
+        version: 3,
+        snapshot: "sha256:" + "a".repeat(64),
+        search_view: view,
+        entries: [
+          {
+            event: "jve1:" + "a".repeat(64),
+            word: { language: "jbo", spelling: "blanu" },
+            language: "en",
+            glosses: [],
+            plain_text: "Saved package retired hit.",
+            classification: { kind: "gismu", selmaho: [] },
+            body: null,
+            issuer: "ed25519:" + "1".repeat(64),
+            notes: false,
+            rafsi: [],
+            rafsi_complete: true,
+            attribution: null,
+            search_status: "retired",
+          },
+        ],
+      });
+    },
+    { view: f.view },
+  );
+  await page.goto("/search?q=blanu&lang=en&retired=1");
+  const localRow = page.getByRole("region", { name: "Lojban words", exact: true }).locator("article.hit").first();
+  await expect(localRow).toContainText("Retired result");
+  await expect(localRow.locator(".score.unavailable")).toHaveAttribute(
+    "title",
+    "Score unavailable. No numeric score is assumed.",
+  );
+});
