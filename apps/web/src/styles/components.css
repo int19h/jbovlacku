@@ -1346,6 +1346,9 @@ dialog.sheet h2 {
 ) {
   display: block;
 }
+:where(a:first-child:not(.btn, .tab, .chip, .pl, .rafsi, .id-link, .touch-link, .reader-you, .gloss-chip)) {
+  justify-content: flex-start;
+}
 /* A saved name and its fingerprint are two boxes. The fingerprint moves to the
    next line in one piece. A link with one part looks like any other link. */
 a.saved-name:has(> span) {
