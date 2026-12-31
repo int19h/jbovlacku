@@ -292,11 +292,10 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
-  const waiting = el("span");
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
-    el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote, waiting),
+    el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote),
   );
   let displayed: RegisterState<JudgmentValue> = unknownRegister;
   let label = "";
@@ -330,7 +329,7 @@ export function judgmentControl(
       endorse.setAttribute("aria-pressed", String(state.value === "bless"));
       oppose.setAttribute("aria-pressed", String(state.value === "curse"));
     }
-    redraw(ownNote, note);
+    redraw(ownNote, note, undefined, undefined, score);
   };
   let reads = 0;
   let released = false;
@@ -340,9 +339,8 @@ export function judgmentControl(
     if (judged?.has(target.id)) {
       outdated = true;
       clearTimeout(waitTimer);
-      redraw(ownNote, []);
       waitTimer = setTimeout(() => {
-        waiting.textContent = "Updating your judgment…";
+        redraw(ownNote, [text("Updating your judgment…")], undefined, undefined, score);
       }, 1000);
       syncDisabled();
     }
@@ -358,11 +356,10 @@ export function judgmentControl(
           : undefined;
       if (current()) paintOwn(state, branches);
     } catch (error) {
-      if (current()) redraw(ownNote, [text(describe(error))]);
+      if (current()) redraw(ownNote, [text(describe(error))], undefined, undefined, score);
     }
     if (current()) {
       clearTimeout(waitTimer);
-      waiting.textContent = "";
       outdated = false;
       syncDisabled();
     }
