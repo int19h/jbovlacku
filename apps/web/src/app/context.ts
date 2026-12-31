@@ -1,6 +1,6 @@
 /** Shared application services handed to every page. */
 import { notifyListener } from "../lib/notify.ts";
-import type { LocalStore } from "../data/store.ts";
+import { type LocalStore, type OwnLoad, ownLoadKey } from "../data/store.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
 import type { Session } from "./session.ts";
 import type { Signer } from "./actions.ts";
@@ -42,12 +42,14 @@ interface TrustOptions {
 }
 /** What a listener learns when the own history changed. */
 export interface OwnChange {
+  privateOnly?: boolean;
   /** The targets of the judgments that this tab just saved. */
   judged?: ReadonlySet<string>;
   /** The targets of the status choices that this tab just saved. */
   restated?: ReadonlySet<string>;
 }
 interface OwnRead {
+  revision?: string | null;
   controller: AbortController;
   finished: Promise<OwnHistory | null>;
   history: Promise<OwnHistory | null>;
@@ -142,10 +144,13 @@ export class OwnState {
         this.invalidate({}, read);
     };
     const load = (offline: boolean) =>
-      this.load(identity, { offline, registers: true, signal: controller.signal, prefix: publish }, read);
+      this.load(identity, {
+        offline, registers: true, signal: controller.signal, prefix: publish,
+        revision: (value) => { read.revision = value; },
+      }, read);
     read.finished = Promise.resolve().then(() => load(offline)).then(
       (history) => {
-        read.onePage = !offline && !history.complete;
+        read.onePage ||= !offline && !history.complete;
         return history;
       },
       (error) => {
@@ -234,12 +239,13 @@ export class OwnState {
     this.showProgress(null);
     this.invalidate();
   }
-  retry() {
+  retry(savedOnly = false) {
     const identity = this.session.identity;
     if (!identity) return;
     this.cache?.controller.abort();
     this.stopAncestor();
-    this.cache = this.read(identity);
+    this.cache = this.read(identity, savedOnly || this.offline());
+    if (savedOnly) this.cache.onePage = true;
     for (const listener of this.listeners) notifyListener(listener, {});
   }
   /**
@@ -290,6 +296,19 @@ export class OwnState {
     if (learned.length)
       await this.store.put("meta", key, [...saved]).catch(() => {});
     return actors;
+  }
+  async checkSaved(privateChanged: boolean) {
+    const identity = this.session.identity;
+    const read = this.cache;
+    if (identity && read) {
+      const state = await this.store.get<OwnLoad>("keys", ownLoadKey(identity));
+      if (read === this.cache && read.revision !== undefined && read.revision !== (state?.revision ?? null)) {
+        // Show saved choices without waiting for the server. The next page checks again.
+        this.retry(!!state?.complete && !state.pending);
+        return;
+      }
+    }
+    if (privateChanged) this.invalidate({ privateOnly: true }, this.cache ?? undefined);
   }
   /** Drops a read that serves one page. The next page asks the server again. */
   navigated() {

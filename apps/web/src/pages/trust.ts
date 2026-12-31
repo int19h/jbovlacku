@@ -138,7 +138,7 @@ export async function trustPage(
   main.append(explanation(), rules);
   onDisconnect(
     rules,
-    app.own.subscribe(() => readAgain()),
+    app.own.subscribe(({ privateOnly }) => privateOnly ? void draw() : readAgain()),
     context.signal,
   );
   await draw();
@@ -666,6 +666,7 @@ async function makePublic(
   viewInUse: () => ReturnType<typeof loadSiteView>,
   ...[person, subject, scope, value]: PrivateChoice
 ) {
+  const key = app.session.identity;
   const { confirmPublicTrust, previewProfile, publicTrustOutcome } =
     await import("../components/trustpanel.ts");
   // The preview explains a shun under the profile of the signed view in use,
@@ -694,6 +695,7 @@ async function makePublic(
         app.announce(describe(error));
       }
     },
+    { key },
   );
 }
 

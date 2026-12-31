@@ -57,6 +57,8 @@ for (const cancel of ["dialog", "lock", "pagehide", "replacement"] as const) {
         (
           dialog.querySelector("input[type=password]") as HTMLInputElement
         ).value = "cancel unlock passphrase";
+        // A handover commits the selection before it cancels the old unlock.
+        if (replacement) await store.put("keys", "selected", replacement.backup);
         dialog
           .querySelector("form")!
           .dispatchEvent(

@@ -6,6 +6,7 @@ import {
   createSuccessor,
   establishOwnHistory,
   fingerprintText,
+  hideTab,
   hold,
   fixture,
   PASSPHRASE,
@@ -627,6 +628,8 @@ test("the publish page asks again when another tab hands the key over", async ({
     .getByRole("button", { name: "Publish", exact: true });
   await box.check();
   const successor = await handOver(page);
+  await expect(page.getByText("Open this page again")).toBeVisible();
+  await expect(box).toBeChecked();
   const before = (await saved(page)).length;
   await refuseDelivery(page);
   await publish.click();
@@ -675,6 +678,8 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
     }
     const target = page.getByRole("button", { name: control }).first();
     await expect(target).toBeEnabled();
+    // Exercise a press before this tab sees the handover.
+    await hideTab(page);
     const successor = await handOver(page);
     const before = (await saved(page)).length;
     const pending = control === "Undo" ? await hold(page, "**/api/v1/identity-heads/**") : null;
@@ -846,3 +851,184 @@ for (const kind of ["claim", "profile"] as const) {
     }
   });
 }
+
+test("another tab learns of a key without replacing the form", async ({ page, context }) => {
+  await page.goto("/identity");
+  const input = page.getByLabel("New passphrase", { exact: true });
+  await input.fill("Still entering this");
+  await createIdentity(await context.newPage());
+  await expect(page.locator('header a[href="/identity"]')).toContainText("key locked");
+  await expect(page.getByText("Open this page again")).toBeVisible();
+  await expect(input).toHaveValue("Still entering this");
+  await expect(input).toBeFocused();
+});
+
+for (const hidden of [false, true])
+  test(`another tab learns of a judgment, hidden = ${hidden}`, async ({ page, context }) => {
+    await createIdentity(page);
+    await establishOwnHistory(page);
+    const other = await context.newPage();
+    const id = fixture().definitions.cukta1;
+    const arrow = (tab: Page) => tab.locator(`article[data-key="${id}"]`).getByRole("button", { name: "Endorse", exact: true });
+    if (hidden) await other.addInitScript(() => {
+      Object.defineProperty(window, "BroadcastChannel", { value: undefined });
+    });
+    await openInApp(page, "/word/cukta");
+    await other.goto("/word/cukta");
+    for (const tab of [page, other]) {
+      await settledWord(tab);
+      await expect(arrow(tab)).toHaveAttribute("aria-pressed", "false");
+    }
+    const summary = other.locator(`article[data-key="${id}"] .judgment-details summary`).first();
+    await summary.click();
+    const input = other.getByLabel("Search words and meanings");
+    await input.fill("still typing");
+    if (hidden) await hideTab(other);
+    const post = await hold(page, "**/api/v1/events");
+    await arrow(page).click();
+    await post.seen;
+    if (hidden) await other.evaluate(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await expect(arrow(other)).toHaveAttribute("aria-pressed", "true");
+    await expect(arrow(other)).toHaveClass(/pending/);
+    post.release();
+    if (hidden) {
+      await expect(arrow(page)).not.toHaveClass(/pending/);
+      await other.evaluate(() => document.dispatchEvent(new Event("resume")));
+    }
+    await expect(arrow(other)).not.toHaveClass(/pending/);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("still typing");
+    await expect(summary.locator("..")).toHaveAttribute("open", "");
+  });
+
+test("another tab learns of private trust and public Undo", async ({ page, context }) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  const other = await context.newPage();
+  await other.goto("/trust");
+  await expect(other.getByRole("heading", { name: "Trust", exact: true })).toBeVisible();
+  for (const publicly of [false, true]) {
+    await openInApp(page, personPath(publicly ? fixture().identities.curator : author()));
+    await press(page, "Trust their judgments");
+    const panel = page.getByRole("region", { name: /^Trust / });
+    if (publicly) await panel.getByRole("radio", { name: /Publicly/ }).check();
+    await panel.getByRole("button", { name: "Trust", exact: true }).click();
+    if (publicly) await page.getByRole("dialog").getByRole("button", { name: "Trust", exact: true }).click();
+    await expect(other.getByRole("button", { name: publicly ? "Undo" : "Make public", exact: true })).toBeVisible();
+  }
+});
+
+test("a burst of tab hints checks the store once and makes no request for unchanged choices", async ({ page }) => {
+  await createIdentity(page);
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await expect(page.locator("article.definition").first().getByRole("button", { name: "Endorse" }))
+    .toHaveAttribute("aria-pressed", "false");
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/")) requests.push(request.url());
+  });
+  await page.evaluate(async () => {
+    const { Session } = await import(String("/src/app/session.ts"));
+    const refresh = Session.prototype.refreshKey;
+    const checks = { count: 0 };
+    Object.assign(window, { checks });
+    Session.prototype.refreshKey = async function () {
+      await refresh.call(this);
+      checks.count++;
+    };
+    const sender = new BroadcastChannel("jbovlacku-key-changes");
+    // A second endpoint in this document receives the same burst as the app.
+    const receiver = new BroadcastChannel(sender.name);
+    await new Promise<void>((resolve) => {
+      let received = 0;
+      receiver.onmessage = () => { if (++received === 100) resolve(); };
+      for (let i = 0; i < 100; i++) sender.postMessage("saved");
+    });
+    sender.close();
+    receiver.close();
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(1500);
+  await expect.poll(() => page.evaluate(() => (window as any).checks.count)).toBe(1);
+  expect(requests).toEqual([]);
+});
+test("other tabs keep an open trust panel and focus through private and signed choices", async ({ page, context }) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await openInApp(page, personPath(fixture().identities.curator));
+  await press(page, "Trust their judgments");
+  const sender = page.getByRole("region", { name: /^Trust / });
+  await sender.getByRole("radio", { name: /Publicly/ }).check();
+  await sender.getByRole("button", { name: "Trust", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(status(page)).toContainText("Signed. Others can build on it.");
+
+  const person = await context.newPage();
+  await person.goto(personPath());
+  await press(person, "Trust their judgments");
+  const panel = person.getByRole("region", { name: /^Trust / });
+  const choice = panel.getByRole("radio", { name: /Publicly/ });
+  await choice.check();
+  await choice.focus();
+  const trust = await context.newPage();
+  await trust.goto("/trust");
+  const undo = trust.getByRole("button", { name: "Undo", exact: true });
+  await undo.focus();
+  const kept = async () => {
+    await expect(panel).toBeVisible();
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
+    await expect(undo).toBeFocused();
+  };
+
+  await openInApp(page, personPath());
+  await press(page, "Trust their judgments");
+  await sender.getByRole("button", { name: "Trust", exact: true }).click();
+  const line = person.getByText(/Your choices: Trusted privately/);
+  await expect(line).toBeVisible();
+  await expect(trust.getByRole("button", { name: "Make public" })).toBeVisible();
+  await kept();
+
+  // Wait for the second redraw in each tab before checking focus again.
+  const previous = await line.elementHandle();
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await page.locator(`article[data-key="${fixture().definitions.cukta1}"]`)
+    .getByRole("button", { name: "Endorse", exact: true }).click();
+  await expect(trust.getByText(/This list comes from the history saved/)).toBeVisible();
+  await previous!.waitForElementState("hidden");
+  await expect(line).toBeVisible();
+  await kept();
+});
+test("a key change during decryption explains why the judgment stopped", async ({ page }) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await press(page, "Lock");
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await page.getByRole("button", { name: "Endorse" }).first().click();
+  await page.evaluate(() => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    crypto.subtle.decrypt = async (...args) => {
+      Object.assign(window, { releaseUnlock: release });
+      await gate;
+      return decrypt(...args);
+    };
+  });
+  await unlockNow(page);
+  await page.waitForFunction(() => "releaseUnlock" in window);
+  const successor = await handOver(page);
+  const before = (await saved(page)).length;
+  await expect(page.locator("header")).toContainText(successor.slice(8, 12));
+  await page.evaluate(() => (window as any).releaseUnlock());
+  await expect(status(page)).toContainText("in another tab");
+  expect(await saved(page)).toHaveLength(before);
+});

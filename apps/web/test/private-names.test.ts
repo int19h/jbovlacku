@@ -388,41 +388,30 @@ for (const control of ["link", "Make public", "Remove"])
     page,
     context,
   }) => {
-    const [key, other] = [newKey(), newKey()];
+    const key = newKey();
     const { identity } = await createIdentity(page);
-    const rule = (subject: string) => ({
-      issuer: identity,
-      subject,
-      scope: all,
-      value: "heed" as const,
-      weight: null,
-    });
     await setOverlay(page, {
-      trust: [
-        {
-          ...rule(key),
-          saved_name: { name: "Old name", at: day("2026-01-02") },
-        },
-        rule(other),
-      ],
+      trust: [{
+        issuer: identity,
+        subject: key,
+        scope: all,
+        value: "heed",
+        weight: null,
+        saved_name: { name: "Old name", at: day("2026-01-02") },
+      }],
     });
     await openTrust(page);
+    const row = rows(page, key);
+    await expect(row.locator("a")).toHaveText(saved("Old name", key));
+    const node = control === "link" ? row.locator("a") : button(row, control);
+    const element = (await node.elementHandle())!;
+    await node.focus();
     const second = await context.newPage();
     await second.goto("/");
     await serveNames(second, { [key]: "New name" });
     await openPerson(second, key);
     await choose(second, "Trust");
     await second.close();
-    const row = rows(page, key);
-    await expect(row.locator("a")).toHaveText(saved("Old name", key));
-    const node = control === "link" ? row.locator("a") : button(row, control);
-    const element = (await node.elementHandle())!;
-    // Another row leaves. The page then reads the choices again.
-    await rows(page, other)
-      .getByRole("button", { name: "Remove" })
-      .evaluate((remove: HTMLElement) => remove.click());
-    await node.focus();
-    await expect(rows(page, other)).toHaveCount(0);
     await expect(row.locator("a")).toHaveText(saved("New name", key));
     await expect(row).toContainText(`name saved ${today()} ·`);
     expect(
@@ -748,35 +737,32 @@ for (const mode of ["Trust", "Ignore"] as const)
     page,
     context,
   }) => {
-    const [key, other] = [newKey(), newKey()];
+    const key = newKey();
     const { identity } = await createIdentity(page);
-    const rule = (subject: string) => ({
+    const rule = {
       issuer: identity,
-      subject,
+      subject: key,
       scope: all,
       value: "heed" as const,
       weight: null,
-    });
+    };
     await setOverlay(
       page,
       mode === "Trust"
-        ? { trust: [rule(key), rule(other)] }
+        ? { trust: [rule] }
         : {
-            trust: [rule(other)],
             blocked: [{ identity: key, scope: all }],
           },
     );
     await openTrust(page);
+    const row = rows(page, key);
+    await expect(row.locator("a")).toHaveText(short(key));
     const second = await context.newPage();
     await second.goto("/");
     await serveNames(second, { [key]: "New name" });
     await openPerson(second, key);
     await choose(second, mode);
     await second.close();
-    const row = rows(page, key);
-    await expect(row.locator("a")).toHaveText(short(key));
-    // Another row leaves. The page then reads the choices again.
-    await button(rows(page, other), "Remove").click();
     await expect(row.locator("a")).toHaveText(saved("New name", key));
     expect(await look(row, key)).toEqual(intact);
     // The preview takes the person from the row.

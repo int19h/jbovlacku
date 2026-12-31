@@ -518,3 +518,10 @@ export async function clickPageStatus(page: Page, name: string) {
   await expect(notice.locator("p")).not.toBeEmpty();
   await notice.getByRole("button", { name, exact: true }).click();
 }
+
+/** Keep this tab on its old reading until the next press or wake. */
+export async function hideTab(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  });
+}

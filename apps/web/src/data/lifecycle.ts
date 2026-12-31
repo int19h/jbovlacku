@@ -307,6 +307,7 @@ export async function queueHandover(
       );
     tx.onerror = () => {};
   });
+  store.onSaved?.();
   return [transfer, accept];
 }
 /**
@@ -418,6 +419,7 @@ export async function queueRecoveryAcceptance(
       );
     tx.onerror = () => {};
   });
+  store.onSaved?.();
   return [transferItem, accept];
 }
 /**
@@ -492,6 +494,7 @@ export async function queueCompromise(
       );
     tx.onerror = () => {};
   });
+  store.onSaved?.();
   return [item];
 }
 /** A lifecycle write that found a different stored state than its preview. */

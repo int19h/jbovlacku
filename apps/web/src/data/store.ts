@@ -369,6 +369,8 @@ function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 export class LocalStore {
+  /** Tell other tabs after a committed choice, key or delivery change. */
+  onSaved?: () => void;
   /** The open database. Lifecycle transactions span several stores. */
   database: Promise<IDBDatabase>;
   /** Resolves when a newer version of the app takes over the database. */
@@ -707,7 +709,10 @@ export class LocalStore {
             );
           result = mutate(current, group);
           // The same object means that the transaction changes nothing.
-          if (result !== current) outbox.put(result, id);
+          if (result !== current) {
+            outbox.put(result, id);
+            tx.addEventListener("complete", () => this.onSaved?.());
+          }
         } catch (error) {
           failure = error;
           try {
@@ -802,7 +807,7 @@ export class LocalStore {
       items.onsuccess = proceed;
       history.onsuccess = proceed;
       evidence.onsuccess = proceed;
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { resolve(); this.onSaved?.(); };
       tx.onabort = () =>
         reject(
           tx.error ??
@@ -1085,10 +1090,10 @@ export class LocalStore {
     return (await this.get<Overlay>("prefs", "overlay")) ?? emptyOverlay();
   }
   /** Called after every overlay write, so that local calculations restart. */
-  onOverlayChange: (() => void) | null = null;
+  onOverlayChange: ((value: Overlay) => void) | null = null;
   async setOverlay(overlay: Overlay): Promise<void> {
     await this.put("prefs", "overlay", overlay);
-    this.onOverlayChange?.();
+    this.onOverlayChange?.(overlay);
   }
   /** Applies one synchronous edit to the latest overlay in one transaction. */
   async updateOverlay(change: (overlay: Overlay) => void): Promise<Overlay> {
@@ -1120,7 +1125,7 @@ export class LocalStore {
         );
       tx.onerror = () => {};
     });
-    this.onOverlayChange?.();
+    this.onOverlayChange?.(next);
     return next;
   }
   /** Installs or restores the selected identity without replacing another one. */
@@ -1150,7 +1155,7 @@ export class LocalStore {
         if (mode === "restore") keys.put(true, `tested:${backup.identity}`);
         else advanceOwnLoad(keys, backup.identity, { complete: true });
       };
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { resolve(); this.onSaved?.(); };
       tx.onabort = () =>
         reject(
           tx.error ??
@@ -1317,7 +1322,7 @@ export class LocalStore {
       request.onsuccess = proceed;
       if (draftRequest) draftRequest.onsuccess = proceed;
       if (recordRequest) recordRequest.onsuccess = proceed;
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => { resolve(); this.onSaved?.(); };
       tx.onabort = () =>
         reject(
           tx.error ??
@@ -1442,6 +1447,8 @@ export class LocalStore {
       };
     });
     if (restored) this.onOwnRediscovery?.(identity);
+    // A completed capture makes the missing records usable together.
+    if (frontier && !pages && state.pending) this.onSaved?.();
     return next;
   }
 

@@ -494,7 +494,8 @@ export class Session {
       return;
     }
     const unlocked = await this.unlockDialog(choice);
-    if (unlocked && !(await keyChanged())) await run();
+    if (!unlocked && key === this.identity) return;
+    if (!(await keyChanged()) && unlocked) await run();
   }
   /** Runs the pending action after a key is available. */
   async resumePending() {
@@ -524,6 +525,7 @@ export class Session {
     return true;
   }
   private unlockDialog(choice: ChoiceDescription): Promise<boolean> {
+    const key = this.identity;
     return new Promise((resolve) => {
       const attempt = new AbortController();
       const opener = document.activeElement as HTMLElement | null;
@@ -573,6 +575,7 @@ export class Session {
         event.preventDefault();
         submit.disabled = true;
         try {
+          if (key !== this.identity) return dialog.close("cancel");
           await this.unlock(pass.input.value, attempt.signal);
           pass.input.value = "";
           dialog.close("unlocked");

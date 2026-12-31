@@ -363,6 +363,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
           options.onDone();
           return;
         }
+        const key = app.session.identity;
         const value = mode === "trust" ? "heed" : "shun";
         // A load that throws, such as a failed manifest request, keeps its
         // reason for the preview.
@@ -398,7 +399,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
             app.announce(publicTrustOutcome(result));
             options.onDone();
           },
-          { refused: reportFailure },
+          { key, refused: reportFailure },
         );
       } catch (error) {
         reportFailure(describe(error));

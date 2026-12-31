@@ -7,6 +7,7 @@ import {
   createIdentity,
   finger,
   fixture,
+  hideTab,
   hold,
   openTrust,
   openWord,
@@ -227,6 +228,8 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
     await openInApp(page, path);
     const old = endorse(entry(page));
     await expect(old).toHaveAttribute("aria-pressed", "false");
+    // Keep the old choice on screen until the press checks it.
+    await hideTab(page);
     const other = await context.newPage();
     try {
       await unlockTab(other);
@@ -795,6 +798,8 @@ test("Undo refuses a stale public trust row when its subject changed keys", asyn
     await expect(undo).toHaveCount(1);
 
     const accepted = await handover(subjectPage, subjectPosts);
+    // Keep the old choice on screen until the press checks it.
+    await hideTab(page);
     const other = await context.newPage();
     try {
       await unlockTab(other);

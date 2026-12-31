@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   createIdentity,
+  hideTab,
   createSuccessor,
   guardLinuxWebKitEd25519,
   PASSPHRASE,
@@ -181,14 +182,12 @@ test("handover banner keeps the delivery link out of the sentence and follows de
   // Delivery from a second page of the same browser updates this banner
   // through the delivery notification, without any manual re-check.
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  await banner.getByRole("link", { name: "Not delivered" }).focus();
   const other = await page.context().newPage();
   await other.goto("/outbox");
   await other.getByRole("button", { name: "Try now" }).click();
   await expect(other.locator("#app > [role=status]")).toHaveText("Delivered.");
   await other.close();
-  const notDelivered = banner.getByRole("link", { name: "Not delivered" });
-  await notDelivered.focus();
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(banner).toContainText("Both events delivered.");
   await expect
     .poll(() =>
@@ -332,6 +331,7 @@ test("a failed list read keeps the banner, and the next read shows a delivery of
   context,
 }) => {
   const banner = await refusedBanner(page);
+  await hideTab(page); // Only the two explicit reads below should update this banner.
   await deliverFromOtherPage(page, context);
   await expect(banner).toContainText(/Acceptance:.*refused/);
   await page.evaluate(async () => {

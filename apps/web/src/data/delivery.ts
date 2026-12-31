@@ -429,6 +429,7 @@ export class DeliveryEngine {
    */
   private open = new Map<string, OutboxItem>();
   private groups = new Map<string, Map<string, OutboxItem>>();
+  private passiveRead = false;
   /** The full read that runs now, and the one that must follow it. */
   private reading: Promise<boolean> | undefined;
   private following: Promise<boolean> | undefined;
@@ -522,6 +523,8 @@ export class DeliveryEngine {
   }
   /** A fact in memory changed. The timers and the readers follow it. */
   private touch() {
+    // Local work needs the timers even if it shares a read or its notification.
+    this.passiveRead = false;
     if (this.news) return;
     this.news = { rows: new Map() };
     queueMicrotask(() => this.tell());
@@ -530,7 +533,8 @@ export class DeliveryEngine {
   private tell() {
     const { all, unreadable, rows } = this.news!;
     this.news = undefined;
-    this.arm();
+    if (!this.passiveRead) this.arm();
+    this.passiveRead = false;
     const news: DeliveryNews[] = [];
     if (all) news.push({ kind: "all", items: all });
     if (unreadable) news.push({ kind: "unreadable" });
@@ -646,22 +650,29 @@ export class DeliveryEngine {
       );
   }
   /** One full read at a time, for every caller. True when it worked. */
-  private readList(): Promise<boolean> {
+  private readList(passive = false): Promise<boolean> {
+    this.passiveRead = passive && !this.reading && !this.news;
     return (this.reading ??= this.readNow());
   }
   private async readNow(): Promise<boolean> {
     // A list is as old as its start. So it never retires a result whose save
     // failed after that.
     const revision = this.pendingRevision;
+    // Only the changes from installing this list may skip the timers.
+    let passive: boolean | undefined;
     try {
-      this.install(await this.items(), revision);
+      const items = await this.items();
+      passive = this.passiveRead;
+      this.install(items, revision);
       return true;
     } catch {
+      passive ??= this.passiveRead;
       this.listRetryAt = Date.now() + BASE_DELAY;
       this.touch();
       this.news!.unreadable = true;
       return false;
     } finally {
+      this.passiveRead = !!passive;
       this.reading = undefined;
     }
   }
@@ -944,6 +955,11 @@ export class DeliveryEngine {
         return this.readList();
       });
     if (await (this.following ?? this.readList())) void this.deliverDue();
+  }
+  /** A tab hint alone updates the list without scheduling delivery. */
+  async refreshList() {
+    if (this.reading) await this.reading;
+    await this.readList(true);
   }
   /**
    * Starts an action that saves new records first. Its turns exist before a

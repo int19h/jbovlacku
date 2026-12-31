@@ -282,6 +282,9 @@ Updates keep focus on delivery controls, and a press that already started on one
 If storage cannot be read, the saved page keeps known records and offers Retry reading. It reports missing records only after a successful read.
 Delivered records leave the list but keep their receipts in retained history. With no waiting or stopped records, the page shows a short empty state.
 
+Open tabs check browser storage for saved judgments, trust choices, private rules, delivery status and the selected key. They check again when they come back into view.
+Personal scores and order, new public rows and counts, and forms for the selected key update when the reader opens the page again.
+
 Signing needs localhost or HTTPS. A plain HTTP address on another host supports reading only.
 
 A planned handover creates and tests a successor key, shows the old key's heads from every configured peer, searches for an existing transfer, and saves the transfer, the acceptance, and the encrypted successor key in one transaction before upload. Partial upload reads "Old key retired, acceptance waiting", and retries reuse the stored events.

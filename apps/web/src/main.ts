@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { forgetHere, serverReadEvents, setReadPage, shareKeyChanges, stopPosts } from "./data/api.ts";
+import { forgetHere, serverReadEvents, setReadPage, shareKeyChanges, tellOtherTabs, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -115,10 +115,72 @@ function unavailable(title: string, message: string): Page {
     );
   };
 }
+/** Other tabs send hints. Only a read of the shared store can change this page. */
+function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number, coreReady: Promise<boolean>) {
+  if (!session.storageAvailable) return () => {};
+  let keyNotice: HTMLElement | undefined;
+  let overlay = store.overlay().then((value) => JSON.stringify(value), () => null);
+  store.onSaved = tellOtherTabs;
+  store.onOverlayChange = (value) => {
+    overlay = Promise.resolve(JSON.stringify(value));
+    tellOtherTabs();
+  };
+  const check = async () => {
+    if (!session.storageAvailable || document.visibilityState !== "visible") return;
+    const key = session.identity;
+    const page = currentPage();
+    await session.refreshKey();
+    if (page === currentPage() && key !== session.identity && !keyNotice &&
+        /^\/(identity|claim|new\/publish|draft\/publish)(\/|$)/.test(location.pathname)) {
+      keyNotice = el("section", { class: "shell-notice", role: "status" },
+        p(key
+          ? "Another tab changed the key in the header without changing the forms already open here."
+          : "Another tab selected a key after this page opened."),
+        button("Open this page again", () => navigate(location.href, { replace: true }), { class: "btn" }));
+      shell.notices.append(keyNotice);
+    }
+    const next = JSON.stringify(await store.overlay());
+    const changed = (await overlay) !== next;
+    await own.checkSaved(changed);
+    overlay = Promise.resolve(next);
+    if (await coreReady) await delivery.refreshList();
+  };
+  // One read after a burst. A hint during the read gets one more turn.
+  let timer: ReturnType<typeof setTimeout>;
+  let deadline = 0;
+  let reading = false;
+  let again = false;
+  const schedule = () => {
+    if (reading) {
+      again = true;
+      return;
+    }
+    clearTimeout(timer);
+    deadline ||= performance.now() + 750;
+    timer = setTimeout(async () => {
+      deadline = 0;
+      reading = true;
+      await check().catch(() => {});
+      reading = false;
+      if (again) {
+        again = false;
+        schedule();
+      }
+    }, Math.min(200, deadline - performance.now()));
+  };
+  shareKeyChanges(schedule);
+  document.addEventListener("visibilitychange", schedule);
+  document.addEventListener("resume", schedule);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) schedule(); });
+  return () => {
+    keyNotice?.remove();
+    keyNotice = undefined;
+  };
+}
+
 async function start() {
   const store = new LocalStore();
   const session = new Session(store);
-  shareKeyChanges();
   const delivery = new DeliveryEngine(store);
   const offlineSigning = { value: false };
   const sessionLoad = session.load();
@@ -266,12 +328,14 @@ async function start() {
     trustPage,
   ]);
   let revision = 0;
+  const clearKeyNotice = watchTabs(app, () => revision, coreReady);
   let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
     route: Route,
     options: Parameters<Parameters<typeof onNavigate>[0]>[1],
   ) => {
+    clearKeyNotice();
     const current = ++revision;
     controller.abort();
     controller = new AbortController();

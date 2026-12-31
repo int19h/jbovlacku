@@ -97,6 +97,7 @@ export type HistoryOptions = {
   registers?: boolean;
   enough?: (history: OwnHistory) => boolean;
   prefix?: (history: OwnHistory) => void;
+  revision?: (value: string | null) => void;
   follow?: (identity: string, transfer: string) => Promise<OwnHistory>;
   committed?: boolean;
   transfer?: string;
@@ -154,6 +155,7 @@ async function readOwnHistory(
 ): Promise<OwnHistory> {
   const readState = () => timed(store.get<OwnLoad>("keys", ownLoadKey(identity)), storageSignal(options.signal));
   let state = (await readState()) ?? {};
+  options.revision?.(state.revision ?? null);
   const home = !options.transfer && historyPeer(options.peer) === historyPeer();
   const scope = !options.offline && !home
     ? `own-pages:${JSON.stringify([identity, historyPeer(options.peer), options.transfer])}` : null;
@@ -221,6 +223,7 @@ async function readOwnHistory(
     }
     state = await timed(store.saveOwnLoad(identity, state, scope ? state.pending : pending, rows, frontier, signal,
       scope ? { scope, revision: staged.revision } : undefined), signal);
+    options.revision?.(state.revision ?? null);
     if (!scope) staged = state;
   };
   const walk = (observed: string[]) => {
