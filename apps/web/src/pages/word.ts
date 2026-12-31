@@ -1113,15 +1113,21 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     showConversions();
     return choices;
   }, { id: "place-conversions" });
+  let conversionIds: string | undefined;
   const showConversions = () => {
+    const ids: string[] = [];
     const nodes: Node[] = [];
     for (const id of word.definitions) {
       const body = records.get(id)?.body;
       if (!visible.has(id) || !body?.frame) continue;
       const rows = conversionRows(id, body);
-      if (rows.length)
+      if (rows.length) {
+        ids.push(id);
         nodes.push(link(`${body.word.spelling} · ${shortEvent(id)}`, routes.definition(id)), ...rows.map((row, index) => actsOn(row, [id, index])));
+      }
     }
+    if (conversionIds === ids.join(" ")) return;
+    conversionIds = ids.join(" ");
     if (!nodes.length)
       nodes.push(p("No place conversions for the definitions shown.", "small"));
     redraw(choices, nodes, undefined, context.live, conversions.querySelector("summary")!);
@@ -1377,6 +1383,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const have = new Map(
       [...line.querySelectorAll("a")].map((a) => [a.textContent ?? "", a]),
     );
+    if (JSON.stringify([...have.keys()]) === JSON.stringify(spellings)) return;
     const wanted: Node[] = [];
     for (const spellingText of spellings) {
       if (wanted.length) wanted.push(text(" · "));
@@ -1409,7 +1416,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       previous.replaceWith(card);
       if (hadFocus) carryFocus(previous, [card]);
     }
-    if (conversions.open && !virtuals.has(definition)) showConversions();
+    if (conversionIds !== undefined && !virtuals.has(definition)) showConversions();
     syncSummaries();
     syncRelated();
     syncRevisionLinks();

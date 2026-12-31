@@ -3640,3 +3640,35 @@ test("a late definition keeps focus on the conversion link already shown", async
     release();
   }
 });
+
+test("reopening Place conversions shows the earlier row that arrived while closed", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, make =>
+    [0, 1].map(index => make(71 + index, index, { language: "jbo", spelling: "cukta" }, "en", {
+      text: [[1, " contains ", 2, ". Example " + index]],
+      frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] },
+    })),
+  );
+  const ids = records.map((record: any) => record.envelope.id);
+  const release = await serveWord(page, records, wordPatch("cukta", ids), record => record.envelope.id === ids[0]);
+  try {
+    await page.goto("/word/cukta");
+    const conversions = page.locator("#place-conversions");
+    await conversions.locator("summary").click();
+    const links = conversions.getByRole("link", { name: "se cukta", exact: true });
+    await expect(links).toHaveCount(1);
+    const summary = conversions.locator("summary");
+    const baseLinks = conversions.locator('a[href^="/definition/"]');
+    await expect(baseLinks.first()).toHaveAttribute("href", "/definition/" + encodeURIComponent(ids[1]));
+    await summary.press("Enter");
+    await expect(links).toHaveCount(0);
+    release();
+    await settledWord(page);
+    await summary.press("Enter");
+    await expect(links).toHaveCount(2);
+    expect(await baseLinks.evaluateAll(nodes => nodes.map(node => node.getAttribute("href"))))
+      .toEqual(ids.map((id: string) => "/definition/" + encodeURIComponent(id)));
+  } finally {
+    release();
+  }
+});

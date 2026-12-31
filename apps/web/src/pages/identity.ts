@@ -81,6 +81,7 @@ export async function identityPage(
   app: App,
   focusResult = false,
   focusAfterDraw = false,
+  afterHeading?: () => void,
 ) {
   const context = newDraw(page);
   const { main } = context;
@@ -97,15 +98,15 @@ export async function identityPage(
     );
     return;
   }
-  await session.refreshKey();
+  if (!afterHeading) await session.refreshKey();
   if (!context.live()) return;
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
-  const rerender = (restoreFocus = false) => {
+  const rerender = (restoreFocus = false, afterHeading?: () => void) => {
     unsubscribePage();
     cancelProfile();
-    if (!context.live()) return;
-    return identityPage(route, page, app, false, restoreFocus || main.contains(document.activeElement));
+    if (!context.live()) return afterHeading?.();
+    void identityPage(route, page, app, false, restoreFocus || main.contains(document.activeElement), afterHeading);
   };
   if (!session.backup) {
     renderCreate(main, app, rerender);
@@ -142,6 +143,7 @@ export async function identityPage(
     heading.tabIndex = -1;
     focusIfBody(heading);
   }
+  afterHeading?.();
   let generation = 0;
   const loadProfile = async (force = false, focus = false) => {
     cancelProfile();
@@ -685,7 +687,7 @@ export async function identityPage(
   // Profile lookup does not delay any local key control.
   void loadProfile(false, focusResult);
 }
-function renderCreate(main: HTMLElement, app: App, rerender: (restoreFocus?: boolean) => Promise<void> | undefined) {
+function renderCreate(main: HTMLElement, app: App, rerender: (restoreFocus?: boolean, afterHeading?: () => void) => void) {
   const { session } = app;
   main.append(el("h1", { class: "page", text: "Your key" }));
   if (session.pending) {
@@ -812,10 +814,9 @@ function renderCreate(main: HTMLElement, app: App, rerender: (restoreFocus?: boo
       rerender(focus.shouldRestore());
     } catch (error) {
       submit.disabled = false;
-      if (session.identity !== identityBefore) {
-        await rerender(focus.shouldRestore());
-      } else if (focus.shouldRestore())
-        pass.input.focus({ preventScroll: true });
+      if (session.identity !== identityBefore)
+        return rerender(focus.shouldRestore(), () => showKeyError(app, createError, error));
+      if (focus.shouldRestore()) pass.input.focus({ preventScroll: true });
       showKeyError(app, createError, error);
     }
   });
@@ -825,7 +826,7 @@ function renderCreate(main: HTMLElement, app: App, rerender: (restoreFocus?: boo
 }
 function importBackupForm(
   app: App,
-  rerender: (restoreFocus?: boolean) => Promise<void> | undefined,
+  rerender: (restoreFocus?: boolean, afterHeading?: () => void) => void,
   mode: "restore",
 ): HTMLFormElement {
   const form = el("form", {
@@ -912,10 +913,9 @@ function importBackupForm(
       submit.disabled = false;
       // A rerender is only for a changed selected identity. Otherwise the
       // form, its alert and focus stay where the user left them.
-      if (app.session.identity !== identityBefore) {
-        rerender(focus.shouldRestore());
-      } else if (focus.shouldRestore())
-        pass.input.focus({ preventScroll: true });
+      if (app.session.identity !== identityBefore)
+        return rerender(focus.shouldRestore(), () => showKeyError(app, importError, error));
+      if (focus.shouldRestore()) pass.input.focus({ preventScroll: true });
       showKeyError(app, importError, error);
     }
   });

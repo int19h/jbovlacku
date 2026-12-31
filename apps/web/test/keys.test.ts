@@ -182,13 +182,34 @@ for (const action of ["create", "import"] as const) {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       return new LocalStore().get("keys", "selected");
     });
+    const error =
+      "Another tab selected an identity. This browser kept its existing key. Unlock that identity or keep your backup file.";
+    await other.evaluate(async (error) => {
+      const { Session } = await import(String("/src/app/session.ts"));
+      const backupTested = Session.prototype.backupTested;
+      const gate = new Promise<void>((resolve) =>
+        addEventListener("test:release-backup-check", () => resolve(), { once: true }),
+      );
+      Session.prototype.backupTested = async function () {
+        document.documentElement.dataset.backupCheck = "held";
+        await gate;
+        return backupTested.call(this);
+      };
+      const status = document.querySelector(".status")!;
+      const focused: boolean[] = [];
+      new MutationObserver(() => {
+        if (status.textContent !== error || status.ariaLive !== "polite") return;
+        focused.push(document.activeElement === document.querySelector("main h1"));
+        document.documentElement.dataset.focusAtError = JSON.stringify(focused);
+      }).observe(status, { childList: true });
+    }, error);
     let refusedIdentity: string | undefined;
     if (action === "create") {
       await other
         .getByLabel("New passphrase", { exact: true })
         .fill("another passphrase");
       await other.getByLabel("Repeat passphrase").fill("another passphrase");
-      await other.getByRole("button", { name: "Create a key" }).click();
+      await other.getByRole("button", { name: "Create a key" }).press("Enter");
     } else {
       const candidate = await other.evaluate(async () => {
         const { createKey } = await import(String("/src/data/keys.ts"));
@@ -201,10 +222,15 @@ for (const action of ["create", "import"] as const) {
         buffer: Buffer.from(JSON.stringify(candidate)),
       });
       await other.getByLabel("Backup passphrase").fill("another passphrase");
-      await other.getByRole("button", { name: "Open backup locally" }).click();
+      await other.getByRole("button", { name: "Open backup locally" }).press("Enter");
     }
-    const error =
-      "Another tab selected an identity. This browser kept its existing key. Unlock that identity or keep your backup file.";
+    const documentState = other.locator("html");
+    await expect(documentState).toHaveAttribute("data-backup-check", "held");
+    await expect(documentState).toHaveAttribute("data-focus-at-error", "[true]", { timeout: 2000 });
+    await expect(other.locator("main h1")).toBeFocused();
+    await other.keyboard.press("Tab");
+    await expect(other.getByRole("link", { name: "public page", exact: true })).toBeFocused();
+    await other.evaluate(() => dispatchEvent(new Event("test:release-backup-check")));
     await expect(
       other.getByText(fingerprintText(original.identity), { exact: true }),
     ).toBeVisible();
@@ -212,6 +238,7 @@ for (const action of ["create", "import"] as const) {
     const status = other.getByRole("status");
     await expect(status).toHaveText(error);
     await expect(status).toHaveAttribute("aria-live", "polite", { timeout: 1000 });
+    await expect(documentState).toHaveAttribute("data-focus-at-error", "[true]");
     await expect(
       other.getByRole("alert").filter({ hasText: error }),
     ).toHaveCount(0);
