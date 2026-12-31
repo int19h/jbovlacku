@@ -279,7 +279,7 @@ test("ordinary and rafsi judgments keep the original signed bytes", async ({ pag
 });
 
 test("search counts conversions and links to the personal winner", async ({ page, browserName }) => {
-  const base = browserName === "chromium" ? "pilno" : "vecnu";
+  const base = browserName === "chromium" ? "sidju" : "punji";
   const alias = "ter" + base;
   const a = new Signatory(), b = new Signatory(), me = new Signatory();
   const template = new Signatory().define(base, "Tool.");
