@@ -33,6 +33,12 @@ import {
   forgetProfile,
 } from "../components/attribution.ts";
 
+function showKeyError(app: App, alert: HTMLElement, error: unknown) {
+  alert.textContent = describe(error);
+  alert.hidden = false;
+  app.announce(alert.textContent, alert.checkVisibility({ visibilityProperty: true }) ? "off" : "polite");
+}
+
 /**
  * Tracks focus from a form submit until its key work settles. Focus may be
  * moved only when it is still on the element that was focused at submit, or
@@ -486,9 +492,7 @@ export async function identityPage(
               state.focus({ preventScroll: true });
           }
         } catch (error) {
-          unlockError.textContent = describe(error);
-          unlockError.hidden = false;
-          app.announce(unlockError.textContent, "off");
+          showKeyError(app, unlockError, error);
           submit.disabled = false;
           if (focus.shouldRestore())
             pass.input.focus({ preventScroll: true });
@@ -803,9 +807,7 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
       focus.dispose();
       rerender();
     } catch (error) {
-      createError.textContent = describe(error);
-      createError.hidden = false;
-      app.announce(createError.textContent, "off");
+      showKeyError(app, createError, error);
       submit.disabled = false;
       if (session.identity !== identityBefore) {
         focus.dispose();
@@ -905,9 +907,7 @@ function importBackupForm(
       focus.dispose();
       rerender();
     } catch (error) {
-      importError.textContent = describe(error);
-      importError.hidden = false;
-      app.announce(importError.textContent, "off");
+      showKeyError(app, importError, error);
       submit.disabled = false;
       // A rerender is only for a changed selected identity. Otherwise the
       // form, its alert and focus stay where the user left them.
@@ -988,9 +988,7 @@ function backupTestForm(
       app.announce("The backup unlocked and matches this identity.");
       succeed(focus.shouldRestore());
     } catch (error) {
-      testError.textContent = describe(error);
-      testError.hidden = false;
-      app.announce(testError.textContent, "off");
+      showKeyError(app, testError, error);
       submit.disabled = false;
       if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });

@@ -207,13 +207,20 @@ export function buildShell(
   // before that would start a send whose answer nothing can check.
   delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let watchedFocus: Element | null = null;
   const placeStatus = () => {
+    const active = status.textContent ? document.activeElement : null;
+    const target = active === document.body || active === main ? null : active;
+    if (target !== watchedFocus) {
+      if (watchedFocus) statusResize.unobserve(watchedFocus);
+      if (target) statusResize.observe(target);
+      watchedFocus = target;
+    }
     if (!status.textContent) return;
     const { left, right, height } = status.getBoundingClientRect();
     const top = (visualViewport?.offsetTop ?? 0) + 8;
     const bottom = Math.max(top, top + (visualViewport?.height ?? innerHeight) - height - 16);
     const aboveNotices = Math.max(top, Math.min(bottom, innerHeight - noticeHeight - height));
-    const active = document.activeElement;
     const focus = active === document.body ? undefined : active?.getBoundingClientRect();
     const overlap = (y: number) => focus &&
       focus.left < right && focus.right > left
@@ -222,7 +229,9 @@ export function buildShell(
     const y = [aboveNotices, top, bottom].reduce((best, next) => overlap(next) < overlap(best) ? next : best);
     if (status.style.top !== `${y}px`) status.style.top = `${y}px`;
   };
-  new ResizeObserver(placeStatus).observe(status);
+  const statusResize = new ResizeObserver(placeStatus);
+  statusResize.observe(status);
+  statusResize.observe(main);
   for (const event of ["focusin", "focusout", "scroll"])
     addEventListener(event, () => queueMicrotask(placeStatus), true);
   visualViewport?.addEventListener("resize", placeStatus);
@@ -239,7 +248,10 @@ export function buildShell(
       clearTimeout(statusTimer);
       if (message) {
         placeStatus();
-        statusTimer = setTimeout(() => (status.textContent = ""), Math.max(8000, message.length * 60));
+        statusTimer = setTimeout(() => {
+          status.textContent = "";
+          placeStatus();
+        }, Math.max(8000, message.length * 60));
       }
     },
     setViewLabel(label: string) {

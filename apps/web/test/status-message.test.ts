@@ -439,3 +439,81 @@ test("each message line paints over the notice and its button still works", asyn
   await page.mouse.click(x, y);
   await expect(button).toHaveCount(0);
 });
+
+test("a late word check moves its focused button clear of the message", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/new/meaning");
+  await page.getByLabel("Meaning", { exact: true }).fill("book");
+  await page
+    .getByRole("button", { name: "allow server search", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  const add = page
+    .getByRole("button", { name: "Add a definition", exact: true })
+    .first();
+  await expect(add).toBeVisible();
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const get = LocalStore.prototype.get;
+    LocalStore.prototype.get = async function (
+      ...args: Parameters<typeof get>
+    ) {
+      if (args[0] === "packages")
+        await new Promise<void>((resolve) =>
+          addEventListener("test:finish-word-check", () => resolve(), {
+            once: true,
+          }),
+        );
+      return get.apply(this, args);
+    };
+  });
+  await centerAt(add, 480);
+  await add.press("Enter");
+  await expect(status(page)).toContainText("Adding a definition");
+  expect(await noFocusOverlap(page)).toBe(true);
+  const before = (await add.boundingBox())!;
+  const scroll = await page.evaluate(() => scrollY);
+  await page.evaluate(() => dispatchEvent(new Event("test:finish-word-check")));
+  await expect(
+    page.getByText("No usable local package is available for this language."),
+  ).toBeVisible();
+  await expect(add).toBeFocused();
+  const after = (await add.boundingBox())!;
+  expect(after.y).toBeGreaterThan(before.y);
+  expect(after.height).toBeCloseTo(before.height);
+  expect(await page.evaluate(() => scrollY)).toBe(scroll);
+  await expect.poll(() => noFocusOverlap(page), { timeout: 1000 }).toBe(true);
+});
+
+test("a focused meaning field can grow clear of the message", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 640 });
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  await meaning.focus();
+  await centerAt(meaning, 330);
+  const main = page.locator("main");
+  await main.evaluate((node) => {
+    node.style.minHeight = `${node.getBoundingClientRect().height + 400}px`;
+  });
+  const mainHeight = (await main.boundingBox())!.height;
+  await announce(
+    page,
+    "Adding a definition to cukta. Continue with the word type.",
+  );
+  expect(await noFocusOverlap(page)).toBe(true);
+  const scroll = await page.evaluate(() => scrollY);
+  await meaning.evaluate((node) => {
+    node.style.height = `${632 - node.getBoundingClientRect().top}px`;
+  });
+  await expect(meaning).toBeFocused();
+  expect((await main.boundingBox())!.height).toBe(mainHeight);
+  expect(await page.evaluate(() => scrollY)).toBe(scroll);
+  await expect.poll(() => noFocusOverlap(page), { timeout: 1000 }).toBe(true);
+});
