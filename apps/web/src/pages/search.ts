@@ -1099,6 +1099,7 @@ function hitRow(
       let word: WordResponse | null = null;
       try {
         word = await getWord(hit.word_id, {
+          spelling: hit.word.spelling,
           snapshot: remote.snapshot,
           view: remote.view,
           signal: context.signal,
@@ -1108,9 +1109,10 @@ function hitRow(
       if (!context.live()) return;
       const applyView = (view: ViewScores, control?: HTMLElement) => {
         const first = view.calculation ? view.layers[0] : null;
+        const winner = word?.virtuals?.find(v => v.id === first?.[0]);
         if (wordLinks && first?.length === 1 && first[0] !== previewId)
           wordLinks.append(
-            link("See first", routes.definition(first[0]), {
+            link("See first", winner ? routes.virtualDefinition(winner.descriptor) : routes.definition(first[0]), {
               "aria-label": "See the first definition in this view",
             }),
           );

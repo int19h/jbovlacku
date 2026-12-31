@@ -247,6 +247,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
+    if (error instanceof RequestError && error.unofferedView) return;
     main.append(p("Could not load this word.", "notice"));
     main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
@@ -1249,7 +1250,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       if (statusOf(definition) === "deprecated") block.prepend(p(retiredConversion, "notice"));
       const source = record.body!.word.spelling;
       block.prepend(el("p", { class: "meta" },
-        link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion)),
+        link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion, record.body!.language)),
         text(" · Derived from "), link(source, routes.definition(ref.descriptor.base)),
         text(" · "), link("Permanent link", routes.virtualDefinition(ref.descriptor))));
     } else if (virtuals.size) block.prepend(p(`Written for ${record.body!.word.spelling}`, "meta"));

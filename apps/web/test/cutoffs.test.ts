@@ -42,6 +42,7 @@ const NOTHING_KEPT = "No record from this key keeps its authority.";
 const SELF = "Choose a different key. A key cannot take over from itself.";
 /** What the page of a key says about its state after a notice. */
 const HAS_NOTICE = "This key has a compromise notice.";
+const NONE_WRITTEN = "The server lists no definition written for this word in this view";
 const LISTS_NONE = "The server lists no definition of this word in this view";
 
 test.use({ actionTimeout: 30_000 });
@@ -674,7 +675,7 @@ async function checkTyped(page: Page, spelling: string) {
     .getByRole("dialog", { name: "Check this word on this server?" })
     .getByRole("button", { name: "Check", exact: true })
     .click();
-  await expect(panel).toContainText(LISTS_NONE);
+  await expect(panel).toContainText(NONE_WRITTEN);
   return panel;
 }
 
@@ -1089,7 +1090,7 @@ for (const [state, notices] of [
 
     for (const open of [previewOf, checkTyped]) {
       const panel = await open(page, spelling);
-      await expect(panel).toContainText(LISTS_NONE);
+      await expect(panel).toContainText(NONE_WRITTEN);
       await expect(panel).not.toContainText("No existing definition");
       for (const text of [DOES_NOT_COUNT, WAITS])
         if (notices.some((said) => said === text))
@@ -1122,7 +1123,7 @@ async function lujvoResult(page: Page) {
 }
 test("the lujvo builder says only what the server lists", async ({ page }) => {
   await expect(await lujvoResult(page)).toContainText(
-    /The server lists no definition of [a-z']+ in this view, snapshot [0-9a-f]{12}…\./,
+    /The server lists no definition written for [a-z']+ in this view, snapshot [0-9a-f]{12}…\./,
   );
 });
 test("the lujvo builder says that availability is unknown when the server does not know the chosen view", async ({

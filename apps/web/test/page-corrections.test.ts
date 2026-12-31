@@ -321,7 +321,7 @@ test("the preview of a definition has no link to a record that does not exist", 
   await expect(preview).toContainText("A disposable meaning.");
   await expect.soft(preview.locator('a[href^="/definition/"]')).toHaveCount(0);
   await expect(main(page)).toContainText(
-    "1 definition of vlacku already exists in the selected view.",
+    "1 definition written for vlacku already exists in the selected view.",
   );
 });
 

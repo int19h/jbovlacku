@@ -560,16 +560,16 @@ export async function publishPage(
       if (existing.definitions.length && !draft.parents.length)
         existingLine.append(
           text(
-            `${existing.definitions.length} definition${existing.definitions.length === 1 ? "" : "s"} of ${body?.word.spelling} already exist${existing.definitions.length === 1 ? "s" : ""} in the selected view. Yours is added as an alternative. `,
+            `${existing.definitions.length} definition${existing.definitions.length === 1 ? "" : "s"} written for ${body?.word.spelling} already exist${existing.definitions.length === 1 ? "s" : ""} in the selected view. Yours is added as an alternative. `,
           ),
-          link("Open the word", routes.word(body!.word.spelling), {
+          link("Open the word", routes.word(body!.word.spelling, body!.language), {
             class: "touch-link",
           }),
         );
       else if (!existing.definitions.length)
         existingLine.append(
           text(
-            `The server lists no definition of this word in this view.${uncounted(existing)}`,
+            `The server lists no definition written for this word in this view.${uncounted(existing)}`,
           ),
         );
     } catch (error) {

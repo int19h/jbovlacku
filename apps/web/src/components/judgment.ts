@@ -26,7 +26,7 @@ import {
 import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
-import { applicableConversions, convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
+import { convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
 import type { DefinitionBlockOptions, ConvertedContent } from "./definition.ts";
 import { getEnvelope, getWord, loadDefinition } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
@@ -113,7 +113,6 @@ async function verifyConversion(
   try {
     const base = await loadDefinition(descriptor.base, snapshot);
     if (base.body && base.envelope.header.action.kind === "definition.publish" &&
-        applicableConversions(base.body).includes(descriptor.conversion) &&
         virtualDefinitionId(descriptor) === target.id) {
       const content = convertDefinition<ConvertedContent>(base.body, descriptor.conversion);
       if (content.word.spelling === target.spelling) return;

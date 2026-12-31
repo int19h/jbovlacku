@@ -479,7 +479,7 @@ export async function meaningPage(
       if (!result.definitions.length) {
         typedStatus.append(
           p(
-            `The server lists no definition of this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
+            `The server lists no definition written for this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
             "meta",
           ),
         );
@@ -487,7 +487,7 @@ export async function meaningPage(
       }
       const definitionList = showExisting(
         [],
-        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
+        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions written for this word in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
       );
       const records = await Promise.all(
         result.definitions.slice(0, 100).map(async (event) => {

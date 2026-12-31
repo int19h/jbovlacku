@@ -1250,7 +1250,7 @@ export async function lujvoPage(
           // The server can still hold a definition that its answer does not list.
           availability.textContent += word.definitions.length
             ? ` The server defines ${checked} in snapshot ${word.snapshot.slice(7, 19)}….`
-            : ` The server lists no definition of ${checked} in this view, snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
+            : ` The server lists no definition written for ${checked} in this view, snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
         })
         .catch((error: unknown) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)

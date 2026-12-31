@@ -2979,7 +2979,7 @@ for (const personal of [false, true]) {
     await settledWord(page);
     const before = { ...counts };
     await page.getByText("Place conversions", { exact: true }).click();
-    const links = page.locator('#place-conversions a[href="/conversion/cukta/se"]');
+    const links = page.locator('#place-conversions a[href="/conversion/cukta/se?lang=en"]');
     await expect(links).toHaveCount(3);
     expect(counts).toEqual(before);
     await links.first().click();
@@ -2993,7 +2993,7 @@ for (const personal of [false, true]) {
       await expect(cards.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(3);
       await expect(page.locator("main")).not.toContainText("lists no definition");
       await expect(cards.first()).toContainText("Derived from cukta");
-      await expect(cards.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se");
+      await expect(cards.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
       if (!path) {
         await page.locator('a[href="/conversion/cukta/se?lang=all"]').click();
         await expect(page).toHaveURL(/conversion\/cukta\/se\?lang=all/);
@@ -3117,7 +3117,7 @@ test("conversion group keeps the exact spelling of each verified base", async ({
   const record = await baseWithPlaces(spelling);
   await deliver(page, record);
   await page.goto(`/word/${spelling}#place-conversions`);
-  const path = `/conversion/${spelling}/se`;
+  const path = `/conversion/${spelling}/se?lang=en`;
   await page.locator(`#place-conversions a[href="${path}"]`).click();
   await settledWord(page);
   const card = page.locator("article.definition").filter({ hasText: "contains" });
@@ -3125,7 +3125,7 @@ test("conversion group keeps the exact spelling of each verified base", async ({
     "href", "/definition/" + encodeURIComponent(record.envelope.id),
   );
   await expect(card.getByText("se " + spelling, { exact: true })).toHaveAttribute("href", path);
-  await expect(page.locator('article a[href="/conversion/cukta/se"]')).toHaveCount(3);
+  await expect(page.locator('article a[href="/conversion/cukta/se?lang=en"]')).toHaveCount(3);
   await expect(page.getByText(/This view lists no conversion/)).toHaveCount(0);
 });
 

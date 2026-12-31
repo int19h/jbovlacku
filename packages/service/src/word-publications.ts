@@ -32,21 +32,3 @@ export function publicationsByWord(
 export const selectedPublication = (publication: Publication): boolean =>
   publication.eligible !== "not_selected" &&
   !publication.reasons?.includes("not_selected");
-
-/** Count the definitions in All, using only the search snapshot's metadata. */
-export function wordDefinitionCounter(evaluation: Evaluation) {
-  const byWord = publicationsByWord(evaluation.publications);
-  const counts = new Map<string, number>();
-  return (word: string): number => {
-    let count = counts.get(word);
-    if (count !== undefined) return count;
-    count = (byWord.get(word) ?? []).filter(
-      (publication) =>
-        publication.kind === "definition.publish" &&
-        selectedPublication(publication) &&
-        evaluation.receipts[publication.id]?.interpretation === "effective",
-    ).length;
-    counts.set(word, count);
-    return count;
-  };
-}
