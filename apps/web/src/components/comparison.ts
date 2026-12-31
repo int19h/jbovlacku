@@ -144,7 +144,7 @@ export function changedValues(
   before: unknown,
   after: unknown,
   field: string,
-  leftLabel = "Parent",
+  leftLabel: string,
 ): HTMLElement {
   const container = el("div");
   const items = changes(before, after, field);
@@ -190,7 +190,7 @@ export function changedValues(
 export function exactValues(
   before: unknown,
   after: unknown,
-  leftLabel = "Parent",
+  leftLabel: string,
 ): HTMLElement {
   return el(
     "details",

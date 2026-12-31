@@ -45,8 +45,7 @@ function retryReading(context: RenderContext, label?: string): HTMLButtonElement
     control.disabled = true;
     try {
       if ((await context.allowRedraw?.()) !== false && context.live()) {
-        const meaning = control.closest("[aria-labelledby='meaning-heading']") ? { dictionaryMeaning: undefined }
-          : context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
+        const meaning = context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
         redraw({ ...meaning, [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
       }
     } finally {

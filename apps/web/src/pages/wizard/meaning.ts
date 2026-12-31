@@ -302,14 +302,15 @@ export async function meaningPage(
     const showExisting = (
       entries: readonly PackageEntry[],
       coverage: string,
-      retired?: ReadonlySet<string>,
-      total = entries.length,
+      retired: ReadonlySet<string>,
+      active: number,
+      serverTotal?: number,
     ) => {
-      const retiredCount = retired?.size ?? 0;
-      const active = total - retiredCount;
-      const counts = retiredCount ? (active ? ` (${active} active, ${retiredCount} retired)` : ` (${retiredCount} retired)`) : "";
+      const category = serverTotal === undefined;
+      const label = category ? (retired.size === 1 ? "retired result" : "retired results") : "retired";
+      const counts = retired.size ? ` (${active ? `${active} active, ` : ""}${retired.size} ${label})` : "";
       typedStatus.append(el("p", { class: "small" },
-        text(retiredCount && !active ? "Only retired definitions exist: " : "Already exists: "),
+        text(retired.size && retired.size === serverTotal ? "Only retired definitions exist: " : "Already exists: "),
         link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
@@ -318,7 +319,7 @@ export async function meaningPage(
           "li",
           { tabindex: "-1" },
           link(entry.plain_text || "Open this definition", routes.definition(entry.event)),
-          retired?.has(entry.event) ? text(" · Retired", "meta") : null,
+          retired.has(entry.event) ? text(" · Retired result", "meta") : null,
         );
       const definitionsList = el("ul", {
         class: "small",
@@ -425,10 +426,12 @@ export async function meaningPage(
     if (packageData) {
       if (entries.length) {
         const view = getPreferredView();
+        const known = !view || packageData.search_view === view ? entries : [];
         showExisting(
           entries,
           `Local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}.`,
-          new Set(entries.filter((e) => (!view || packageData!.search_view === view) && e.search_status === "retired").map((e) => e.event)),
+          new Set(known.filter((e) => e.search_status === "retired").map((e) => e.event)),
+          known.filter((e) => e.search_status === "active").length,
         );
       } else
         typedStatus.append(
@@ -489,6 +492,7 @@ export async function meaningPage(
         [],
         `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
         retiredIds,
+        result.statuses.filter((s) => s.state === "active").length,
         result.definitions.length,
       );
       const records = await Promise.all(

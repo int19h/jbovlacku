@@ -453,7 +453,6 @@ export async function searchPage(
       total: number;
       initial: LocalHit[];
       loaded: boolean;
-      failed: boolean;
       retry?: { all: boolean; notice: HTMLElement };
       exhausted: boolean;
     }
@@ -491,7 +490,6 @@ export async function searchPage(
       total: initialLocal?.totals[index] ?? 0,
       initial: initialLocal?.hits[index] ?? [],
       loaded: false,
-      failed: false,
       exhausted: false,
     };
   }
@@ -633,7 +631,7 @@ export async function searchPage(
           ? null
           : 0;
       const statusText = !group.loaded
-        ? group.failed
+        ? group.retry
           ? "Results are unavailable."
           : "Searching…"
         : `· ${group.hits.length}${remaining === null ? "+" : cached && remaining > 0 ? ` of ${group.total}` : ""}`;
@@ -641,10 +639,10 @@ export async function searchPage(
         group.status.textContent = statusText;
       group.status.setAttribute(
         "aria-label",
-        group.loaded || group.failed ? groupSummary(group) : statusText,
+        group.loaded || group.retry ? groupSummary(group) : statusText,
       );
       group.end.replaceChildren();
-      if (remaining === null || remaining > 0) {
+      if (group.retry || remaining === null || remaining > 0) {
         group.end.append(
           group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
@@ -671,7 +669,7 @@ export async function searchPage(
                 );
                 group.retry = undefined;
               } catch (error) {
-                if (context.live()) group.retry = { all, notice: showError(key, error, true) };
+                if (context.live()) showError(key, error, all);
               } finally {
                 loadingGroup = null;
                 expanding = false;
@@ -697,7 +695,7 @@ export async function searchPage(
         if (group.hits.length >= RESULT_LIMIT)
           group.end.append(p("The browser limit is reached. Refine your search.", "meta"));
       } else if (group.exhausted)
-        group.end.append(el("p", { class: "meta", tabindex: "-1", text: "No more results." }));
+        group.end.append(el("p", { class: "meta", tabindex: "-1", text: group.hits.length ? "No more results." : "No matches in this group." }));
     }
     for (const control of results.querySelectorAll<HTMLButtonElement>(
       "section[aria-labelledby=meaning-heading] :is(.end-line button, .meaning-retry)",
@@ -719,16 +717,11 @@ export async function searchPage(
           ),
         }
       : { key: `text:${describe(error)}`, node: p(describe(error), "notice") };
-  const showError = (key: SearchGroup, error: unknown, inPlace = false) => {
+  const showError = (key: SearchGroup, error: unknown, all = false) => {
     const group = groups[key];
-    const notice = el("div", { class: "read-error", tabindex: !inPlace || group.stopped ? "-1" : undefined });
+    const notice = el("div", { class: "read-error", tabindex: group.stopped ? "-1" : undefined });
     notice.append(errorReason(error).node);
-    if (!inPlace) {
-      group.failed = true;
-      appendReadRetry(notice, error, context, app.announce);
-      group.rows.append(notice);
-    }
-    return notice;
+    group.retry = { all, notice };
   };
   const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {
     const group = groups[key];
@@ -885,20 +878,15 @@ export async function searchPage(
           await loadNext(key, false, depth);
       } catch (error) {
         if (!context.live()) return;
-        const group = groups[key];
-        if (group.hits.length && group.next)
-          group.retry = { all: false, notice: showError(key, error, true) };
-        else {
-          initialErrors.push(error);
-          showError(key, error);
-        }
+        initialErrors.push(error);
+        showError(key, error);
         refresh();
       }
       if (!context.live()) return;
     }
   }
   if (!context.live()) return;
-  allFailed = !restorable && activeKeys.every((key) => groups[key].failed && !groups[key].loaded && !groups[key].hits.length);
+  allFailed = !restorable && activeKeys.every((key) => !groups[key].loaded);
   if (allFailed) {
     const block = el("div", { class: "read-error", tabindex: "-1" }, el("h2", { class: "section", text: "Results are unavailable." }));
     const seen = new Set<string>();

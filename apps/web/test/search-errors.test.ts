@@ -595,7 +595,7 @@ test("initial failure in one group and Show more failure in the other keep separ
   lojbanFails = false;
   await words.getByRole("button", { name: "Retry reading", exact: true }).click();
   await expect(words.locator("article")).toHaveCount(1);
-  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(defs.locator("article")).toHaveCount(2);
   await expect(results.locator(".read-error")).toHaveCount(0);
   await expect(results.getByRole("button", { name: "Retry reading", exact: true })).toHaveCount(0);
 });
@@ -859,24 +859,26 @@ test("wizard first step marks retired definitions and does not count them as act
   // 1. Only retired definition in local package.
   await page.goto("/new/meaning?word=blanu");
   const typed = page.locator('div[aria-label="Typed word"]');
-  await expect(typed).toContainText("Only retired definitions exist: blanu (1 retired).");
-  await expect(typed).not.toContainText("Already exists:");
+  await expect(typed).toContainText("Already exists: blanu (1 retired result).");
+  await expect(typed).not.toContainText("Only retired definitions");
   await expect(typed.locator("li").first()).toContainText("Retired");
 
   // 2. Mix of 1 active and 1 retired in local package.
   await page.goto("/new/meaning?word=klama");
-  await expect(typed).toContainText("Already exists: klama (1 active, 1 retired).");
+  await expect(typed).toContainText("Already exists: klama (1 active, 1 retired result).");
   await expect(typed.locator("li").filter({ hasText: "An active meaning." })).not.toContainText("Retired");
   await expect(typed.locator("li").filter({ hasText: "An older retired meaning." })).toContainText("Retired");
 
+  let conflict = false;
   // 3. Server check with only retired definitions marks them and does not count them as active.
   await page.route(`**/api/v1/words/${encodeURIComponent(f.words.cukta)}*`, async (route) => {
     const real = await (await route.fetch()).json();
     await route.fulfill({
       json: {
         ...real,
-        definitions: [f.definitions.cukta1],
-        statuses: [{ ...real.statuses[0], event: f.definitions.cukta1, state: "deprecated" }],
+        definitions: conflict ? [f.definitions.cukta1, f.definitions.cukta2] : [f.definitions.cukta1],
+        statuses: [{ ...real.statuses[0], event: f.definitions.cukta1, state: "deprecated" },
+          ...(conflict ? [{ ...real.statuses[1], event: f.definitions.cukta2, state: "conflicted" }] : [])],
       },
     });
   });
@@ -885,6 +887,11 @@ test("wizard first step marks retired definitions and does not count them as act
   await page.locator("dialog[open]").getByRole("button", { name: "Check", exact: true }).click();
   await expect(typed).toContainText("Only retired definitions exist: cukta (1 retired).");
   await expect(typed.locator("li").first()).toContainText("Retired");
+  conflict = true;
+  await page.goto("/new/meaning?word=cukta");
+  await typed.getByRole("button", { name: "Check this word on the server" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Check", exact: true }).click();
+  await expect(typed).toContainText("Already exists: cukta (1 retired).");
 });
 
 test("only Retry reading inside Similar in meaning starts a meaning search", async ({
@@ -907,7 +914,9 @@ test("only Retry reading inside Similar in meaning starts a meaning search", asy
 
   await page.route("**/api/v1/words/**", (route) => route.abort());
   let failMode: "none" | "partial" | "starting" | "all" = "partial";
+  let lexicalCalls = 0;
   await page.route("**/api/v1/search?*", (route) => {
+    lexicalCalls++;
     const grp = new URL(route.request().url()).searchParams.get("group");
     if (failMode === "all" || (failMode !== "none" && grp === "definitions"))
       return route.fulfill({
@@ -946,8 +955,13 @@ test("only Retry reading inside Similar in meaning starts a meaning search", asy
   meaning.fail = false;
   await defs.getByRole("button", { name: "Retry reading", exact: true }).click();
   await expect(defs.locator("article")).toHaveCount(1);
-  await expect(meaningRegion.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  await expect(meaningRegion.getByRole("button", { name: "Retry reading" })).toBeVisible();
   expect(meaning.calls.length - before).toBe(0);
+
+  const reads = lexicalCalls;
+  await meaningRegion.getByRole("button", { name: "Retry reading" }).click();
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
+  expect(lexicalCalls).toBe(reads);
 
   // 2. Partial failure + held (in-flight) meaning search: group "Retry reading" sends 0 meaning requests.
   failMode = "partial";
@@ -967,7 +981,7 @@ test("only Retry reading inside Similar in meaning starts a meaning search", asy
   await defs.getByRole("button", { name: "Retry reading", exact: true }).click();
   releaseRunning();
   await expect(defs.locator("article")).toHaveCount(1);
-  await expect(meaningRegion.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  await expect(meaningRegion.locator("article")).toHaveCount(1);
   expect(meaning.calls.length - before).toBe(0);
 
   // 3. Partial failure + saved meaning search: group "Retry reading" keeps existing meaning results.
@@ -1197,3 +1211,50 @@ test("retired search hits match word-page score wording in both views, in Simila
     "Score unavailable. No numeric score is assumed.",
   );
 });
+
+for (const failed of ["lojban", "definitions"])
+  test(`retrying ${failed} keeps the other group's rows, cursor and meaning results`, async ({ page }) => {
+    const meaning = await meaningService(page, 1);
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().setPreferences({ searchMode: "remote", remoteSearchDisclosed: true });
+    });
+    let attempts = 0;
+    const cursors: (string | null)[] = [];
+    await page.route("**/api/v1/words/**", route => route.abort());
+    await page.route("**/api/v1/search?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const group = params.get("group");
+      const after = params.get("after");
+      if (group !== failed) cursors.push(after);
+      else if (++attempts < 3)
+        return route.fulfill({ status: 503, json: { code: "resource_unavailable", message: `Busy ${attempts}.`, event: null, field: null } });
+      const index = group === failed ? 4 : Number(after ?? 1);
+      return route.fulfill({ json: {
+        snapshot: SNAPSHOT, view: VIEW, all_lojban: true,
+        hits: [{ ...remoteHit(index), match: group === "lojban" ? "headword" : "token" }],
+        next: index < 3 ? String(index + 1) : null,
+      } });
+    });
+    await page.goto("/search?q=milk&lang=en");
+    const words = page.getByRole("region", { name: "Lojban words", exact: true });
+    const defs = page.getByRole("region", { name: "Definitions", exact: true });
+    const [bad, good] = failed === "lojban" ? [words, defs] : [defs, words];
+    const similar = page.getByRole("region", { name: "Similar in meaning" });
+    await similar.getByRole("button", { name: "Allow meaning search" }).click();
+    await expect(similar.locator("article")).toHaveCount(1);
+    const more = good.getByRole("button", { name: "Show more" });
+    await more.click();
+    await expect(good.locator("article")).toHaveCount(2);
+    const retry = bad.getByRole("button", { name: "Retry reading" });
+    await retry.click();
+    await expect(bad).toContainText("Busy 2.");
+    await expect(good.locator("article")).toHaveCount(2);
+    await retry.click();
+    await expect(bad.locator("article")).toHaveCount(1);
+    await more.click();
+    await expect(good.locator("article")).toHaveCount(3);
+    expect(cursors).toEqual([null, "2", "3"]);
+    await expect(similar.locator("article")).toHaveCount(1);
+    expect(meaning.calls).toHaveLength(1);
+  });

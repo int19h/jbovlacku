@@ -30,7 +30,6 @@ import {
   type SearchHit,
 } from "../model/types.ts";
 import { wordId } from "../../../../packages/core/src/browser.ts";
-import { appendReadRetry } from "./readretry.ts";
 
 import {
   meaningSearchDataScope as dataScope,
@@ -441,9 +440,9 @@ export async function meaningSearchGroup(
           setStatus("", line);
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);
-        appendReadRetry(recovery, error, context, app.announce);
+        const temporary = error instanceof RequestError && error.status === 503;
         recovery.append(
-          button("Try meaning search again", () => void run(true)),
+          button(temporary ? "Retry reading" : "Try meaning search again", () => void run(true)),
         );
         provenance.before(recovery);
       } finally {
