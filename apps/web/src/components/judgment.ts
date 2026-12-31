@@ -237,7 +237,7 @@ export function judgmentControl(
     { type: "button", "aria-label": "Oppose" },
     icon("down", "", options.large ? 22 : 20),
   );
-  const score = el("span", { role: "img" });
+  const score = el("span", { role: "img", tabindex: "-1" });
   const paint = (current: JudgmentOptions) => {
     const headline = scoreHeadline(current.unavailable ? null : current.score);
     score.className = `score${headline.unavailable ? " unavailable" : ""}`;
@@ -278,8 +278,10 @@ export function judgmentControl(
   // Disabled also while storage is unavailable, and while a judgment action
   // for this target is in flight anywhere on the page.
   const syncDisabled = () => {
-    endorse.disabled = oppose.disabled =
-      outdated || !app.session.storageAvailable || busy.has(target.id);
+    const active = document.activeElement;
+    const disabled = outdated || !app.session.storageAvailable || busy.has(target.id);
+    if (disabled && (active === endorse || active === oppose)) score.focus({ preventScroll: true });
+    endorse.disabled = oppose.disabled = disabled;
   };
   syncDisabled();
   if (!app.session.storageAvailable) {
@@ -740,7 +742,7 @@ export function scoreDetails(
   };
   detailsPainters.set(details, paint);
   details.addEventListener("toggle", paint);
-  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
+  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions, summary), { once: true });
   return details;
 }
 
@@ -790,12 +792,17 @@ function renderOwnActions(
   target: JudgmentTarget,
   options: JudgmentOptions,
   slot: HTMLElement,
+  summary: HTMLElement,
 ) {
   let released = false;
   let reads = 0;
   const syncDisabled = () => {
-    for (const node of slot.querySelectorAll("button"))
-      node.disabled = !app.session.storageAvailable || busy.has(target.id);
+    const active = document.activeElement;
+    const disabled = !app.session.storageAvailable || busy.has(target.id);
+    for (const node of slot.querySelectorAll("button")) {
+      if (disabled && node === active) summary.focus({ preventScroll: true });
+      node.disabled = disabled;
+    }
   };
   const draw = async ({ judged }: OwnChange = {}) => {
     const read = ++reads;
@@ -804,7 +811,12 @@ function renderOwnActions(
       !released && read === reads && identity === app.session.identity;
     // A record that this tab just saved replaces the heads that the drawn
     // actions name. The read that holds it draws the new actions.
-    if (judged?.has(target.id)) clear(slot);
+    if (judged?.has(target.id)) {
+      const hadFocus = slot.contains(document.activeElement);
+      clear(slot);
+      if (hadFocus && document.activeElement === document.body)
+        summary.focus({ preventScroll: true });
+    }
     const state = await ownValue(app, target.id);
     if (!current()) return;
     const nodes: Node[] = [];
@@ -854,7 +866,7 @@ function renderOwnActions(
       );
     }
     if (!current()) return;
-    redraw(slot, nodes, syncDisabled);
+    redraw(slot, nodes, syncDisabled, current, summary);
   };
   const unsubscribe = app.own.subscribe((change) => void draw(change));
   busyListeners.add(syncDisabled);

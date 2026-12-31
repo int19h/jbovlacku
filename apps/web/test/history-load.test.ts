@@ -1688,8 +1688,9 @@ test("signing-history, rediscovered, and page-status notices coexist without cov
     expect(pBox.y + pBox.height).toBeLessThanOrEqual(hBox.y + 1);
     expect(hBox.y + hBox.height).toBeLessThanOrEqual(rBox.y + 1);
   }).toPass({ timeout: 2000 });
-  await recovered.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await recovered.getByRole("button", { name: "Dismiss", exact: true }).press("Enter");
   await expect(recovered).toBeHidden();
+  await expect(page.locator("main h1")).toBeFocused();
   expect(
     Math.abs((await box(page.locator("main"))).y - mainTopBefore),
   ).toBeLessThanOrEqual(1);

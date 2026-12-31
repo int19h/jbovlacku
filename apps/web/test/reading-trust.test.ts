@@ -24,7 +24,7 @@ test("private trust needs a key while private Ignore stays available", async ({
     panel.getByRole("link", { name: "Create or restore your key" }),
   ).toBeVisible();
   await panel.getByRole("button", { name: "Trust", exact: true }).click();
-  await expect(page.locator("#app > [role=status]")).toContainText(
+  await expect(panel.getByRole("alert")).toContainText(
     "Create or restore a key",
   );
   expect(
@@ -49,7 +49,7 @@ test("private scopes convert spellings and reject bad language tags before stora
   await panel.getByLabel("Word ID").fill("klama");
   await panel.getByLabel("Definition language").fill("a-en");
   await panel.getByRole("button", { name: "Ignore", exact: true }).click();
-  await expect(page.locator("#app > [role=status]")).toContainText("BCP 47");
+  await expect(panel.getByRole("alert")).toContainText("BCP 47");
   await panel.getByLabel("Definition language").fill("en");
   await panel.getByRole("button", { name: "Ignore", exact: true }).click();
   const result = await page.evaluate(async (corePath) => {
