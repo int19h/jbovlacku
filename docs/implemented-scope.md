@@ -42,7 +42,10 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
 `GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
-Word requests without `spelling` omit virtuals, and no browser page displays virtual definitions or signs a judgment on one yet.
+The signed definition page links to exact, read-only conversions under “Place conversions”.
+The browser verifies the signed base, computes the text and place mapping locally and shows the exact site or personal score when available.
+Ordinary word reads omit virtuals. Personal rankings with spelling use separate jobs and results from plain reads.
+The browser has no combined converted word page or judgment controls for conversions.
 
 ## Server and storage
 
@@ -327,7 +330,7 @@ The Lojban quotation guard preserves nested quotes and quoted closing markers.
 Mathematical expressions stay literal when the [finite operator guards](format.md#placeholder-conversion-during-import) recognize them.
 List pages schedule detail reads from the last successful observation, including retries for unresolved definitions. Only detail responses supply public signed evidence.
 Detail supplies no numeric author evidence or place keyword numbers or languages. The writer uses the definition language for glosses and reports that inference.
-Changes without a new timestamp can escape a list scan. The capture command is outside this implementation.
+The capture command saves the public responses and pins the journal run for offline import. Changes without a new timestamp can escape a list scan. An operator can request a fresh detail by ID.
 The importer records unknown rights by default. Both commands accept `--lensisku-public-domain` for the exact Lensisku origin.
 The run manifest records the choice. The notice covers new definitions, notes, glosses, and etymology and does not prove historical consent.
 Reused definitions keep their signed rights. Both commands propose `simple-routes-shun-v1` with `work` set to `200000`.

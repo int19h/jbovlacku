@@ -2738,7 +2738,7 @@ test("ambiguous repeated spelling mappings request unclear without choosing a de
 });
 
 test("refreshing a session does not reset quota, and its hourly window still resets", async (t) => {
-  const initial = Date.now();
+  const initial = Date.UTC(2026, 11, 22, 9, 0, 0);
   t.mock.timers.enable({ apis: ["Date"], now: initial });
   const instance = service({
     sessionJobs: 1,
@@ -2765,6 +2765,12 @@ test("refreshing a session does not reset quota, and its hourly window still res
   );
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("retry-after"), "1");
+  assert.deepEqual(await blocked.json(), {
+    code: "billing_session_limit",
+    message: "You used up AI help in this session until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
   t.mock.timers.tick(200);
   const accepted = await instance.fetch(
     privateRequest("/assist", headers, draft()),
@@ -2777,7 +2783,7 @@ test("refreshing a session does not reset quota, and its hourly window still res
 });
 
 test("network job quota survives cookie churn with a decreasing retry interval", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 22, 9, 0, 0) });
   const instance = service({
     networkJobs: 1,
     provider: makeConfig({
@@ -2800,6 +2806,12 @@ test("network job quota survives cookie churn with a decreasing retry interval",
   );
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("retry-after"), "3300");
+  assert.deepEqual(await blocked.json(), {
+    code: "billing_network_limit",
+    message: "AI help is used up for your network until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
 });
 
 test("unavailable network identity disables private requests but leaves manual reads available", async () => {

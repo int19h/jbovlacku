@@ -49,6 +49,7 @@ export interface JudgmentTarget {
   spelling?: string;
 }
 export interface JudgmentOptions {
+  conversionSpelling?: string;
   score: ScoreRecord | null | undefined;
   /** Unavailable means the server could not compute the score. */
   unavailable: boolean;
@@ -233,7 +234,7 @@ export function judgmentControl(
         "Score unavailable in the personal view",
       );
     }
-    if (!current.noRank && current.status === "deprecated") {
+    if (!headline.unavailable && current.status === "deprecated") {
       score.title = "Retired. Its judgments do not count toward its score.";
       score.setAttribute(
         "aria-label",
@@ -243,6 +244,10 @@ export function judgmentControl(
   };
   paint(options);
   controls.set(wrapper, paint);
+  if (options.conversionSpelling) {
+    wrapper.append(el("span", { class: "judgment" }, score));
+    return wrapper;
+  }
   // True from the commit of a judgment for this target until a history read
   // that holds the record is on screen. A press before that would act on the
   // judgment that the record replaced.
@@ -418,7 +423,7 @@ export function scoreDetails(
     const score = current();
     body.replaceChildren();
     if (refocus) summary.focus({ preventScroll: true });
-    if (!options.noRank && options.status === "deprecated")
+    if (!options.noRank && options.status === "deprecated" && !options.conversionSpelling)
       body.append(
         p(
           "This definition is retired. Its judgments stay on record but do not count toward its score.",
@@ -492,9 +497,9 @@ export function scoreDetails(
       exact ? "Exact" : "Bounded. Order unresolved where intervals overlap.",
     );
     body.append(dl);
-    if (score.direct_reviewers === 0)
-      body.append(p("No judgments yet.", "small"));
-    else if (target.word) {
+    if (score.direct_reviewers === 0) {
+      if (options.status !== "deprecated") body.append(p("No judgments yet.", "small"));
+    } else if (target.word) {
       const slot = el(
         "div",
         { "aria-live": "polite" },
@@ -507,6 +512,7 @@ export function scoreDetails(
           if (!options.personal && !score.reviewers) {
             const word = await getWord(target.word!, {
               reviewers: true,
+              spelling: options.conversionSpelling,
               snapshot: options.calculation?.inventory,
               view: options.view,
               signal: options.signal,
@@ -711,7 +717,7 @@ export function scoreDetails(
   };
   detailsPainters.set(details, paint);
   details.addEventListener("toggle", paint);
-  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
+  if (!options.conversionSpelling) details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
   return details;
 }
 

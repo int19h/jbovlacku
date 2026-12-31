@@ -4,6 +4,7 @@
  */
 import { describeProfile } from "../model/profiles.ts";
 import {
+  type VirtualDescriptor,
   STATE_EXPORT_VERSION,
   canonicalize,
   canonicalizeStorageWrapper,
@@ -677,6 +678,21 @@ export function transientReceiptFailure(error: unknown) {
         (error.status >= 500 && error.status < 600)))
   );
 }
+export function retryWait(at: number, deadline: number, signal: AbortSignal) {
+  if (at >= deadline) throw new MaterializationPendingError();
+  return new Promise<void>((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", aborted);
+      resolve();
+    }, Math.max(200, at - Date.now()));
+    signal.addEventListener("abort", aborted, { once: true });
+    if (signal.aborted) aborted();
+  });
+}
 /** Wait for local accepted records, without changing their delivery state. */
 export async function waitForMaterialization(
   options: RequestOptions,
@@ -685,6 +701,8 @@ export async function waitForMaterialization(
     unconfirmable?: (accepted: Receipt) => Promise<void>;
     receipts?: ReadonlySet<Receipt>;
     signal?: AbortSignal;
+    deadline?: number;
+    timeoutMs?: number;
   } = {},
 ) {
   const selected = () =>
@@ -696,23 +714,24 @@ export async function waitForMaterialization(
         ),
     );
   if (!localPeer(options.peer) || !selected().length) return;
-  const signal =
-    wait.signal ??
-    AbortSignal.any([
-      AbortSignal.timeout(15000),
-      ...(options.signal ? [options.signal] : []),
-    ]);
+  const controller = new AbortController();
+  const timeout = wait.timeoutMs ?? 15000, deadline = wait.deadline ?? Date.now() + timeout;
+  const signal = AbortSignal.any([
+    controller.signal,
+    wait.signal ?? AbortSignal.timeout(timeout),
+    ...(options.signal ? [options.signal] : []),
+  ]);
   try {
     while (selected().length) {
       signal.throwIfAborted();
       // At most four receipt reads share this round's deadline.
       const batch = selected();
-      let next = 0;
+      let next = 0, retryAt = 0;
       await Promise.all(
         Array.from({ length: Math.min(4, batch.length) }, async () => {
           for (;;) {
             signal.throwIfAborted();
-            const entry = batch[next++];
+            const entry = retryAt > Date.now() ? undefined : batch[next++];
             if (!entry) return;
             const [id, accepted] = entry;
             let receipt: Receipt;
@@ -724,6 +743,7 @@ export async function waitForMaterialization(
               });
             } catch (error) {
               signal.throwIfAborted();
+              retryAt = Math.max(retryAt, retryAtOf(error) ?? 0);
               if (transientReceiptFailure(error)) continue;
               if (wait.unconfirmable) {
                 await wait.unconfirmable(accepted);
@@ -752,23 +772,13 @@ export async function waitForMaterialization(
         }),
       );
       if (!selected().length) return;
-      await new Promise<void>((resolve, reject) => {
-        const aborted = () => {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", aborted);
-          reject(signal.reason);
-        };
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", aborted);
-          resolve();
-        }, 200);
-        signal.addEventListener("abort", aborted, { once: true });
-        if (signal.aborted) aborted();
-      });
+      await retryWait(retryAt, deadline, signal);
     }
   } catch (error) {
     if (options.signal?.aborted) throw error;
     throw new MaterializationPendingError();
+  } finally {
+    controller.abort();
   }
 }
 export function httpsUrl(value: unknown): value is string {
@@ -925,7 +935,86 @@ function statusAccountFields(value: Record<string, unknown>): boolean {
       return false;
   }
 }
-export function validateWord(value: unknown, id: string): WordResponse {
+function checkScore(score: unknown, invalid: () => Error) {
+  if (
+    !isObject(score) ||
+    typeof score.target !== "string" ||
+    !interval(score.support) ||
+    !interval(score.opposition) ||
+    !interval(score.net) ||
+    !Number.isSafeInteger(score.direct_reviewers) ||
+    !["active", "deprecated", "conflicted", "unavailable"].includes(
+      String(score.status),
+    )
+  )
+    throw invalid();
+  if (score.reviewers !== undefined) {
+    if (
+      !Array.isArray(score.reviewers) ||
+      score.reviewers.length > 64 ||
+      typeof score.reviewers_complete !== "boolean" ||
+      !score.reviewers.every(
+        (r) =>
+          isObject(r) &&
+          identityId(r.identity) &&
+          (r.verdict === "bless" || r.verdict === "curse") &&
+          (r.weight === null || interval(r.weight)) &&
+          (r.root === null || rational(r.root)) &&
+          typeof r.blocked === "boolean" &&
+          Array.isArray(r.incoming) &&
+          r.incoming.every(identityId) &&
+          Number.isSafeInteger(r.incoming_count) &&
+          typeof r.incoming_complete === "boolean" &&
+          typeof r.multiple_routes === "boolean",
+      )
+    )
+      throw invalid();
+  }
+}
+
+interface ExactConversion {
+  status_version: number;
+  snapshot: string;
+  view: string;
+  id: string;
+  descriptor: VirtualDescriptor;
+  base_body: string;
+  status: { eligibility: "eligible" | "inactive" | "unavailable"; reasons: string[] };
+  calculation: WordResponse["calculation"];
+  score: WordResponse["scores"][number] | null;
+  ranking_failure?: "resource_unavailable";
+}
+
+export async function getConversion(
+  id: string, descriptor: VirtualDescriptor, signal: AbortSignal, snapshot?: string, personal = false,
+) {
+  const query = new URLSearchParams({ ...descriptor });
+  const view = preferredView;
+  if (view) query.set("view", view);
+  if (snapshot) query.set("snapshot", snapshot);
+  const started = performance.now();
+  const result = await api<ExactConversion>(
+    `/virtual-definitions/${encodeURIComponent(id)}?${query}`, { signal },
+  );
+  const invalid = () => new Error("The server returned an invalid conversion response.");
+  if (result.status_version !== STATE_EXPORT_VERSION ||
+      result.id !== id || !hashId(result.snapshot) || !eventId(result.view) ||
+      (view && result.view !== view) || (snapshot && result.snapshot !== snapshot) ||
+      result.descriptor.base !== descriptor.base || result.descriptor.conversion !== descriptor.conversion ||
+      result.descriptor.rule !== descriptor.rule || !hashId(result.base_body))
+    throw invalid();
+  if (result.score) {
+    checkScore(result.score, invalid);
+    if (result.score.target !== id) throw invalid();
+    if (!result.calculation || !describeProfile(result.calculation.algorithm).known)
+      result.score = null;
+  }
+  if (!personal && result.ranking_failure === "resource_unavailable" && !signal.aborted)
+    reportMissed(result.snapshot, started);
+  return result;
+}
+
+export function validateWord(value: unknown, id: string, withSpelling = false): WordResponse {
   const invalid = () =>
     new Error("The server returned an invalid word response.");
   if (
@@ -970,44 +1059,17 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
     previous = status.event;
   }
-  for (const score of value.scores) {
-    if (
-      !isObject(score) ||
-      typeof score.target !== "string" ||
-      !interval(score.support) ||
-      !interval(score.opposition) ||
-      !interval(score.net) ||
-      !Number.isSafeInteger(score.direct_reviewers) ||
-      !["active", "deprecated", "conflicted", "unavailable"].includes(
-        String(score.status),
-      )
-    )
+  const virtuals = withSpelling ? new Set<string>() : null;
+  if (virtuals) {
+    if (!Array.isArray(value.virtuals) || !Array.isArray(value.virtual_statuses))
       throw invalid();
-    if (score.reviewers !== undefined) {
-      if (
-        !Array.isArray(score.reviewers) ||
-        score.reviewers.length > 64 ||
-        typeof score.reviewers_complete !== "boolean" ||
-        !score.reviewers.every(
-          (r) =>
-            isObject(r) &&
-            identityId(r.identity) &&
-            (r.verdict === "bless" || r.verdict === "curse") &&
-            (r.weight === null || interval(r.weight)) &&
-            (r.root === null || rational(r.root)) &&
-            typeof r.blocked === "boolean" &&
-            Array.isArray(r.incoming) &&
-            r.incoming.every(identityId) &&
-            Number.isSafeInteger(r.incoming_count) &&
-            typeof r.incoming_complete === "boolean" &&
-            typeof r.multiple_routes === "boolean",
-        )
-      )
-        throw invalid();
-    }
+    for (const reference of value.virtuals)
+      virtuals.add(reference.id);
   }
+  for (const score of value.scores) checkScore(score, invalid);
   for (const layer of value.layers)
-    if (!Array.isArray(layer) || !layer.every(eventId)) throw invalid();
+    if (!Array.isArray(layer) || !layer.every((id) => eventId(id) || virtuals?.has(id)))
+      throw invalid();
   for (const assignment of value.assignments)
     if (
       !isObject(assignment) ||
@@ -1018,6 +1080,7 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
   void id;
   const word = value as unknown as WordResponse;
+  if (withSpelling) word.withSpelling = true;
   // A calculation profile this client does not know gives no scores and no
   // order. The name stays visible, and nothing substitutes another calculation.
   if (word.calculation && !describeProfile(word.calculation.algorithm).known)
@@ -1066,6 +1129,7 @@ export function getWord(
     snapshot?: string;
     view?: string | null;
     fresh?: boolean;
+    spelling?: string;
     reviewers?: boolean;
     inputs?: boolean;
   } = {},
@@ -1082,6 +1146,7 @@ export function getWord(
   const query = new URLSearchParams();
   if (snapshot) query.set("snapshot", snapshot);
   if (view) query.set("view", view);
+  if (options.spelling) query.set("spelling", options.spelling);
   if (options.reviewers) query.set("reviewers", "1");
   if (withInputs) query.set("inputs", "1");
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
@@ -1098,7 +1163,7 @@ export function getWord(
         limit,
       );
     })().then((value) => {
-      const word = validateWord(value, id);
+      const word = validateWord(value, id, query.has("spelling"));
       // A pinned read must answer for that pin. Otherwise its evidence
       // links would name another snapshot or view.
       if (
@@ -1487,7 +1552,7 @@ export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
   changesPending++;
   void waitForMaterialization(
     {},
-    { receipts: new Set([receipt]), signal: AbortSignal.timeout(60000) },
+    { receipts: new Set([receipt]), timeoutMs: 60000 },
   )
     .catch(() => {})
     .finally(() => {
