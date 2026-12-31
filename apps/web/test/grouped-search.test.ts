@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { clickPageStatus, corePath, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
@@ -2658,7 +2658,7 @@ test("an allowed meaning search keeps its first rows on late expiry", async ({ p
   const update = page.getByRole("button", { name: "Update this page", exact: true });
   await expect(update).toHaveCount(1, { timeout: 4000 });
   state.failIndices = [];
-  await update.click();
+  await clickPageStatus(page, "Update this page");
   await expect(meaning.locator("article")).toHaveCount(25);
   expect(state.calls).toHaveLength(2);
 });
@@ -2690,7 +2690,7 @@ for (const interrupted of [false, true]) {
         await gate;
         await route.fallback();
       }, { times: 1 });
-    await page.getByRole("button", { name: "Update this page" }).click();
+    await clickPageStatus(page, "Update this page");
     if (interrupted) await expect.poll(() => held).toBe(true);
     else await expect(meaning).toContainText("Synthetic meaning failure.");
     await page.getByRole("link", { name: "Settings", exact: true }).click();
@@ -2727,7 +2727,7 @@ test("updating a meaning read keeps the downloaded result depth", async ({ page 
     await route.fallback();
   }, { times: 1 });
   try {
-    await page.getByRole("button", { name: "Update this page" }).click();
+    await clickPageStatus(page, "Update this page");
     await expect(words.locator("article")).toHaveCount(40);
     await expect(word).toBeFocused();
   } finally {
