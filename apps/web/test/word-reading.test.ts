@@ -2772,12 +2772,11 @@ test("exact conversion keeps ordinary reads unchanged", async ({ page }) => {
     if (wordPage) await settledWord(page);
     await expect(page.locator("article.definition").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
-    // The word page reads each claim. The definition page reads its first
-    // header and body before it reads the definitions at the word snapshot.
+    // Both pages read each definition once. Only the word page reads the claims.
     const word = words.pop()!;
     const records = word.definitions.length + (wordPage
       ? word.assignments.reduce((total, pair) => total + pair.claims.length, 0)
-      : 1);
+      : 0);
     expect(counts).toEqual({ word: 1, event: records, body: records });
   }
 });

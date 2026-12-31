@@ -144,6 +144,7 @@ export function changedValues(
   before: unknown,
   after: unknown,
   field: string,
+  leftLabel: string,
 ): HTMLElement {
   const container = el("div");
   const items = changes(before, after, field);
@@ -161,7 +162,7 @@ export function changedValues(
       const pair = el(
         "div",
         { class: "comparison-pair", tabindex: "-1" },
-        el("div", {}, el("h4", { text: "Parent" }), oldValue),
+        el("div", {}, el("h4", { text: leftLabel }), oldValue),
         el("div", {}, el("h4", { text: "This revision" }), newValue),
       );
       first ??= pair;
@@ -173,7 +174,7 @@ export function changedValues(
             "meta",
           ),
         );
-      container.append(exactValues(item.before, item.after));
+      container.append(exactValues(item.before, item.after, leftLabel));
     }
     shown = Math.min(shown + 50, items.length);
     if (shown < items.length) {
@@ -186,12 +187,16 @@ export function changedValues(
   return container;
 }
 
-export function exactValues(before: unknown, after: unknown): HTMLElement {
+export function exactValues(
+  before: unknown,
+  after: unknown,
+  leftLabel: string,
+): HTMLElement {
   return el(
     "details",
     { class: "comparison-exact" },
     el("summary", { text: "Show exact values" }),
-    el("h4", { text: "Parent" }),
+    el("h4", { text: leftLabel }),
     el("pre", {
       class: "json",
       text: before === undefined ? "Not present" : visibleJson(before),
