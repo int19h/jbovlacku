@@ -2,7 +2,7 @@
  * The shared shell: header with search, "Add a word", the delivery marker,
  * and the identity link; the footer; and the status region.
  */
-import { el, link, icon, sr, text, append, button } from "../lib/dom.ts";
+import { el, link, icon, sr, text, append, button, focusIfBody } from "../lib/dom.ts";
 import { navigate, routes, type Route } from "./router.ts";
 import type { Session } from "./session.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
@@ -163,7 +163,12 @@ export function buildShell(
       button(
         "Dismiss",
         () => {
+          const restore = recovered.contains(document.activeElement);
           recovered.hidden = true;
+          if (!restore) return;
+          const heading = main.querySelector("h1");
+          if (heading) heading.tabIndex = -1;
+          focusIfBody(heading, wordmark);
         },
         { class: "btn btn-quiet" },
       ),
