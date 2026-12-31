@@ -1405,7 +1405,7 @@ test("B17: Trust and Person pages show F15 and F16 with zero ranking-base reques
   await expect(
     page.locator("main p", { hasText: "Manage on the Trust page" }),
   ).toContainText(
-    "Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours.",
+    "Private rules saved under another key: Trusted privately for all judgments. They apply only when you have a key and the ranking inputs connect it to that key.",
   );
   await settle(page);
   expect(

@@ -369,13 +369,13 @@ test("a private rule from another key is not listed as the reader's choice", asy
   await page.goto(`/identity/${encodeURIComponent(f.identities.delegate)}`);
   const line = choicesLine(page);
   await expect(line).toHaveText(
-    "Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours. Manage on the Trust page",
+    "Private rules saved under another key: Trusted privately for all judgments. They apply only when you have a key and the ranking inputs connect it to that key. Manage on the Trust page",
   );
   await choosePrivately(page, "Ignore");
   await openPerson(page, f.identities.curator);
   await openPerson(page, f.identities.delegate);
   await expect(line).toHaveText(
-    "Your choices: Ignored privately for all judgments. Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours. Manage on the Trust page",
+    "Your choices: Ignored privately for all judgments. Private rules saved under another key: Trusted privately for all judgments. They apply only when you have a key and the ranking inputs connect it to that key. Manage on the Trust page",
   );
 });
 
