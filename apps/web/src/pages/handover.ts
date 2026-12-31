@@ -31,7 +31,7 @@ import { redraw } from "../lib/redraw.ts";
 import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
-import { historyPeer, type OwnHistory } from "../data/history.ts";
+import { historyPeer, requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   readLifecycleHistory,
   LifecycleConflictError,
@@ -1103,6 +1103,7 @@ export async function handoverPage(
           showChanged(null, SELECTED);
           return;
         }
+        requireSigningRoom(fresh.history);
         await app.store.requireOwnRevision(copy.old, fresh.history.revision);
         await app.store.requireOwnRevision(copy.successor);
         if (!handoverApproval.freeze(handoverFacts(), attempt)) {
