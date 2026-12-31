@@ -1996,6 +1996,30 @@ for (const viewport of [
       const check = async (state: string) => {
         manifest.push(await checkTargets(page, info, state, viewport));
       };
+      await open(page, "/search?q=lo");
+      const shortHeadword = page
+        .locator(".hit .hw")
+        .filter({ hasText: /^lo$/ })
+        .first();
+      await expect(shortHeadword).toBeVisible();
+      const shortGeometry = await shortHeadword.evaluate((node) => {
+        const target = node.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        const description = node
+          .closest(".hit")!
+          .querySelector(".text")!
+          .getBoundingClientRect();
+        return {
+          left: text.getBoundingClientRect().left,
+          description: description.left,
+          width: target.width,
+          height: target.height,
+        };
+      });
+      expect(shortGeometry.left).toBeCloseTo(shortGeometry.description, 1);
+      expect(shortGeometry.width).toBeGreaterThanOrEqual(44);
+      expect(shortGeometry.height).toBeGreaterThanOrEqual(44);
       await open(page, "/search?q=cukta");
       await expect(
         page.getByRole("region", { name: "Search results" }),
