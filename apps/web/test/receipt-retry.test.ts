@@ -2061,7 +2061,8 @@ for (const how of ["mouse", finger] as const)
 
 test("a list read for another tab keeps the retry saved while it runs", async ({ page, context }) => {
   const other = await context.newPage();
-  await other.goto("/about");
+  await other.goto("/outbox");
+  await expect(other.getByText("No unfinished records.")).toBeVisible();
   await page.goto("/outbox");
   await expect(page.getByText("No unfinished records.")).toBeVisible();
   await freeze(page);
@@ -2089,7 +2090,7 @@ test("a list read for another tab keeps the retry saved while it runs", async ({
     };
     store.mergeOutbox = async function (...args: unknown[]) {
       const result = await merge.apply(this, args);
-      if (result?.peers.self.nextAttempt) {
+      if (result?.peers.self.state === "unknown") {
         store.mergeOutbox = merge;
         // Delay the return of the saved 503 until the other tab's read starts.
         engine.items = async function () {
