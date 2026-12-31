@@ -1326,7 +1326,7 @@ test("an open identity page replaces a public choice while its upload is open", 
   await expect(choices).toHaveText(
     "Your choices: Trusted publicly for all judgments. ",
   );
-  const trust = page.getByRole("button", { name: "Trust their judgments" });
+  const ignore = page.getByRole("button", { name: "Ignore their judgments" });
 
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -1336,7 +1336,7 @@ test("an open identity page replaces a public choice while its upload is open", 
   });
   const ignored = "Your choices: Ignored publicly for all judgments. ";
   try {
-    await page.getByRole("button", { name: "Ignore their judgments" }).click();
+    await ignore.click();
     const panel = page.getByRole("region", { name: /^Ignore\b/ });
     await panel.getByRole("radio", { name: /Publicly/ }).check();
     await panel.getByRole("button", { name: "Ignore", exact: true }).click();
@@ -1351,7 +1351,8 @@ test("an open identity page replaces a public choice while its upload is open", 
   }
   const signed = /^Signed\. Others can build on it\./;
   await expect(status(page)).toHaveText(signed);
-  await expect(trust).toBeFocused();
+  await expect(ignore).toBeFocused();
+  await expect(ignore).toHaveAttribute("aria-expanded", "false");
   await expect(choices).toHaveText(ignored);
 });
 

@@ -47,8 +47,9 @@ test("conversion judgment survives alias, toggle, restart and delivery", async (
   await source.locator("summary").first().click();
   await expect(source).toContainText(target);
   await expect(source).toContainText(virtual.base);
-  await arrow(page).click();
+  await arrow(page).press("Enter");
   await expect(status(page)).toContainText("signed and saved here");
+  await expect(group(page).getByRole("img")).toBeFocused();
   await expect(arrow(page)).toHaveAttribute("aria-pressed", "true");
   const [vote] = await saved(page);
   expect(vote.envelope.header.action).toEqual({ kind: "judgment.set", value: "bless", target, virtual });
@@ -108,8 +109,9 @@ for (const [name, value] of [["Endorse", "bless"], ["Oppose", "curse"], ["Clear 
     const details = page.locator(".judgment-details");
     await details.locator("summary").click();
     await expect(details).toContainText("Your judgment conflicts");
-    await details.getByRole("button", { name, exact: true }).click();
+    await details.getByRole("button", { name, exact: true }).press("Enter");
     await expect.poll(async () => (await saved(page)).length).toBe(1);
+    await expect(details.locator("summary")).toBeFocused();
     const [event] = await saved(page);
     expect(event.body).toBeNull();
     expect(event.envelope.header.action).toEqual({ ...vote, value });
