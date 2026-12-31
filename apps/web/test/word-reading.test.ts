@@ -2992,23 +2992,29 @@ for (const personal of [false, true]) {
     expect(counts).toEqual(before);
     await links.first().click();
     const cards = page.locator("article.definition");
+    const books = cards.filter({ has: page.getByRole("group", { name: "Your judgment on se cukta" }) });
     for (const path of ["", "/word/se%20cukta", "/word/selcku"]) {
+      // Another word can also claim cku. Read the exact layers for this alias.
+      const alias = path === "/word/selcku" ? page.waitForResponse("**/api/v1/words/**") : null;
       if (path) await page.goto(path);
       await expect(page.locator(".rafsi-line")).toHaveCount(path === "/word/selcku" ? 1 : 0);
       await settledWord(page);
-      await expect(cards).toHaveCount(3);
-      await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(3);
-      await expect(cards.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(3);
+      const order = alias && (await (await alias).json()).layers.flat();
+      await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(order?.length ?? 3);
+      if (order)
+        expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual(order);
+      else await expect(cards).toHaveCount(3);
+      await expect(books).toHaveCount(3);
       await expect(page.locator("main")).not.toContainText("lists no definition");
-      await expect(cards.first()).toContainText("Derived from cukta");
-      await expect(cards.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
+      await expect(books.first()).toContainText("Derived from cukta");
+      await expect(books.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
       if (!path) {
         await page.locator('a[href="/conversion/cukta/se?lang=all"]').click();
         await expect(page).toHaveURL(/conversion\/cukta\/se\?lang=all/);
       }
     }
-    const id = await cards.first().getAttribute("data-key");
-    await cards.first().getByText("Permanent link").click();
+    const id = await books.first().getAttribute("data-key");
+    await books.first().getByText("Permanent link").click();
     await expect(page.locator("article.definition")).toHaveAttribute("data-key", id!);
     await page.getByText("All definitions").click();
     await expect(cards).toHaveCount(3);
@@ -3050,16 +3056,17 @@ test("conversion group uses combined layers, language counts and separate stored
   await page.goto("/word/selcku?lang=en");
   await settledWord(page);
   const cards = page.locator("article.definition");
-  await expect(cards).toHaveCount(4);
+  await expect(cards.filter({ hasText: "Derived from cukta" })).toHaveCount(3);
   expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual(order);
   await expect(cards.nth(1)).toContainText("Written for selcku");
   await expect(cards.nth(1).getByRole("link", { name: /This definition/ })).toBeVisible();
   await expect(cards.first().getByRole("link", { name: /This definition/ })).toHaveCount(0);
   const all = page.locator('a[href="/word/selcku?lang=all"]');
-  await expect(all).toContainText("5");
+  await expect(all).toContainText(String(order.length + 1));
   await expect(page.locator('a[href="/word/selcku?lang=fr"]')).toContainText("1");
   await all.click();
-  await expect(cards).toHaveCount(5);
+  await expect(cards).toHaveCount(order.length + 1);
+  expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual([...order, ids[1]]);
 });
 
 async function baseWithPlaces(spelling: string) {
