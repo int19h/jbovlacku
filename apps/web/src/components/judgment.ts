@@ -292,6 +292,7 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
     el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote),
@@ -328,7 +329,7 @@ export function judgmentControl(
       endorse.setAttribute("aria-pressed", String(state.value === "bless"));
       oppose.setAttribute("aria-pressed", String(state.value === "curse"));
     }
-    redraw(ownNote, note);
+    redraw(ownNote, note, undefined, undefined, score);
   };
   let reads = 0;
   let released = false;
@@ -336,6 +337,10 @@ export function judgmentControl(
     const read = ++reads;
     if (judged?.has(target.id)) {
       outdated = true;
+      clearTimeout(waitTimer);
+      waitTimer = setTimeout(() => {
+        redraw(ownNote, [text("Updating your judgment…")], undefined, undefined, score);
+      }, 1000);
       syncDisabled();
     }
     const identity = app.session.identity;
@@ -350,9 +355,10 @@ export function judgmentControl(
           : undefined;
       if (current()) paintOwn(state, branches);
     } catch (error) {
-      if (current()) redraw(ownNote, [text(describe(error))]);
+      if (current()) redraw(ownNote, [text(describe(error))], undefined, undefined, score);
     }
     if (current()) {
+      clearTimeout(waitTimer);
       outdated = false;
       syncDisabled();
     }
@@ -364,6 +370,7 @@ export function judgmentControl(
     wrapper,
     () => {
       released = true;
+      clearTimeout(waitTimer);
       unsubscribe();
       unfollow();
       busyListeners.delete(syncDisabled);
