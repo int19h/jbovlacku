@@ -1623,9 +1623,11 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
   const hold = new Promise<void>((resolve) => {
     releaseHold = resolve;
   });
-  let heldManifests = 0;
-  await page.route("**/api/v1/manifest*", async (route) => {
-    heldManifests++;
+  let viewRead!: () => void;
+  const heldView = new Promise<void>((resolve) => { viewRead = resolve; });
+  const viewPath = "/api/v1/events/" + fixture().view;
+  await page.route((url) => decodeURIComponent(url.pathname) === viewPath, async (route) => {
+    viewRead();
     await hold;
     await route.continue();
   });
@@ -1634,7 +1636,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
 
   const editor = page.getByRole("region", { name: "Edit public profile" });
   await expect(page.locator("main h1")).toBeVisible();
-  await expect.poll(() => heldManifests).toBeGreaterThan(0);
+  await heldView;
   const bio = editor.getByRole("textbox", { name: "Biography" });
   await bio.click();
   const wordLinkBtn = editor.getByRole("button", {

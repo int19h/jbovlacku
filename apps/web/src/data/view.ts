@@ -3,7 +3,7 @@ import { describe } from "../lib/dom.ts";
 import { getManifest, getWord, getPreferredView, loadRecord } from "./api.ts";
 import type { Manifest, ViewBody } from "../model/types.ts";
 /** Loads the selected public view event of this server. */
-export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest, "snapshot" | "view">, choice?: string | null): Promise<{
+export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest, "snapshot" | "view" | "served_views">, choice?: string | null): Promise<{
   id: string;
   body: ViewBody | null;
   error: string | null;
@@ -25,6 +25,13 @@ export async function loadSiteView(signal?: AbortSignal, pinned?: Pick<Manifest,
       id: "",
       body: null,
       error: "The server did not report its selected view.",
+    };
+  if (manifest.served_views && !manifest.served_views.includes(view))
+    return {
+      id: view,
+      body: null,
+      error: "This server does not offer that view.",
+      selected: manifest.view,
     };
   try {
     const record = await loadRecord<ViewBody>(view, manifest.snapshot, {

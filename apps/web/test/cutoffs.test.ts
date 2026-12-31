@@ -1138,8 +1138,8 @@ test("the lujvo builder says that availability is unknown when the server does n
   );
   const answer = page.waitForResponse(/\/api\/v1\/words\//);
   const result = await lujvoResult(page);
-  expect((await answer).status()).toBe(404);
-  expect((await (await answer).json()).code).toBe("view_unavailable");
+  expect((await answer).status()).toBe(422);
+  expect((await (await answer).json()).code).toBe("view_not_offered");
   await expect(result).toContainText("Server availability is unknown:");
   await expect(result).not.toContainText("lists no definition");
 });

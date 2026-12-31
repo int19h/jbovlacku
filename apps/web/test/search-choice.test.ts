@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { offerFixtureView, corePath, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
@@ -575,6 +575,8 @@ test("person page keeps one view for its trust-view role and activity", async ({
         activityViews.push(u.searchParams.get("view"));
     });
 
+    await offerFixtureView(rootViewId);
+
     // Hold the initial identity request while another tab switches to rootViewId.
     let releaseId!: () => void;
     let sawId!: () => void;
@@ -607,7 +609,7 @@ test("person page keeps one view for its trust-view role and activity", async ({
     ).toBeVisible();
     expect(activityViews).toEqual([f.view]);
     await expect(page.locator("main")).not.toContainText(
-      "Root of the site's trust view with allocation 2/3.",
+      "Root of the view used on this page with allocation 2/3.",
     );
 
     // Navigating away and pressing Back loads the person page under the new view.
@@ -619,7 +621,7 @@ test("person page keeps one view for its trust-view role and activity", async ({
       page.getByRole("list", { name: "Recent activity" }),
     ).toBeVisible();
     await expect(page.locator("main")).toContainText(
-      "Root of the site's trust view with allocation 2/3.",
+      "Root of the view used on this page with allocation 2/3.",
     );
     expect(activityViews.slice(beforeBack)).toEqual([rootViewId]);
   } finally {

@@ -1262,6 +1262,7 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
     const abortController = new AbortController();
     abortController.abort();
@@ -1538,6 +1539,7 @@ test("R3-F3 aborted uploads and disconnected clients never call reportError whil
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
 
     const abortController = new AbortController();
@@ -1689,9 +1691,32 @@ test("disconnect after upload or during read still reports server failures once 
       ].join("\n"),
     );
 
+    const view = createEvent(
+      new Uint8Array(32).fill(59),
+      [],
+      "f".repeat(32),
+      { kind: "view.publish", parents: [] },
+      {
+        name: "R4 pattern view",
+        description: [],
+        roots: [],
+        rafsi_threshold: { numerator: 1, denominator: 1 },
+        H: { numerator: 3, denominator: 1 },
+        alpha: { numerator: 1, denominator: 2 },
+        excluded: [],
+        calculation: "simple-routes-bounds-v1",
+        work: 1000,
+        import_sets: [],
+        account_witnesses: [],
+        account_authority: false,
+        notes: [],
+      },
+    );
+
     const srv = await spawnServer(
       {
         JVC_PROTOTYPE_BATCH: "enabled",
+        JVC_VIEW: view.envelope.id,
         JVC_TEST_HOOK_FILE: hookStatePath,
       },
       { withAi: true, entryPath },
@@ -1753,27 +1778,6 @@ test("disconnect after upload or during read still reports server failures once 
       });
       assert.equal(seedRes.status, 201);
 
-      const view = createEvent(
-        new Uint8Array(32).fill(59),
-        [],
-        "f".repeat(32),
-        { kind: "view.publish", parents: [] },
-        {
-          name: "R4 pattern view",
-          description: [],
-          roots: [],
-          rafsi_threshold: { numerator: 1, denominator: 1 },
-          H: { numerator: 3, denominator: 1 },
-          alpha: { numerator: 1, denominator: 2 },
-          excluded: [],
-          calculation: "simple-routes-bounds-v1",
-          work: 1000,
-          import_sets: [],
-          account_witnesses: [],
-          account_authority: false,
-          notes: [],
-        },
-      );
       const viewRes = await sendHttp(srv.port, {
         method: "POST",
         path: "/api/v1/events",

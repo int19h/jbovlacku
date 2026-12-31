@@ -127,7 +127,11 @@ async function unusedPort() {
 const port = await unusedPort();
 let child: ChildProcess | undefined;
 const logs: string[] = [];
-async function start(aiEnabled = true, invalidEmbedding = false) {
+async function start(
+  aiEnabled = true,
+  invalidEmbedding = false,
+  selectedView = process.env.JVC_ADAPTER_VIEW ?? process.env.JVC_VIEW,
+) {
   child = spawn(process.execPath, [join(root, "apps/server/dist/main.js")], {
     cwd: root,
     detached: true,
@@ -136,6 +140,7 @@ async function start(aiEnabled = true, invalidEmbedding = false) {
       PORT: String(port),
       HOST: "127.0.0.1",
       JVC_DATA_DIR: join(directory, "node"),
+      JVC_VIEW: selectedView,
       JVC_LOG_ERRORS: "enabled",
       JVC_SNAPSHOT_LIMIT: "3",
       JVC_PROTOTYPE_BATCH: corpus ? "enabled" : "disabled",
@@ -528,18 +533,26 @@ try {
       await assertResponseStatus(shunResponse, 201);
       await materializedReceipt(await shunResponse.json());
       const wordPath = `/words/${encodeURIComponent(wordId(definitionWord))}`;
-      for (const [chosen, algorithm] of [
-        [view, "simple-routes-bounds-v1"],
-        [shunView, "simple-routes-shun-v1"],
+      const savedSnapshot = completedManifest.snapshot;
+      for (const [chosen, other, algorithm] of [
+        [shunView, view, "simple-routes-shun-v1"],
+        [view, shunView, "simple-routes-bounds-v1"],
       ] as const) {
-        const ranked: any = await (
-          await api(
-            `${wordPath}?view=${encodeURIComponent(chosen.envelope.id)}`,
-          )
-        ).json();
+        await stop();
+        await start(true, false, chosen.envelope.id);
+        await waitMaterialized();
+        const ranked: any = await (await api(wordPath)).json();
         assert.equal(ranked.view, chosen.envelope.id);
         assert.equal(ranked.calculation?.algorithm, algorithm);
         assert.equal(ranked.calculation?.exact, true);
+        const refusal = await api(`${wordPath}?snapshot=${savedSnapshot}&view=${other.envelope.id}`);
+        await assertResponseStatus(refusal, 422);
+        assert.deepEqual(await refusal.json(), {
+          code: "view_not_offered",
+          message: "This server does not offer that view.",
+          event: other.envelope.id,
+          field: "view",
+        });
       }
       for (const q of ["c*-algebra", "name@example.org"]) {
         const fields = {
