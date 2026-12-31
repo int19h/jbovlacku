@@ -751,7 +751,7 @@ Virtuals have no separate Retire or Restore control. Those actions apply to the 
 
 #### Search and indexing
 
-The Lojban words group matches a converted spelling or a prefix that starts with a whole conversion token. For example, `te vec`, `te vecnu` and `tervecnu` can all find `te vecnu`.
+The Lojban words group matches a converted spelling or a prefix that starts with a whole conversion token and at least one letter of the base. For example, `te vec`, `te vecnu` and `tervecnu` can all find `te vecnu`.
 The Definitions group matches a gloss or the start of a gloss for the place that becomes first. For example, a place 3 gloss of `buyer` on `vecnu` finds `te vecnu`.
 Neither search needs a separate publication for the conversion. An empty gloss list stays empty.
 A short rafsi such as `kla` in `selkla` requires an eligible claim. Only the server can resolve that alias. Saved search still finds stored `selkla` and the conversion through `se klama`.

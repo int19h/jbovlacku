@@ -1864,7 +1864,8 @@ test("a typed conversion uses one private check and edits the original place", a
   await expect(panel.getByText("Use se cukta", { exact: true }).first()).toBeVisible();
   expect(requests).toHaveLength(1);
   expect(requests[0]).not.toContain("selcku");
-  await panel.getByText("Edit base places").first().click();
+  const offer = panel.locator(".actions").filter({ hasText: "Use se cukta" }).first();
+  await offer.getByText("Edit base places").click();
   await page.getByRole("button", { name: /Keep my draft and start a revision/ }).click();
   await expect(page.locator("main")).toContainText("You are editing cukta. Its place 2 supplies se cukta.");
   await expect(page.getByLabel("Description for place 2", { exact: true }).first()).toBeFocused();

@@ -1773,7 +1773,7 @@ Signed headers also contain arbitrary bytes. Refusing one can make descendants p
 ### Derived conversion indexes
 
 Lexical search matches the canonical converted spelling, recognized aliases and new place 1 glosses.
-A prefix can match a gloss or a canonical spelling after a complete conversion token.
+A gloss can match by prefix. A canonical spelling prefix needs a complete conversion token and at least one letter of the base.
 Only the server resolves aliases that depend on eligible short rafsi claims.
 Within one match class, matching stored headwords precede virtual spellings. This preference changes presentation order, not membership.
 Pagination retains every hit. Pattern search keeps its separate stored-spelling rule below.

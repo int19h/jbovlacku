@@ -1905,7 +1905,11 @@ test("converted spellings and place glosses share one ordered search across both
   for (const [query, group] of [
     ["te vecnu", "lojban"],
     ["tervecnu", "lojban"],
+    ["te v", "lojban"],
     ["te vec", "lojban"],
+    ...["se", "te", "ve", "xe"].flatMap(prefix =>
+      [prefix, prefix + " "].map(q => [q, "lojban"] as const),
+    ),
     ["p3-vecnu", "definitions"],
     ["p3-vec", "definitions"],
   ] as const) {
@@ -1920,6 +1924,10 @@ test("converted spellings and place glosses share one ordered search across both
     const shape = (h: any) => [h.word, h.word_id, h.match, h.definitions, h.derived];
     assert.deepEqual(result.hits.map(shape), local.map(shape), query);
     const hit = result.hits.find((h: any) => h.derived);
+    if (query.trim().length === 2) {
+      assert.equal(hit, undefined, query);
+      continue;
+    }
     assert.equal(hit?.word.spelling, "te vecnu", query);
     assert.equal(hit.preview, undefined);
     assert.equal(hit.derived.base_word.spelling, "vecnu");

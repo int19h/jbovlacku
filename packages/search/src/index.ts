@@ -890,9 +890,9 @@ function conversionMatcher<T extends LexicalEntry>(
   options: SearchOptions,
   limit: SearchRequestBudget,
   matches: LexicalMatch<T>[],
+  phrase: RegExpExecArray | null,
 ) {
   const raw = query.raw ?? query.text;
-  const phrase = /^(se|te|ve|xe)(?:\s+([\s\S]*))?$/u.exec(query.headword);
   const rest = phrase?.[2] ?? "";
   const prefix = rest.replace(/[.,]/gu, "");
   const parsed = query.alias;
@@ -1072,10 +1072,10 @@ export function selectMatches<T extends LexicalEntry>(
   const queryWords = prepared.headword.split(/\s+/u).map(knownSpelling);
   const querySpellings = new Set(queryWords);
   const derived: LexicalMatch<T>[] = [];
+  const phrase = /^(se|te|ve|xe)\s+([.,]*\p{L}.*)$/u.exec(prepared.headword);
   const convert = options.conversions
-    ? conversionMatcher(prepared, options, limit, derived)
+    ? conversionMatcher(prepared, options, limit, derived, phrase)
     : null;
-  const conversionQuery = prepared.alias || /^(se|te|ve|xe)(?:\s|$)/u.test(prepared.headword);
   // A whole alias inside a longer query can put Lojban words first. It
   // contributes no hit of its own. Look up its bases once before the scan.
   const aliases = new Map<string, [keyof Slots, string][]>();
@@ -1144,7 +1144,7 @@ export function selectMatches<T extends LexicalEntry>(
     if (!accept(entry)) continue;
     if (
       convert &&
-      (index.placeGlosses || conversionQuery || aliases.size) &&
+      (index.placeGlosses || prepared.alias || phrase || aliases.size) &&
       entry.conversions &&
       (!options.canConvert || options.canConvert(entry))
     ) {
