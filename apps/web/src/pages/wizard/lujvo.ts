@@ -1,3 +1,4 @@
+import { onePress } from "../../lib/double-press.ts";
 import { richField } from "../../components/rich-field.ts";
 import { packageWordEntries } from "../../data/search.ts";
 import { normalizeAcuteDisplay } from "../../../../../packages/morphology/src/accents.ts";
@@ -1307,7 +1308,7 @@ export async function lujvoPage(
         box.append(
           el(
             "label",
-            { class: "check", for: box2.id },
+            { ...onePress, class: "check", for: box2.id },
             box2,
             inlineProse(
               "The claimant link is part of the rafsi acknowledgment sentence.",

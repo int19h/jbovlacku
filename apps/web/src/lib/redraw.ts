@@ -86,6 +86,14 @@ function drawSoon(delay: number) {
     for (const draw of draws) draw();
   }, delay);
 }
+/** A click can finish here or be canceled earlier by the double-press guard. */
+export function finishPress() {
+  if (press && !press.down) {
+    press = null;
+    drawSoon(0);
+  }
+}
+
 let watching = false;
 export function watchPresses() {
   if (watching) return;
@@ -119,11 +127,8 @@ export function watchPresses() {
     const { pointerType } = event as Partial<PointerEvent>;
     if (!press || !event.isTrusted || !event.detail || pointerType === "")
       return;
-    const { control, down, drawn } = press;
-    if (!down) {
-      press = null;
-      drawSoon(0);
-    }
+    const { control, drawn } = press;
+    finishPress();
     if (controlAt(event.target) === control || (!control && !drawn)) return;
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -442,10 +442,10 @@ test("reloading an updated page loads writes made after the update", async ({
   await expect(page.getByText("First meaning before update.")).toBeVisible();
   await deliver(
     page,
-    new Signatory().define(spelling, "Second meaning written later."),
+    new Signatory().define(spelling, "Second meaning added later."),
   );
   await page.reload();
-  await expect(page.getByText("Second meaning written later.")).toBeVisible();
+  await expect(page.getByText("Second meaning added later.")).toBeVisible();
 });
 
 test("Retry reading after a 503 on an updated page reads the moved-on dictionary", async ({

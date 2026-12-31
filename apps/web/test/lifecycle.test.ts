@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -65,6 +66,7 @@ test("a planned handover persists both events and the new key before upload, sur
   await expect(sign).toBeDisabled();
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await expect(sign).toBeEnabled();
+  expect(await secondClick(sign)).toEqual([]);
   await failLifecycleListener(page, "identity");
   await sign.click();
   await expect(page.locator("html")).toHaveAttribute(
@@ -194,6 +196,7 @@ test("a compromise notice previews retained and excluded records, needs approval
   await page
     .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
+  expect(await secondClick(sign)).toEqual([]);
   await expect(sign).toBeEnabled();
   await failLifecycleListener(page, "history");
   await sign.click();
