@@ -135,6 +135,7 @@ export function identityLink(
   anchor.title = fingerprintText(identity);
   anchor.className = options.reader ? "identity-link reader-you" : "identity-link";
   if (options.reader) anchor.setAttribute("aria-label", "You, the current reader");
+  if (options.reader) anchor.ariaCurrent = "true";
   if (!name && !cached && options.resolve !== false)
     awaitLinkText(
       anchor,

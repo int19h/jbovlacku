@@ -41,11 +41,11 @@ export function awaitLinkText(
   label: HTMLElement,
   read: Promise<string>,
 ) {
+  watchPresses();
   pendingLabels.set(link, label);
-  void read.then((value) => {
-    pendingLabels.delete(link);
-    label.textContent = value;
-  });
+  void read.then((value) =>
+    redraw(label, [document.createTextNode(value)], () => pendingLabels.delete(link)),
+  );
 }
 /** Gives a key to `node` and to each element in it. */
 function name(node: Node, meaning = false) {
@@ -62,6 +62,7 @@ function name(node: Node, meaning = false) {
 
 /** The last pointer press, until its click or the end of the wait for it. */
 let press: {
+  target: Node | null;
   control: Element | null;
   mouse: boolean;
   down: boolean;
@@ -87,7 +88,7 @@ function drawSoon(delay: number) {
   }, delay);
 }
 let watching = false;
-function watchPresses() {
+export function watchPresses() {
   if (watching) return;
   watching = true;
   const on = <K extends keyof DocumentEventMap>(
@@ -98,7 +99,8 @@ function watchPresses() {
     clearTimeout(release);
     release = undefined;
     const mouse = pointerType === "mouse";
-    press = { control: controlAt(target), mouse, down: true, drawn: false };
+    const node = target instanceof Node ? target : null;
+    press = { target: node, control: controlAt(target), mouse, down: true, drawn: false };
   });
   for (const type of ["pointerup", "contextmenu"] as const)
     on(type, () => {
@@ -147,10 +149,12 @@ export function redraw(
   // A link can get the name of its person later. Its key is the first markup.
   for (const node of nodes) name(node, stated.has(parent));
   waiting.delete(parent);
-  const control = press?.down || release ? press?.control : null;
+  const held = press?.down || release ? press : null;
+  const control = held?.control;
+  // A late name can move the links beside it too.
   if (
-    control?.isConnected &&
-    (!parent.contains(control) || stays(control, parent, nodes))
+    (held && (parent.matches("bdi") || (!control && parent.contains(held.target)))) ||
+    (control?.isConnected && (!parent.contains(control) || stays(control, parent, nodes)))
   ) {
     waiting.set(parent, () => redraw(parent, nodes, drawn, current));
     return;
@@ -196,6 +200,7 @@ function merge(parent: Element, nodes: Node[]) {
         pending.textContent = kept.firstElementChild.textContent;
       if (kept.className !== node.className) kept.className = node.className;
       if (kept.ariaLabel !== node.ariaLabel) kept.ariaLabel = node.ariaLabel;
+      if (kept.ariaCurrent !== node.ariaCurrent) kept.ariaCurrent = node.ariaCurrent;
     }
     if (!kept.matches(controls) || (kept.matches("a") && stated.has(node)))
       merge(kept, [...node.childNodes]);

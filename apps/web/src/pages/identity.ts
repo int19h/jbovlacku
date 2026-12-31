@@ -15,6 +15,7 @@ import {
   checkbox,
 } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { redraw, watchPresses } from "../lib/redraw.ts";
 import {
   navigate,
   newDraw,
@@ -106,6 +107,7 @@ export async function identityPage(
   const backup = session.backup;
   const head = el("div", { class: "word-head" });
   const nameNode = el("bdi", { text: shortIdentity(backup.identity) });
+  watchPresses();
   const heading = el(
     "h1",
     { style: "font-size:32px;letter-spacing:-0.02em;font-weight:680" },
@@ -183,8 +185,8 @@ export async function identityPage(
         signal,
       });
       if (!live()) return;
-      nameNode.textContent =
-        profileName(response) ?? shortIdentity(backup.identity);
+      const name = profileName(response) ?? shortIdentity(backup.identity);
+      redraw(nameNode, [document.createTextNode(name)], undefined, live);
       if (unconfirmable) show("A saved profile edit cannot be confirmed here.");
       else profileNotice.replaceChildren();
       if (focus) {

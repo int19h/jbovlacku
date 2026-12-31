@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { deliver, Signatory, signIn, startCore } from "./retire-rig.ts";
 import {
   acceptFirstSignature,
   corePath,
@@ -8,6 +9,87 @@ import {
   PASSPHRASE,
   settledWord,
 } from "./helpers.ts";
+
+test.describe("reader state and late names", () => {
+  test.beforeAll(startCore);
+
+  test("a public name cannot imitate the current state of the reader link", async ({ page }) => {
+    const other = new Signatory();
+    const self = new Signatory();
+    const definition = new Signatory().define("bazgi", "A reviewer name fixture.");
+    const spoken = "You, the current reader";
+    await page.goto("/about");
+    await deliver(
+      page,
+      definition,
+      other.sign({ kind: "identity.profile" }, { name: spoken, bio: [], links: [] }),
+      other.bless(definition.envelope.id),
+      self.bless(definition.envelope.id),
+    );
+    await signIn(page, self);
+    await navigateInApp(page, `/definition/${encodeURIComponent(definition.envelope.id)}`);
+    await page.locator("details.judgment-details > summary").first().click();
+    const reviewers = page.getByRole("region", { name: "Reviewers" });
+    await expect(reviewers.getByRole("link", { name: spoken, exact: true })).toHaveCount(2);
+    const named = reviewers.getByRole("link", { name: spoken, exact: true });
+    const current = named.and(reviewers.locator('a[aria-current="true"]'));
+    await expect(current).toMatchAriaSnapshot(`- link "${spoken}"`);
+    await expect(current).toHaveAttribute(
+      "href",
+      `/identity/${encodeURIComponent(self.id)}`,
+    );
+    await expect(named.and(reviewers.locator(`a[href="/identity/${encodeURIComponent(other.id)}"]`)))
+      .not.toHaveAttribute("aria-current");
+  });
+
+  for (const surface of ["definition", "word", "search"]) {
+    test(`a late name lets a held press open the person once on ${surface}`, async ({ page }) => {
+      const author = new Signatory();
+      const token = "broda" + author.id.slice(8, 18);
+      const definition = author.define("bazgu", `Late name fixture ${token}`);
+      await page.goto("/about");
+      await deliver(page, author.sign({ kind: "identity.profile" }, { name: "Li", bio: [], links: [] }), definition);
+      const path = `/identity/${encodeURIComponent(author.id)}`;
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let started = () => {};
+      const requested = new Promise<void>((resolve) => { started = resolve; });
+      await page.route("**/api/v1/identities/*", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith(encodeURIComponent(author.id)) && !url.search) {
+          started();
+          await held;
+        }
+        await route.continue();
+      });
+      await page.goto(surface === "definition"
+        ? `/definition/${encodeURIComponent(definition.envelope.id)}`
+        : surface === "word" ? "/word/bazgu?lang=en" : `/search?q=${token}&lang=en`);
+      const signer = page.locator(`main article a.identity-link[href="${path}"]`).first();
+      await expect(signer).toBeVisible();
+      await requested;
+      await signer.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = (await signer.boundingBox())!;
+      await page.mouse.move(x + width * 0.8, y + height / 2);
+      const historyBefore = await page.evaluate(() => history.length);
+      await page.mouse.down();
+      try {
+        release();
+        await page.evaluate(async (identity) => {
+          const { identityProfile } = await import(String("/src/components/attribution.ts"));
+          await identityProfile(identity);
+          await new Promise(requestAnimationFrame);
+        }, author.id);
+        expect.soft(await signer.innerText()).toBe(`${author.id.slice(8, 12)}…${author.id.slice(-4)}`);
+      } finally {
+        release();
+        await page.mouse.up();
+      }
+      await expect(page).toHaveURL((url) => url.pathname === path, { timeout: 2500 });
+      expect(await page.evaluate(() => history.length)).toBe(historyBefore + 1);
+    });
+  }
+});
 
 /** Navigates inside the SPA without losing the unlocked key or profile cache. */
 async function navigateInApp(page: Page, path: string) {
@@ -76,6 +158,7 @@ async function expectReaderBadge(
   await expect(anchor).toBeVisible();
   await expect(anchor).toHaveText(visibleText);
   await expect(anchor).toHaveAttribute("aria-label", "You, the current reader");
+  await expect(anchor).toHaveAttribute("aria-current", "true");
   await expect(anchor).toHaveAttribute(
     "href",
     `/identity/${encodeURIComponent(identity)}`,
@@ -708,8 +791,10 @@ test("a kept private link on Trust gains and loses the spoken reader badge", asy
   await expect(secondLink).toHaveText("you");
   await expect.soft(firstLink).toHaveAccessibleName(/^First name \(/, { timeout: 500 });
   await expect.soft(firstLink).not.toHaveClass(/\breader-you\b/, { timeout: 500 });
+  await expect.soft(firstLink).not.toHaveAttribute("aria-current");
   await expect.soft(secondLink).toHaveAccessibleName("You, the current reader", { timeout: 500 });
   await expect.soft(secondLink).toHaveClass(/\breader-you\b/, { timeout: 500 });
+  await expect.soft(secondLink).toHaveAttribute("aria-current", "true");
   expect(await firstLink.evaluate((node, old) => node === old, firstNode)).toBe(true);
   expect(await secondLink.evaluate((node, old) => node === old, secondNode)).toBe(true);
 });

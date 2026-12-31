@@ -1049,10 +1049,10 @@ function hitRow(
       selmaho.hidden = false;
     }
     if (preview.issuer) {
-      const line = el("span");
+      const line: Node[] = [];
       if (preview.attribution) {
         const author = preview.attribution.author;
-        line.append(
+        line.push(
           author
             ? el("bdi", {
                 text: author,
@@ -1060,22 +1060,21 @@ function hitRow(
               })
             : text(`${preview.attribution.source} author unknown`),
         );
-        line.append(
+        line.push(
           text(" · imported by "),
           identityLink(preview.issuer, null, { resolve: false }),
         );
         const date = sourceDate({
           legacy: { attribution: { dates: preview.attribution.dates } },
         } as never);
-        if (date) line.append(text(` · ${date}`));
-      } else
-        line.append(identityLink(preview.issuer, null, { resolve: false }));
+        if (date) line.push(text(` · ${date}`));
+      } else line.push(identityLink(preview.issuer, null, { resolve: false }));
       if (preview.notes)
-        line.append(
+        line.push(
           text(" · "),
           link("notes", `${routes.definition(previewId)}#notes`),
         );
-      redraw(meta, [...line.childNodes]);
+      redraw(meta, line);
     }
   }
   const choice: ChoiceTarget = {
