@@ -1,4 +1,3 @@
-import { places as conversionPlaces } from "../virtual-definition.ts";
 import { importCitation, sameSourceReference } from "../../model/import-rights.ts";
 import {
   richField,
@@ -520,7 +519,6 @@ export async function placesPage(
   }
   main.append(stepBar(draft, 4));
   const placeNumber = Number(route.params.get("focus_place"));
-  const originalWord = draft.spelling;
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
     saver.autosave(() => delete draft.revisionNotice);
@@ -1068,8 +1066,7 @@ export async function placesPage(
     );
     if (place.index === placeNumber && draft.parents.length) {
       placeFocus = description.input;
-      const prefix = Object.entries(conversionPlaces).find(([, n]) => n === placeNumber)?.[0];
-      const note = p(`You came from ${prefix} ${originalWord}, which uses place ${placeNumber} of ${originalWord}.`, "notice");
+      const note = p(`The conversion you chose uses place ${placeNumber} of the original definition.`, "notice");
       note.id = "conversion-source";
       description.wrapper.prepend(note);
       placeFocus.setAttribute("aria-describedby", note.id);

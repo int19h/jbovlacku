@@ -787,7 +787,7 @@ Index jobs bound work and expose coverage for eligible stored and virtual target
 The wizard checks typed headwords with the word page’s resolver. An offer reads “Use te vecnu” for either supported spelling.
 It opens the exact conversion of the chosen revision and preserves the current draft. It creates no publication or automatic judgment.
 “Edit base places” starts a native revision of the exact base in its original place order and opens its relevant descriptions and glosses.
-For `te vecnu`, the editor focuses base place 3 and says “You came from te vecnu, which uses place 3 of vecnu.”
+For `te vecnu`, the editor focuses base place 3 and says “The conversion you chose uses place 3 of the original definition.”
 The preview says that earlier judgments stay with the original conversion.
 The normal review, rights notice, saved-draft handling, and Publish action apply.
 A different intended meaning uses “Write a different meaning for tervecnu” and an ordinary lujvo draft, or Other for a multiword form.

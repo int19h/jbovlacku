@@ -1869,8 +1869,18 @@ test("a typed conversion uses one private check and edits the original place", a
   const offer = panel.locator(".actions").filter({ hasText: "Use se cukta" }).first();
   await offer.getByText("Edit base places").click();
   await page.getByRole("button", { name: /Keep my draft and start a revision/ }).click();
-  await expect(page.locator("main")).toContainText("You came from se cukta, which uses place 2 of cukta.");
+  const source = page.locator("#conversion-source");
+  await expect(source).toContainText("uses place 2");
   await expect(page.getByLabel("Description for place 2", { exact: true }).first()).toBeFocused();
+
+  const headword = page.getByLabel("Headword", { exact: true });
+  await headword.fill("klama");
+  await expect(page.locator("main").getByRole("status").last()).toHaveText("Saved in this browser");
+  await page.reload();
+  await expect(headword).toHaveValue("klama");
+  await expect(source).toHaveText("The conversion you chose uses place 2 of the original definition.");
+  await expect(page.getByRole("region", { name: "Rendered definition" }))
+    .toContainText("Earlier judgments stay with the conversion you came from.");
 });
 
 test("nearby conversion offers the base revision after consent", async ({ page }) => {
