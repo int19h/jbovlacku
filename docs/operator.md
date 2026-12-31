@@ -47,6 +47,7 @@ For example, on Render a [persistent disk](https://render.com/docs/disks) is una
 
 4. Open a [shell on the running instance](https://render.com/docs/ssh) after it passes the check.
    In each shell run `cd /app; D=/var/lib/jbovlacku; B=apps/server/dist/backup.js; df -h "$D"`.
+   If the old directory survived, choose another unused name in place of `new` here and in steps 6–8.
    For a fresh restore, check that both `new` and `new.restore-incomplete` are unused.
    Check [disk space](#move-the-dictionary) including room for growth and any old directory.
 5. Upload each file to the disk under a temporary name, for example `scp -s archive USER@HOST:/var/lib/jbovlacku/archive.part` from your machine.
@@ -72,16 +73,16 @@ The server validates origin, host, and proxy values at startup and exits on inva
 When you want the default of an optional variable, leave it unset.
 An empty value has the same effect as an unset variable only for `JVC_PUBLIC_ORIGIN`, `JVC_ALLOWED_HOSTS`, `JVC_CORS_ORIGINS`, `JVC_TRUSTED_PROXY_ADDRESSES`, and `JVC_PROXY_DIAGNOSTIC`.
 An empty `JVC_CLIENT_IP_HEADER` stops the start.
-With `JVC_PUBLIC_ORIGIN` set, the server refuses to start unless the directory holds at least one accepted record.
-Check `JVC_DATA_DIR` and the disk mount if the server reports no records.
-Only for an intentionally empty dictionary, set `JVC_ALLOW_EMPTY=enabled` until the first record is accepted.
-Remove this setting afterwards so a wrong path stops the next start.
-
 An empty `JVC_SERVER_ID` also stops the start.
 `JVC_SERVER_ID` is 1 to 128 characters.
 Each character is an ASCII character from `!` through `~`.
 The name has no space.
 The server checks the name before it accepts records.
+
+With `JVC_PUBLIC_ORIGIN` set, the server refuses to start unless the directory holds at least one accepted record.
+Check `JVC_DATA_DIR` and the disk mount if the server reports no records.
+Only for an intentionally empty dictionary, set `JVC_ALLOW_EMPTY=enabled` until the first record is accepted.
+Remove this setting afterwards so a wrong path stops the next start.
 
 | Variable                          | Value for a public server                                                                          | Reason                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -263,7 +264,7 @@ If the source never had a policy, use the [empty policy](#stop-writes-or-refuse-
 3. Make and check the [backup](#save-the-dictionary-and-restore-it). For a destination with [one disk](#first-load-and-recovery-on-a-host-with-one-disk), follow that procedure with this backup. Otherwise restore the archive on the new host with its stopped policy and copy any vectors as in steps 2 and 7 of that procedure.
 4. Keep AI and indexing off. Restore the source values of `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT`, including any explicit view override. For [meaning search](semantic-search.md), restore `JVC_SEMANTIC_PROFILE` and any `JVC_SEMANTIC_ROUTE`. Leave unused settings unset. An empty route prevents startup.
 5. Start the new server. Check the stopped policy and both counts in the log. Compare `snapshot` and `view` from `GET /api/v1/manifest` with the restore line. For a null view expect `jve1:` with 64 zeros. Investigate differences, including any newly withheld texts, before directing readers here.
-6. Change only `writes` to `open` on the new server. Keep both `refused_keys` and `refused_bodies`. Check `policy_loaded` again.
+6. Use the [policy command](#stop-writes-or-refuse-one-key) to change only `writes` to `open` on the new server. Keep both `refused_keys` and `refused_bodies`. Check `policy_loaded` again.
 7. Compare spending records with the provider’s bill. To resume AI, set [`JVC_AI_KEY_FILE`](development.md#optional-ai-assistance) and restart with `JVC_AI_ENABLED=enabled`. Check meaning search before enabling indexing.
 
 These are the costs for a dictionary with 89,688 records on a virtual machine with fast local disks. Another host gives other times.
@@ -332,7 +333,7 @@ Until that restart, readers can still get a text that the server already has. If
 4. Wait for `policy_loaded` in the log. Its `refused_bodies` is the number of your rules.
 5. Leave free space equal to twice the size of the largest database file in the data directory. Restart the server with the same data directory. If records lost stored bodies, `bodies_withheld` gives their count.
 6. Search for the sentence again.
-7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. An older archive still holds the text.
+7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. Older archives and saved copies of `semantic-vectors.sqlite` can still hold the text. Delete those vector copies or keep them private.
 
 Each entry has exactly `hash`, `reason` and `since`. The rule names the text and not the record. If an entry has the field `event`, the server refuses the file and names that field.
 Keep the rule after the restart. It refuses the text when an author, another reader or an import sends it again. The answer to such a write has `"body_status":"withheld"`. `GET /api/v1/bodies/HASH` answers 403 `withheld`.
@@ -352,13 +353,14 @@ The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. T
 The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other indexed records use.
 Removal makes no provider calls. A record still waiting for indexing can need a new request for an input that the removal deleted. An interrupted provider call with no saved result follows the usual retry rules.
 
-The removal rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
+The server also checks a restored meaning index for refused texts that the dictionary no longer holds. Start the server with the policy before running a separate index job.
+The removal rewrites the affected databases, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
 If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
 A stop signal during the removal can take some seconds.
 
 The removal does not reach these copies:
 
-- old archives and disk snapshots
+- old archives, saved copies of `semantic-vectors.sqlite` and disk snapshots
 - browsers, proxies, saved search packages, other servers, and AI providers that already got the text
 
 ### Give the dictionary more room

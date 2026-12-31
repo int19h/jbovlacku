@@ -55,6 +55,12 @@ export class SqliteVectorStore extends SqlVectorStore {
     }
     this.database = database;
   }
+  refusedRecords(bodies: ReadonlySet<string>) {
+    this.database.exec("PRAGMA mmap_size=2147483648");
+    return this.database.prepare(
+      "SELECT DISTINCT event FROM semantic_associations WHERE body IN (SELECT value FROM json_each(?))",
+    ).all(JSON.stringify([...bodies])).map((row) => String(row.event));
+  }
   checkpoint(): void {
     this.database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
