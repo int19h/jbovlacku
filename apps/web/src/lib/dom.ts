@@ -182,7 +182,7 @@ export function markRichProse(row: HTMLElement, reason: string): void {
 const USABLE =
   "input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]";
 
-function shownControl(item: HTMLElement): boolean {
+function shownControl(item: Element): boolean {
   return item.isConnected && !item.closest("[hidden]") && item.getClientRects().length > 0;
 }
 
@@ -193,9 +193,10 @@ function placeFocus(node: HTMLElement): HTMLElement | null {
   return shownControl(node) && node.hasAttribute("tabindex") ? node : null;
 }
 
-/** Puts focus on the first usable control when a replacement left it on the body. */
+/** Restores focus when the former control is gone or hidden. */
 export function focusIfBody(...nodes: Array<HTMLElement | null | undefined>) {
-  if (document.activeElement !== document.body) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && shownControl(active)) return;
   for (const node of nodes) {
     const target = node && placeFocus(node);
     if (!target) continue;

@@ -210,10 +210,8 @@ async function ruleLists(
       "Undo",
       async () => {
         const identity = shown()?.history.identity;
-        if (undo.disabled) return;
-        if (document.activeElement === undo)
-          undo.closest("main")?.querySelector("h1")?.focus({ preventScroll: true });
-        undo.disabled = true;
+        if (undo.hasAttribute("aria-disabled")) return;
+        undo.setAttribute("aria-disabled", "true");
         try {
           await app.session.requireUnlocked(
             `Clearing public trust for ${subjects.map((subject) => subject.slice(8, 16)).join(" and ")}`,
@@ -236,7 +234,7 @@ async function ruleLists(
         } catch (error) {
           app.announce(describe(error));
         } finally {
-          undo.disabled = false;
+          undo.removeAttribute("aria-disabled");
         }
       },
       { class: "btn btn-quiet" },

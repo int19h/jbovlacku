@@ -927,3 +927,47 @@ for (const move of [false, true]) {
     await expect(move ? download : unlocked).toBeFocused();
   });
 }
+
+test("pressing Skip for now focuses the key heading", async ({ page }) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Test the backup" }).press("Enter");
+  await page.getByRole("button", { name: "Skip for now" }).press("Enter");
+  await expect(
+    page.getByRole("form", { name: "Test the backup" }),
+  ).toBeHidden();
+  await expect(page.locator("main h1")).toBeFocused();
+});
+
+test("an unlock finishes after the reader leaves the key page", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  const passphrase = page.getByLabel("Passphrase", { exact: true });
+  await passphrase.fill(PASSPHRASE);
+  await page.evaluate(() => {
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    crypto.subtle.decrypt = async (...args) => {
+      crypto.subtle.decrypt = decrypt;
+      await new Promise<void>((resolve) =>
+        Object.assign(window, { finishUnlock: resolve }),
+      );
+      return decrypt(...args);
+    };
+  });
+  await passphrase.press("Enter");
+  await page.waitForFunction(() => "finishUnlock" in window);
+  await page.getByRole("link", { name: "jbovlacku" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.evaluate(() =>
+    (window as unknown as { finishUnlock: () => void }).finishUnlock(),
+  );
+  await expect(page.locator("header a[href='/identity']")).toContainText(
+    "key unlocked",
+  );
+  await expect(page.locator(".status")).toHaveText(
+    "Your key is unlocked for this session.",
+  );
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

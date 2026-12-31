@@ -474,9 +474,10 @@ export async function identityPage(
         submit.disabled = true;
         unlockError.hidden = true;
         try {
-          await session.unlock(pass.input.value, context.signal);
-          pass.input.value = "";
+          await session.unlock(pass.input.value);
           app.announce("Your key is unlocked for this session.");
+          if (!context.live()) return;
+          pass.input.value = "";
           if (session.pending) {
             try {
               await session.resumePending();

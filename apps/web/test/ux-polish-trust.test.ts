@@ -495,7 +495,7 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
     // The page itself refuses the second press, before the signer.
     const refused = await undo.evaluate((node: HTMLButtonElement) => {
       node.click();
-      const { disabled } = node;
+      const disabled = node.getAttribute("aria-disabled") === "true";
       node.dispatchEvent(new MouseEvent("click"));
       return disabled;
     });
@@ -626,4 +626,34 @@ test("trust focus reaches the heading when a private row is removed", async ({ p
   await remove.press("Enter");
   await expect(remove).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Trust", exact: true })).toBeFocused();
+});
+
+test("canceling unlock returns focus to the Trust page Undo", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openPerson(page, fixture().identities.author);
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  const panel = page.getByRole("region", { name: /^Trust\b/ });
+  await panel.getByRole("radio", { name: /Publicly/ }).check();
+  await panel.getByRole("button", { name: "Trust", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Trust", exact: true })
+    .click();
+  await acceptFirstSignature(page);
+  await expect(page.locator(".status")).toContainText(
+    "Signed. Others can build on it.",
+  );
+  // A fresh page locks the key. Use a short window to keep the heading off screen.
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.goto("/trust");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await undo.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Unlock your key" });
+  await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(undo).toBeFocused();
+  await expect(undo).toBeInViewport();
+  await expect(undo).toBeEnabled();
 });
