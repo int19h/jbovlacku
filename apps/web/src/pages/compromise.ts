@@ -43,7 +43,7 @@ import {
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, HistoryCheckStopped, lifecycleProgress, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
   type KeyBackup,
@@ -867,11 +867,7 @@ export async function compromisePage(
       } catch (error) {
         if (!context.live() || isAbort(error)) return;
         if (!noticeApproval.owns(attempt)) return;
-        if (error instanceof HistoryCheckStopped) {
-          failure = couldNotCheck(error);
-          await renderList();
-          renderActions();
-        } else app.announce(couldNotCheck(error));
+        app.announce(couldNotCheck(error));
         return;
       }
       if (!context.live() || !noticeApproval.owns(attempt)) return;

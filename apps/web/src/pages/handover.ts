@@ -438,14 +438,6 @@ export async function handoverPage(
     card.append(test);
     keyBox.append(card);
   };
-  const checkFailure = (error: unknown) => {
-    const message = couldNotCheck(error);
-    if (error instanceof HistoryCheckStopped) {
-      gatherFailure = message;
-      renderHistory();
-      renderApprove();
-    } else app.announce(message);
-  };
   const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
     const offline = app.offlineSigning.value;
     const peers = offline ? [] : configuredPeers(app).peers;
@@ -525,7 +517,6 @@ export async function handoverPage(
       if (
         !transfer ||
         history.invalidActions?.has(transfer.id) ||
-        transfer.id !== existingTransfer.id ||
         transfer.header.issuer !== old.identity ||
         transfer.header.action.kind !== "identity.transfer" ||
         transfer.header.action.successor !== existingTransfer.successor
@@ -820,7 +811,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!recoveryApproval.owns(attempt)) return;
-          checkFailure(error);
+          app.announce(couldNotCheck(error));
           return;
         }
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
@@ -1081,7 +1072,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!handoverApproval.owns(attempt)) return;
-          checkFailure(error);
+          app.announce(couldNotCheck(error));
           return;
         }
         if (!context.live() || !handoverApproval.owns(attempt)) return;
@@ -1228,20 +1219,16 @@ export async function handoverPage(
   renderKey();
   await loadHistory();
 }
-export class HistoryCheckStopped extends Error {}
 
-/** Keeps the progress and Stop control with the check that owns them. */
 export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
   let active: AbortController | undefined;
   const status = el("p", { role: "status" });
-  const stop = button("Stop", () => active?.abort(new HistoryCheckStopped("You stopped the history check.")), { class: "btn" });
-  const box = el("div", { class: "stack" }, status, stop);
-  box.hidden = true;
-  parent.append(box);
+  status.hidden = true;
+  parent.append(status);
   return async <T>(run: (signal: AbortSignal, progress: (peer: Peer, saved: number) => void) => Promise<T>) => {
     active?.abort();
     const check = active = new AbortController();
-    box.hidden = false;
+    status.hidden = false;
     status.textContent = "Checking the key's history…";
     try {
       return await run(AbortSignal.any([page, check.signal]), (peer, saved) => {
@@ -1250,7 +1237,7 @@ export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
     } finally {
       if (active === check) {
         active = undefined;
-        box.hidden = true;
+        status.hidden = true;
       }
     }
   };
