@@ -1,7 +1,40 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fixture } from "./helpers.ts";
+import { corePath, fixture } from "./helpers.ts";
 
-async function saveView(page: Page, view: string, identity: string) {
+const chooseBack = "Back to the server's view";
+
+async function createUnofferedView(page: Page) {
+  const f = fixture();
+  const signed = await (
+    await page.request.get(`/api/v1/events/${f.view}`)
+  ).json();
+  const body = await (
+    await page.request.get(`/api/v1/bodies/${signed.header.content.hash}`)
+  ).json();
+  return page.evaluate(
+    async ({ corePath, body }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const record = core.createEvent(
+        new Uint8Array(32).fill(154),
+        [],
+        "1".repeat(32),
+        { kind: "view.publish", parents: [] },
+        { ...body, name: "Unoffered test view" },
+      );
+      const answer = await fetch("/api/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(record),
+      });
+      if (!answer.ok) throw new Error(await answer.text());
+      return record.envelope.id as string;
+    },
+    { corePath, body },
+  );
+}
+
+async function saveView(page: Page, view: string | null, identity: string) {
   await page.goto("/about");
   await page.evaluate(
     async ({ view, identity }) => {
@@ -36,7 +69,8 @@ for (const kind of ["word", "search", "definition"] as const)
     page,
   }) => {
     const f = fixture();
-    const choice = f.views.shunGraphBounds;
+    await page.goto("/about");
+    const choice = await createUnofferedView(page);
     const root = f.identities.rootA;
     const url =
       kind === "definition"
@@ -62,15 +96,7 @@ for (const kind of ["word", "search", "definition"] as const)
           return;
         }
         await held;
-        await route.fulfill({
-          status: 503,
-          json: {
-            code: "resource_unavailable",
-            message: "This server does not offer that view.",
-            event: choice,
-            field: "view",
-          },
-        });
+        await route.continue();
       },
     );
     const first = page.waitForRequest((request) => {
@@ -127,19 +153,17 @@ test("Trust refuses a stored view and does not save an unoffered signed view", a
   page,
 }) => {
   const f = fixture();
-  const choice = f.views.shunGraphBounds;
+  await page.goto("/about");
+  const choice = await createUnofferedView(page);
   await saveView(page, choice, f.identities.rootA);
-  await page.route("**/api/v1/manifest", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      json: { ...(await response.json()), served_views: [f.view] },
-    });
-  });
+  const manifest = await (await page.request.get("/api/v1/manifest")).json();
+  expect(manifest.served_views).toContain(f.view);
+  expect(manifest.served_views).not.toContain(choice);
   await page.goto("/trust");
   const trust = page.locator("main");
   await expect(trust).toContainText(choice);
   await expect(trust).toContainText("This server does not offer that view.");
+  await expect(page.getByRole("button", { name: chooseBack })).toHaveCount(1);
   expect((await savedView(page)).view).toBe(choice);
   await trust
     .getByRole("button", { name: "Back to the server's view" })
@@ -156,4 +180,150 @@ test("Trust refuses a stored view and does not save an unoffered signed view", a
   await expect(
     trust.getByRole("radio", { name: "Mine: site view + my choices" }),
   ).toBeChecked();
+});
+
+for (const held of [false, true]) {
+  test(`both tabs can recover even after the shared view is cleared (held=${held})`, async ({
+    page,
+    context,
+  }) => {
+    const f = fixture();
+    await page.goto("/about");
+    const choice = await createUnofferedView(page);
+    await saveView(page, choice, f.identities.rootA);
+    const second = await context.newPage();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      if (held)
+        await second.route("**/api/v1/words/*", async (route) => {
+          if (
+            new URL(route.request().url()).searchParams.get("view") === choice
+          )
+            await gate;
+          await route.continue();
+        });
+      const requested = second.waitForRequest(
+        (req) =>
+          req.url().includes("/api/v1/words/") &&
+          new URL(req.url()).searchParams.get("view") === choice,
+      );
+      await second.goto("/word/cukta");
+      await requested;
+      if (!held)
+        await expect(
+          second.getByRole("button", { name: chooseBack }),
+        ).toBeVisible();
+      await page.goto("/word/cukta");
+      await page.getByRole("button", { name: chooseBack }).click();
+      await expect(page.locator("article.definition").first()).toBeVisible();
+      await expect
+        .poll(() =>
+          second.evaluate(async () => {
+            const { getPreferredView } = await import(
+              String("/src/data/api.ts")
+            );
+            return getPreferredView();
+          }),
+        )
+        .toBeNull();
+      release();
+      await second.getByRole("button", { name: chooseBack }).click();
+      await expect(second.locator("article.definition").first()).toBeVisible();
+    } finally {
+      release();
+      await second.close();
+    }
+  });
+}
+
+test("a page update pinned to a former view can reopen under the current view", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const view = await createUnofferedView(page);
+  const { snapshot } = await (
+    await page.request.get("/api/v1/manifest")
+  ).json();
+  await page.evaluate(
+    async ({ view, snapshot }) => {
+      const { navigate } = await import(String("/src/app/router.ts"));
+      navigate("/search?q=book", {
+        state: {
+          jvcPageUpdate: {
+            manifest: { snapshot, view, packages: [] },
+            rows: 1,
+            reviewers: false,
+          },
+        },
+      });
+    },
+    { snapshot, view },
+  );
+  await expect(
+    page.getByRole("region", { name: "View unavailable" }),
+  ).toContainText(view);
+  expect((await savedView(page)).view).toBeNull();
+  await page.getByRole("button", { name: chooseBack }).click();
+  await expect(
+    page.locator("main").getByText("cukta", { exact: true }).first(),
+  ).toBeVisible();
+});
+
+test("Update this page keeps the offered views on Trust", async ({ page }) => {
+  const f = fixture();
+  await page.goto("/about");
+  const choice = await createUnofferedView(page);
+  await saveView(page, choice, f.identities.rootA);
+  await page.goto("/trust");
+  const message = page.getByText("This server does not offer that view.", {
+    exact: true,
+  });
+  await expect(message).toBeVisible();
+  await page.evaluate(async () => {
+    const { serverReadEvents } = await import(String("/src/data/api.ts"));
+    serverReadEvents.dispatchEvent(
+      new CustomEvent("missed", {
+        detail: { expired: true, started: performance.now() },
+      }),
+    );
+  });
+  await page.getByRole("button", { name: "Update this page" }).click();
+  await expect(message).toBeVisible();
+  await expect(page.getByRole("button", { name: chooseBack })).toHaveCount(1);
+});
+
+test("a refused ranking base keeps the view refusal and has no retry", async ({
+  page,
+}) => {
+  const f = fixture();
+  await page.goto("/about");
+  const oldView = await createUnofferedView(page);
+  await saveView(page, null, f.identities.rootA);
+  await page.route(
+    `**/api/v1/words/${encodeURIComponent(f.words.cukta)}?*`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), view: oldView },
+      });
+    },
+  );
+  const base = page.waitForResponse((response) =>
+    response.url().includes("/ranking-base?"),
+  );
+  await page.goto("/word/cukta");
+  expect((await base).status()).toBe(422);
+  await expect(
+    page.getByRole("region", { name: "View unavailable" }),
+  ).toContainText(oldView);
+  await expect(page.locator("main")).not.toContainText(
+    /ranking base|lost connection/i,
+  );
+  await expect(
+    page.getByRole("button", { name: /^(Retry|Try again|Use the site view)$/ }),
+  ).toHaveCount(0);
 });

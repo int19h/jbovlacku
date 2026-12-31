@@ -224,13 +224,11 @@ export async function definitionPage(
       context,
     });
     main.append(block);
-    if (!(wordError instanceof RequestError && wordError.unofferedView)) {
-      const scoresNote = personalScoresNote(app, context, {
-        insert: (note) => block.after(note),
-        onRetry: retryScores,
-      });
-      scoresNote.showUnavailable(reason);
-    }
+    const scoresNote = personalScoresNote(app, context, {
+      insert: (note) => block.after(note),
+      onRetry: retryScores,
+    });
+    scoresNote.showUnavailable(reason);
   } else {
     const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
     const block = definitionBlock(app, definition, {

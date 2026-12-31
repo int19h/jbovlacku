@@ -126,7 +126,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
     return service;
   };
   const read = async (path: string): Promise<any> => {
-    const response = await service.fetchLocal(
+    const response = await service.fetch(
       new Request("http://local.invalid/api/v1" + path),
     );
     assert.equal(response.status, 200, await response.clone().text());
@@ -667,6 +667,7 @@ test("package receipt filtering preserves imported entries and alternate-view se
       ],
     },
   );
+  service.options.servedViews = [alternate.envelope.id];
   await admit(view, alternate, imported);
   const current = await snapshot();
 

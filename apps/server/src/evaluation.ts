@@ -16,11 +16,10 @@ import type {
   WordInputs,
 } from "../../../packages/core/src/index.ts";
 import { Slices } from "../../../packages/service/src/event-loop.ts";
-import {
-  EvaluationWorkerLost,
-  type EvaluationRuntime,
-  type EvaluationBuilder,
-  type EvaluationSession,
+import type {
+  EvaluationRuntime,
+  EvaluationBuilder,
+  EvaluationSession,
 } from "../../../packages/service/src/evaluation.ts";
 
 export interface EvaluationWorkerData {
@@ -80,29 +79,26 @@ class Connection {
       const pending = this.pending.get(message.id);
       this.pending.delete(message.id);
       if (message.terminal) {
-        this.fail(new EvaluationWorkerLost(message.error));
+        this.fail(new Error(message.error));
         this.free();
       }
-      if (message.error) pending?.reject(this.failure ?? new Error(message.error));
+      if (message.error) pending?.reject(new Error(message.error));
       else pending?.resolve(message.value);
     });
     worker.on("error", (error) => {
-      this.fail(new EvaluationWorkerLost(error.message, { cause: error }));
+      this.fail(error);
       this.free();
     });
     worker.on("exit", () => {
-      this.fail(new EvaluationWorkerLost("The evaluation worker stopped."));
+      this.fail(new Error("The evaluation worker stopped."));
       this.free();
     });
   }
-  onLoss?: () => void;
   private fail(error: Error) {
-    const lost = !this.failure && !this.released;
     this.failure ??= error;
     this.readyReject(this.failure);
     for (const entry of this.pending.values()) entry.reject(this.failure);
     this.pending.clear();
-    if (lost && this.onLoss) queueMicrotask(this.onLoss);
   }
   async request<T = any>(
     operation: string,
@@ -488,9 +484,6 @@ export class NodeEvaluationRuntime implements EvaluationRuntime {
     return {
       state,
       isAvailable: () => connection.isAvailable(),
-      onLoss: (notify) => {
-        connection.onLoss = notify;
-      },
       rankWord: (word, reviewers, groups, signal, inputs) =>
         this.rankings.request(connection, word, reviewers, groups, signal, inputs),
       rankingBase: async () => {

@@ -1157,7 +1157,8 @@ test("word status references the pinned account evidence once", async () => {
       account_witnesses: [witness],
     },
   );
-  const selection = await service.fetchLocal(
+  service.options.servedViews = [view.envelope.id];
+  const selection = await service.fetch(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1166,10 +1167,10 @@ test("word status references the pinned account evidence once", async () => {
   );
   assert.equal(selection.ok, true, await selection.text());
   for (const record of [...imported.events, claim, ...observed, view]) {
-    const response = await service.fetchLocal(request("/events", record));
+    const response = await service.fetch(request("/events", record));
     assert.ok(response.ok, await response.text());
   }
-  const wordResponse = await service.fetchLocal(
+  const wordResponse = await service.fetch(
     request(`/words/${imported.fixture.words.ckusro}?view=${view.envelope.id}`),
   );
   assert.equal(wordResponse.status, 200);
@@ -1193,7 +1194,7 @@ test("word status references the pinned account evidence once", async () => {
     snapshot: word.snapshot,
   });
   const control = await read(
-    await service.fetchLocal(request(`/account-control?${query}`)),
+    await service.fetch(request(`/account-control?${query}`)),
   );
   assert.deepEqual(
     [control.origin, control.account, control.view, control.snapshot],
@@ -1207,12 +1208,12 @@ test("word status references the pinned account evidence once", async () => {
   assert.deepEqual(control.certificates[0].observations, [ids[0]]);
   query.set("account", "99");
   const unclaimed = await read(
-    await service.fetchLocal(request(`/account-control?${query}`)),
+    await service.fetch(request(`/account-control?${query}`)),
   );
   assert.equal(unclaimed.state, "unclaimed");
   assert.deepEqual(unclaimed.current_observations, []);
   query.set("snapshot", "sha256:" + "0".repeat(64));
-  const expired = await service.fetchLocal(request(`/account-control?${query}`));
+  const expired = await service.fetch(request(`/account-control?${query}`));
   assert.equal(expired.status, 410);
   assert.equal((await read(expired)).code, "snapshot_expired");
 });
@@ -1221,7 +1222,8 @@ test("account control marks present and absent unclaimed rows", async () => {
   const { service } = await fixture();
   const { buildFixture } = await import("../../../apps/web/test/seed.ts");
   const imported = await buildFixture("http://localhost");
-  const selection = await service.fetchLocal(
+  service.options.servedViews = [imported.view.envelope.id];
+  const selection = await service.fetch(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1230,11 +1232,11 @@ test("account control marks present and absent unclaimed rows", async () => {
   );
   assert.ok(selection.ok, await selection.text());
   for (const event of imported.events) {
-    const response = await service.fetchLocal(request("/events", event));
+    const response = await service.fetch(request("/events", event));
     assert.ok(response.ok, await response.text());
   }
   const word = await read(
-    await service.fetchLocal(
+    await service.fetch(
       request(
         `/words/${imported.fixture.words.ckusro}?view=${imported.view.envelope.id}`,
       ),
@@ -1247,11 +1249,11 @@ test("account control marks present and absent unclaimed rows", async () => {
     snapshot: word.snapshot,
   });
   const present = await read(
-    await service.fetchLocal(request(`/account-control?${query}`)),
+    await service.fetch(request(`/account-control?${query}`)),
   );
   query.set("account", "9001");
   const absent = await read(
-    await service.fetchLocal(request(`/account-control?${query}`)),
+    await service.fetch(request(`/account-control?${query}`)),
   );
   assert.deepEqual(
     [present.state, present.row_present, absent.state, absent.row_present],
@@ -1542,9 +1544,10 @@ test("the ranking base route reports each failure with its code", async () => {
     { ...(view.body as object), name: "Bodiless view" },
   );
   assert.ok(
-    (await service.fetchLocal(request("/events", { ...bare, body: null }))).ok,
+    (await service.fetch(request("/events", { ...bare, body: null }))).ok,
   );
   const hex = "0".repeat(64);
+  service.options.servedViews = [bare.envelope.id, "jve1:" + hex];
   for (const [query, status, code] of [
     ["view=jve1:1", 400, "identifier"],
     ["snapshot=sha256:1", 400, "identifier"],
@@ -1552,13 +1555,13 @@ test("the ranking base route reports each failure with its code", async () => {
     [`view=${bare.envelope.id}`, 422, "view_unavailable"],
     [`snapshot=sha256:${hex}`, 410, "snapshot_expired"],
   ] as const) {
-    const response = await service.fetchLocal(request(`/ranking-base?${query}`));
+    const response = await service.fetch(request(`/ranking-base?${query}`));
     assert.equal(response.status, status, query);
     assert.equal((await read(response)).code, code, query);
   }
   service.options.stateLimits = { events: 1 };
-  await service.fetchLocal(request("/events", authorRule(selfBless.envelope.id)));
-  const response = await service.fetchLocal(request("/ranking-base"));
+  await service.fetch(request("/events", authorRule(selfBless.envelope.id)));
+  const response = await service.fetch(request("/ranking-base"));
   assert.equal(response.status, 503);
   assert.equal((await read(response)).code, "resource_unavailable");
 });

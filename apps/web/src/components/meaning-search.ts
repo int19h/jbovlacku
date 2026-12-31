@@ -439,9 +439,8 @@ export async function meaningSearchGroup(
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);
         appendReadRetry(recovery, error, context, app.announce);
-        recovery.append(
-          button("Try meaning search again", () => void run(true)),
-        );
+        if (!context.viewRefused?.())
+          recovery.append(button("Try meaning search again", () => void run(true)));
         provenance.before(recovery);
       } finally {
         if (live()) {

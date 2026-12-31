@@ -75,7 +75,7 @@ To load an existing dictionary proposal before the first start, follow [initial 
 
 The public API offers only the view selected by `JVC_VIEW` or by the loader.
 The `served_views` list in `GET /api/v1/manifest` shows this offer.
-A read that names another view gets HTTP 503 with `resource_unavailable` and `field: "view"`. It starts no evaluation.
+A read that names another view gets HTTP 422 with `view_not_offered` and `field: "view"`. It starts no evaluation.
 Readers can still fetch signed records, bodies and accepted history. They can use Mine in the browser with the server's view.
 
 The server keeps at most two live evaluations. Each starts a ranking worker on first demand.
@@ -100,7 +100,7 @@ A ready server accepts requests. If it cannot use a saved evaluation, it compute
 Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
 An open page that got this answer says that the server is starting, and reads itself again when the evaluation is there. The answer tells you nothing about whether a word has definitions.
 
-The server starts to restore or rebuild the current evaluation when its worker stops.
+After an evaluation worker stops, a read of the server view can start its repair. The read can use the completed state during repair.
 After a write, the server evaluates the new state beside the requests. A record counts in the public view at the latest after the running evaluation and one more.
 Writes that come without a pause do not stop this. They cost one evaluation after the other, and the server saves an evaluation at most once a minute.
 

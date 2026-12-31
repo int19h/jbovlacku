@@ -126,7 +126,7 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button("Refresh the profile", () => refresh(), { class: "btn" }),
+      ...(context.viewRefused?.() ? [] : [button("Refresh the profile", () => refresh(), { class: "btn" })]),
     );
     if (focusResult) context.focus(failure);
     return;
@@ -505,6 +505,11 @@ export async function personPage(
     } catch (error) {
       if (!context.live()) return;
       const notice = p(`Activity is unavailable: ${describe(error)}`, "notice");
+      if (context.viewRefused?.()) {
+        more.replaceChildren(notice);
+        after = null;
+        return;
+      }
       const retry = button("Try again", (event) => void loadMore(event.currentTarget));
       more.replaceChildren(notice, retry);
       moveFocus?.(retry);

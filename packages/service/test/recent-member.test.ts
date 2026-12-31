@@ -49,7 +49,7 @@ function pack(record: unknown): Uint8Array {
 }
 
 async function manifest(service: DictionaryService) {
-  const response = await service.fetchLocal(
+  const response = await service.fetch(
     new Request("http://localhost/api/v1/manifest"),
   );
   assert.equal(response.status, 200, await response.clone().text());
@@ -64,7 +64,7 @@ async function walk(service: DictionaryService, retired: boolean): Promise<strin
     if (retired) params.set("retired", "1");
     if (cursor) params.set("after", cursor);
     const query = params.size ? `?${params.toString()}` : "";
-    const response = await service.fetchLocal(
+    const response = await service.fetch(
       new Request(`http://localhost/api/v1/recent${query}`),
     );
     const payload = (await response.json()) as {
@@ -295,7 +295,7 @@ test("B8 export and restore keep the admission order on a new database", async (
   assert.equal(after[after.length - 1].event, extra.envelope.id);
   assert.equal(after[after.length - 1].server, RESTORED);
   assert.equal(after[after.length - 1].admitted_at, 96_000);
-  const first = await dest.service.fetchLocal(new Request("http://localhost/api/v1/recent"));
+  const first = await dest.service.fetch(new Request("http://localhost/api/v1/recent"));
   const page = (await first.json()) as { items: { event: string; server: string }[] };
   assert.equal(first.status, 200);
   assert.equal(page.items[0].event, extra.envelope.id);

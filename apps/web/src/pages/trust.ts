@@ -752,7 +752,7 @@ function viewChooser(
       await app.session.setPreferences({ view: id });
       if (!context.live() || request !== viewRequest) return;
       status.textContent = `Using "${record.body.name}" with calculation profile ${record.body.calculation}.${profile.known ? "" : " This client does not know that profile, so scores stay unavailable."}`;
-      navigate(routes.trust, { replace: true });
+      navigate(routes.trust, { replace: true, state: {} });
     } catch (error) {
       if (!context.live() || request !== viewRequest) return;
       status.textContent = `That view cannot be used: ${describe(error)}`;
@@ -775,7 +775,7 @@ function viewChooser(
             return;
           }
           if (context.live() && request === viewRequest)
-            navigate(routes.trust, { replace: true });
+            navigate(routes.trust, { replace: true, state: {} });
         },
         { class: "btn btn-quiet" },
       ),

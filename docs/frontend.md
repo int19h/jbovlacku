@@ -1839,7 +1839,7 @@ Ignore blocks the identity and routes through it in the personal view.
 The trust page distinguishes public records, private overrides, and the active public view.
 The site view is the server's selected signed view by default. The reader can choose a signed view by its event ID if the server offers it.
 The Trust page checks the server's list before it saves a choice. Each signed view names its calculation profile, and the page shows that profile and its route rule.
-If the server refuses a saved view, the page names that view and offers “Back to the server's view”.
+If the server refuses a view from a saved choice or page, the page names that view and offers “Back to the server's view”.
 That action clears the signed view choice and reads the page again. It keeps Mine and the reader's private choices.
 A definition page can still show its signed text while its scores are unavailable.
 A result from a calculation profile this client does not know gives no scores and no order. The word page then shows definitions in event order and says so, with the profile name. Nothing substitutes another profile or a number.
@@ -2758,7 +2758,7 @@ The server returns HTTP 200 for the manifest when publication receipts cannot be
 Its snapshot, inventory manifest, cursors, and declared `view` remain available for record synchronization and policy inspection.
 The manifest lists the views that the operator offers in `served_views`, starting with the server's own `view`.
 This list declares which views the server offers. A listed view can still lack a result.
-If a read names an unlisted view, the server returns HTTP 503 with `code: "resource_unavailable"`, `field: "view"`, and the requested ID in `event`.
+If a read names an unlisted view, the server returns HTTP 422 with `code: "view_not_offered"`, `field: "view"`, and the requested ID in `event`.
 This applies to query and JSON parameters, including requests with a snapshot. A refusal starts no evaluation.
 Signed records, bodies and accepted history remain available under their usual retention rules.
 

@@ -49,11 +49,7 @@ import {
   Slices,
   type Parts,
 } from "./event-loop.ts";
-import {
-  EvaluationWorkerLost,
-  type EvaluationRuntime,
-  type EvaluationSession,
-} from "./evaluation.ts";
+import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
   AssistanceError,
@@ -411,6 +407,7 @@ export interface ServiceOptions {
   semantic?: SemanticOptions;
   serverId: string;
   selectedView?: string;
+  servedViews?: readonly string[];
   stateLimits?: EvaluationRequest["limits"];
   policyUrl: string;
   sourceUrl?: string;
@@ -470,7 +467,6 @@ const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
   public parts: PartStore;
   private sourceUrl: string;
-  private readonly servedViews: ReadonlySet<string>;
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
@@ -565,7 +561,6 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
-    this.servedViews = new Set([options.selectedView ?? zeroView]);
     if (!SERVER_NAME.test(options.serverId))
       throw new Error(
         "JVC_SERVER_ID must be 1 to 128 characters from ASCII ! through ~.",
@@ -812,7 +807,6 @@ export class DictionaryService {
   private keptIdentities = new KeptIdentities();
   private keptSearches = new KeptSearches();
   private snapshotPositions = new Map<string, number>();
-  private snapshotRevisions = new Map<string, number>();
   private snapshotDeltas = new Map<
     string,
     { base: string | null; changed: string[] }
@@ -837,12 +831,6 @@ export class DictionaryService {
   private publication: Promise<void> = Promise.resolve();
   private metadata(): Promise<StateMetadata> {
     return this.coordinator.loadMetadata?.() ?? this.coordinator.load();
-  }
-  private async rememberSnapshotRevision(id: string, currentRevision?: number) {
-    if (this.snapshotRevisions.has(id)) return;
-    const revision =
-      (await this.coordinator.getSnapshotRevision(id)) ?? currentRevision;
-    if (revision !== undefined) this.snapshotRevisions.set(id, revision);
   }
   private rememberDelta(
     snapshot: string,
@@ -1184,12 +1172,6 @@ export class DictionaryService {
             keepIdentities();
           }
           this.snapshotPositions.set(recoveredId, binding.position);
-          // A private historical base must not inherit the current revision.
-          await this.rememberSnapshotRevision(
-            recoveredId,
-            recoveredId === metadata.snapshot ? metadata.revision : undefined,
-          );
-          this.watchCompletedSession();
           if (this.options.asyncMaterialization)
             await this.prepareKeptState();
         }
@@ -1233,12 +1215,10 @@ export class DictionaryService {
     this.pendingMaterialization = snapshot;
     if (this.background) return;
     this.background = (async () => {
-      let retried: string | undefined;
       while (this.pendingMaterialization && !this.evaluationStopping) {
         this.pendingMaterialization = undefined;
-        let target: Snapshot | undefined;
         try {
-          target = (await this.current()).snapshot;
+          const target = (await this.current()).snapshot;
           if (!this.canBuild(target)) {
             // A read of an old page holds the slot. Take the newest state after it.
             this.pendingMaterialization = target;
@@ -1258,14 +1238,6 @@ export class DictionaryService {
         } catch (error) {
           this.backgroundError = error;
           this.options.reportError?.(error);
-          if (
-            error instanceof EvaluationWorkerLost &&
-            target &&
-            target.snapshot !== retried
-          ) {
-            retried = target.snapshot;
-            this.pendingMaterialization ??= target;
-          }
         }
       }
     })().finally(() => {
@@ -1742,7 +1714,6 @@ export class DictionaryService {
   }
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
   private inFlightPackages = new Set<string>();
-  private failedPackageEvaluations = new Set<string>();
   private packageRecords = new Map<string, PackageRecord[]>();
   private prunePackageRecords() {
     const retained = new Set([
@@ -1798,7 +1769,6 @@ export class DictionaryService {
     this.inFlightPackages.add(snapshot.snapshot);
     const key =
       snapshot.snapshot + "|" + (this.options.selectedView ?? zeroView);
-    this.failedPackageEvaluations.delete(key);
     if (this.retiredSessions.has(key) && !this.sessions.has(key)) {
       this.retiredSessions.delete(key);
       this.evaluationCache.delete(key);
@@ -1877,13 +1847,6 @@ export class DictionaryService {
         this.buildWaiter?.();
         if (this.packageCache.get(snapshot.snapshot) === pending) {
           this.deleteCachedPackages(snapshot.snapshot);
-          // A failed publication no longer protects its unpublished result.
-          // Ordinary eviction still waits for active session calls to finish.
-          if (
-            this.completed?.snapshot.snapshot !== snapshot.snapshot &&
-            this.evaluationCache.has(key)
-          )
-            this.failedPackageEvaluations.add(key);
         }
         this.prunePackageRecords();
       },
@@ -1961,7 +1924,6 @@ export class DictionaryService {
             this.options.reportError?.(error);
           }
           this.retireSupersededSessions();
-          this.watchCompletedSession();
           try {
             await this.collectParts();
           } catch (error) {
@@ -2057,10 +2019,6 @@ export class DictionaryService {
         const cached = await this.coordinator.getSnapshot(metadata.snapshot);
         if (cached) {
           this.snapshotPositions.set(cached.snapshot, metadata.position);
-          await this.rememberSnapshotRevision(
-            cached.snapshot,
-            metadata.revision,
-          );
           return { state: metadata, snapshot: cached };
         }
         // Another writer may expire the pointer between these two reads.
@@ -2089,7 +2047,6 @@ export class DictionaryService {
           );
           if (committed) {
             staged.commit();
-            this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
             return { state: next, snapshot: staged.snapshot };
           }
           return null;
@@ -2119,20 +2076,23 @@ export class DictionaryService {
         "snapshot_expired",
         "Snapshot is not published or retained.",
       );
-    await this.rememberSnapshotRevision(cached.snapshot);
     return cached;
   }
   private identifier(value: string, prefix: string) {
     if (!value.startsWith(prefix) || !idPattern.test(value))
       throw new ApiError(400, "identifier", "Identifier is invalid.");
   }
-  private readView(value: string | null, offered?: ReadonlySet<string>): string {
-    const view = value ?? this.options.selectedView ?? zeroView;
+  private offeredViews(): string[] {
+    return [...new Set([this.options.selectedView ?? zeroView, ...(this.options.servedViews ?? [])])];
+  }
+  private readView(value: string | null): string {
+    const own = this.options.selectedView ?? zeroView;
+    const view = value ?? own;
     this.identifier(view, "jve1:");
-    if (offered && !offered.has(view))
+    if (view !== own && !this.options.servedViews?.includes(view))
       throw new ApiError(
-        503,
-        "resource_unavailable",
+        422,
+        "view_not_offered",
         "This server does not offer that view.",
         view,
         "view",
@@ -2186,7 +2146,6 @@ export class DictionaryService {
     for (const key of this.sessions.keys())
       if (
         key !== current &&
-        key.endsWith("|" + configured) &&
         !this.inFlightEvaluations.has(key) &&
         !this.usedByPackageBuild(key)
       )
@@ -2214,23 +2173,6 @@ export class DictionaryService {
       if (!this.evaluationCache.has(key)) this.retiredSessions.delete(key);
     }
     this.prunePackageRecords();
-  }
-  private watchCompletedSession() {
-    const snapshot = this.completed?.snapshot;
-    if (!snapshot) return;
-    const view = this.options.selectedView ?? zeroView;
-    const key = snapshot.snapshot + "|" + view;
-    const session = this.sessions.get(key);
-    if (!session?.onLoss) return;
-    const repair = () => {
-      if (
-        this.completed?.snapshot === snapshot &&
-        this.sessions.get(key) === session
-      )
-        this.repairSession(snapshot, view);
-    };
-    session.onLoss(repair);
-    if (session.isAvailable?.() === false) repair();
   }
   private repairSession(snapshot: Snapshot, view: string) {
     const key = snapshot.snapshot + "|" + view;
@@ -2302,7 +2244,6 @@ export class DictionaryService {
         this.buildWaiter?.();
         this.sessionRepairs.delete(key);
         this.retireSupersededSessions();
-        this.watchCompletedSession();
       });
     this.sessionRepairs.set(key, repair);
   }
@@ -2365,7 +2306,7 @@ export class DictionaryService {
       ? null
       : value;
   }
-  private evictableEvaluation(protectedKey?: string): string | undefined {
+  private evictableEvaluation(): string | undefined {
     const current =
       this.completed?.snapshot.snapshot +
       "|" +
@@ -2375,8 +2316,7 @@ export class DictionaryService {
         !this.inFlightEvaluations.has(candidate) &&
         !this.sessionUses.has(candidate) &&
         !this.usedByPackageBuild(candidate) &&
-        candidate !== current &&
-        candidate !== protectedKey,
+        candidate !== current,
     );
   }
   private evaluation(
@@ -2393,8 +2333,8 @@ export class DictionaryService {
         this.inFlightEvaluations.has(key)
       )
         return cached;
-      // Node repairs the current worker on loss. Local runtimes can lack notifications.
-      if (!this.sessions.get(key)?.onLoss) this.repairSession(snapshot, view);
+      // Completed state remains valid when its ranking runtime stops.
+      this.repairSession(snapshot, view);
       return cached;
     }
     if (this.inFlightEvaluations.size >= 2 || this.buildWaiter)
@@ -2406,25 +2346,7 @@ export class DictionaryService {
         ),
       );
     if (this.evaluationCache.size >= 2) {
-      const configured = this.options.selectedView ?? zeroView;
-      const protectedKey = [...this.evaluationCache.keys()]
-        .filter(
-          (candidate) =>
-            candidate.endsWith("|" + configured) &&
-            !this.failedPackageEvaluations.has(candidate),
-        )
-        // Late bodies change snapshots without advancing event positions.
-        // Durable revisions keep historical reads from gaining newer protection.
-        .sort(
-          (left, right) =>
-            (this.snapshotRevisions.get(left.split("|")[0]) ?? -1) -
-              (this.snapshotRevisions.get(right.split("|")[0]) ?? -1) ||
-            (left < right ? -1 : left > right ? 1 : 0),
-        )
-        .at(-1);
-      const evicted = this.evictableEvaluation(
-        view === configured ? undefined : protectedKey,
-      );
+      const evicted = this.evictableEvaluation();
       if (evicted === undefined)
         return Promise.reject(
           new ApiError(
@@ -2434,7 +2356,6 @@ export class DictionaryService {
           ),
         );
       this.evaluationCache.delete(evicted);
-      this.failedPackageEvaluations.delete(evicted);
       this.retiredSessions.delete(evicted);
       this.sessions.get(evicted)?.free();
       this.sessions.delete(evicted);
@@ -2454,17 +2375,14 @@ export class DictionaryService {
       () => {
         this.inFlightEvaluations.delete(key);
         this.buildWaiter?.();
-        this.watchCompletedSession();
       },
       () => {
         this.inFlightEvaluations.delete(key);
         this.buildWaiter?.();
         if (this.evaluationCache.get(key) === result) {
           this.evaluationCache.delete(key);
-          this.failedPackageEvaluations.delete(key);
           this.retiredSessions.delete(key);
         }
-        this.watchCompletedSession();
       },
     );
     return result;
@@ -3044,10 +2962,7 @@ export class DictionaryService {
           committed = committedState !== null;
           if (committed && committedState) {
             staged.commit();
-            // Both maps name a published snapshot only after the commit, so a
-            // failed attempt leaves no trace in either one.
             this.snapshotPositions.set(snapshot.snapshot, nextPosition);
-            this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
             if (!this.coordinator.saveVerifiedRecords)
               await retainVerifiedRecords(this.coordinator, verified);
             if (!this.coordinator.saveSemanticRecords)
@@ -3224,18 +3139,7 @@ export class DictionaryService {
       reader.releaseLock();
     }
   }
-  fetch(request: Request, network = "local"): Promise<Response> {
-    return this.respond(request, network, this.servedViews);
-  }
-  /** For local fixtures that compare views. Public adapters use fetch. */
-  fetchLocal(request: Request, network = "local"): Promise<Response> {
-    return this.respond(request, network);
-  }
-  private async respond(
-    request: Request,
-    network: string,
-    offered?: ReadonlySet<string>,
-  ): Promise<Response> {
+  async fetch(request: Request, network = "local"): Promise<Response> {
     const origin = request.headers.get("origin");
     let response: Response;
     try {
@@ -3247,7 +3151,7 @@ export class DictionaryService {
       ) {
         throw new ApiError(403, "origin", "Origin is not permitted.");
       }
-      response = await this.route(request, network, offered);
+      response = await this.route(request, network);
     } catch (error) {
       if (
         error instanceof ApiError ||
@@ -3416,11 +3320,7 @@ export class DictionaryService {
       next: collected.next === null ? null : String(collected.next),
     });
   }
-  private async route(
-    request: Request,
-    network: string,
-    offered?: ReadonlySet<string>,
-  ): Promise<Response> {
+  private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
       return json({ status: "live" });
@@ -3431,7 +3331,7 @@ export class DictionaryService {
       return json({ status: "ready" });
     }
     const path = url.pathname.replace(/^\/api\/v1/, "");
-    const readView = () => this.readView(url.searchParams.get("view"), offered);
+    const readView = () => this.readView(url.searchParams.get("view"));
     if (!url.pathname.startsWith("/api/v1/"))
       throw new ApiError(404, "missing", "API route is unavailable.");
     if (request.method === "OPTIONS")
@@ -3546,7 +3446,7 @@ export class DictionaryService {
       const language = this.language(fields.language);
       this.identifier(fields.snapshot, "sha256:");
       this.identifier(fields.profile, "sha256:");
-      const view = this.readView(fields.view, offered);
+      const view = this.readView(fields.view);
       const snapshot = await this.readSnapshot(fields.snapshot);
       const context = await this.semanticContext(snapshot, view);
       if (!this.semantic)
@@ -3624,7 +3524,6 @@ export class DictionaryService {
                 staged.commit();
                 // The cache names a selection only once it is committed.
                 this.importSelections.set(selection.hash, selection.ids);
-                this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
                 this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
                 if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
                 return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
@@ -3767,7 +3666,7 @@ export class DictionaryService {
       return json({
         snapshot: snapshot.snapshot,
         view: this.options.selectedView ?? zeroView,
-        ...(offered && { served_views: [...offered] }),
+        served_views: this.offeredViews(),
         packages_available: packagesAvailable,
         logical_inventory: snapshot.logical_inventory,
         manifest: snapshot.manifest,

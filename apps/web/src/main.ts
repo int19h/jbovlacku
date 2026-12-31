@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { serverReadEvents, shareKeyChanges, stopPosts } from "./data/api.ts";
+import { forgetHere, serverReadEvents, shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -302,11 +302,13 @@ async function start() {
     main.style.flexBasis = again || place ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
+    let viewNotice: HTMLElement | undefined;
     const context: RenderContext = {
       main,
       live: () => current === revision,
       signal,
       readRetryAttempt,
+      viewRefused: () => Boolean(viewNotice),
       restoringHistory: options.restoringHistory,
       again,
       samePage,
@@ -317,20 +319,19 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
-    let viewNotice: HTMLElement | undefined;
     serverReadEvents.addEventListener("unoffered-view", (event) => {
       const view = (event as CustomEvent<string>).detail;
-      if (!context.live() || view !== session.preferences.view || viewNotice) return;
+      if (!context.live() || route.path === "/trust" || viewNotice) return;
       const back = button("Back to the server's view", async () => {
-        if (view !== session.preferences.view) return;
         try {
-          await session.setPreferences({ view: null });
+          if (session.preferences.view) await session.setPreferences({ view: null });
         } catch {
           return;
         }
         if (!context.live()) return;
         const target = new URL(location.href);
         target.searchParams.delete("after");
+        forgetHere();
         navigate(target.href, { replace: true, state: {} });
       }, { class: "btn" });
       viewNotice = el(
@@ -460,7 +461,9 @@ async function start() {
         return;
       }
       if (readingPages.has(page)) watchReads(context, shell.notices, () => signer.signing > 0, page !== recentPage);
-      await page(route, context, app);
+      await page(route, page === virtualDefinitionPage
+        ? { ...context, live: () => context.live() && !context.viewRefused?.() }
+        : context, app);
     } catch (error) {
       if (current === revision) {
         main.append(p(describe(error), "notice"));

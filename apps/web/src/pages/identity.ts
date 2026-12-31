@@ -193,7 +193,7 @@ export async function identityPage(
       }
     } catch (error) {
       if (!live()) return;
-      show(describe(error), true);
+      show(describe(error), !context.viewRefused?.());
       if (focus && message) context.focus(message);
     }
   };

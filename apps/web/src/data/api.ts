@@ -62,7 +62,7 @@ export class RequestError extends Error {
     super(message);
   }
   get unofferedView(): string | null {
-    return this.code === "resource_unavailable" &&
+    return this.code === "view_not_offered" &&
       this.field === "view" && eventId(this.event)
       ? this.event
       : null;
@@ -257,8 +257,7 @@ function objectBytesWithDeadline(path: string, limit: number, options: RequestOp
   return readResponse(path, limit, options).catch((error: unknown) => {
     const expired = error instanceof RequestError && error.code === "snapshot_expired";
     if (expired ||
-        (error instanceof RequestError &&
-          error.code === "resource_unavailable" && !error.unofferedView) ||
+        (error instanceof RequestError && error.code === "resource_unavailable") ||
         (error instanceof TransportError && error.kind === "timeout")) {
       const snapshot =
         options.readSnapshot === undefined && (!options.method || options.method === "GET")
@@ -354,7 +353,7 @@ async function readResponse(
       event,
       field,
     );
-    if (error.unofferedView && localPeer(peer))
+    if (error.unofferedView && localPeer(peer) && !signal.aborted)
       serverReadEvents.dispatchEvent(
         new CustomEvent("unoffered-view", { detail: error.unofferedView }),
       );

@@ -1258,10 +1258,11 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
     const abortController = new AbortController();
     abortController.abort();
-    const canceledSearch = await service.fetchLocal(
+    const canceledSearch = await service.fetch(
       new Request(
         `http://localhost/api/v1/search?q=${encodeURIComponent("/^kla/")}&language=en&view=${encodeURIComponent(view.envelope.id)}`,
         { signal: abortController.signal },
@@ -1534,11 +1535,12 @@ test("R3-F3 aborted uploads and disconnected clients never call reportError whil
         notes: [],
       },
     );
+    service.options.selectedView = view.envelope.id;
     await service.admit(new TextEncoder().encode(JSON.stringify(view)));
 
     const abortController = new AbortController();
     abortController.abort();
-    const canceledSearch = await service.fetchLocal(
+    const canceledSearch = await service.fetch(
       new Request(
         `http://localhost/api/v1/search?q=${encodeURIComponent("/^kla/")}&language=en&view=${encodeURIComponent(view.envelope.id)}`,
         { signal: abortController.signal },

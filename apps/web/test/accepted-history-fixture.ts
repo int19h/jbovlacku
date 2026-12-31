@@ -87,7 +87,7 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
     const url = new URL(request.url());
     if (!url.pathname.startsWith(base + "/")) return route.fallback();
     url.pathname = "/api/v1" + url.pathname.slice(base.length);
-    const response = await service.fetchLocal(
+    const response = await service.fetch(
       new Request(url, {
         method: request.method(),
         headers: request.headers(),
@@ -124,7 +124,7 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
     },
     async history(identity: string, accepted = true) {
       const read = async (path: string) => {
-        const response = await service.fetchLocal(
+        const response = await service.fetch(
           new Request("http://localhost/api/v1" + path),
         );
         if (!response.ok) throw new Error(await response.text());
@@ -174,7 +174,7 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
               "/search?q=klama&language=jbo",
               `/words/${wordId({ language: "jbo", spelling: "klama" })}`,
             ].map(async (path) => {
-              const response = await service.fetchLocal(
+              const response = await service.fetch(
                 new Request("http://localhost/api/v1" + path),
               );
               if (!response.ok) throw new Error(await response.text());

@@ -545,9 +545,9 @@ try {
         assert.equal(ranked.calculation?.algorithm, algorithm);
         assert.equal(ranked.calculation?.exact, true);
         const refusal = await api(`${wordPath}?view=${other.envelope.id}`);
-        await assertResponseStatus(refusal, 503);
+        await assertResponseStatus(refusal, 422);
         assert.deepEqual(await refusal.json(), {
-          code: "resource_unavailable",
+          code: "view_not_offered",
           message: "This server does not offer that view.",
           event: other.envelope.id,
           field: "view",

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { offerFixtureView, corePath, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
@@ -574,6 +574,8 @@ test("person page keeps one view for its trust-view role and activity", async ({
       if (u.pathname.endsWith("/activity"))
         activityViews.push(u.searchParams.get("view"));
     });
+
+    await offerFixtureView(rootViewId);
 
     // Hold the initial identity request while another tab switches to rootViewId.
     let releaseId!: () => void;
