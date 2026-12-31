@@ -752,7 +752,8 @@ Virtuals have no separate Retire or Restore control. Those actions apply to the 
 #### Search and indexing
 
 The Lojban words group matches a converted spelling or a prefix that starts with a whole conversion token and at least one letter of the base. For example, `te vec`, `te vecnu` and `tervecnu` can all find `te vecnu`.
-The Definitions group matches a gloss or the start of a gloss for the place that becomes first. For example, a place 3 gloss of `buyer` on `vecnu` finds `te vecnu`.
+The Definitions group matches a gloss or the start of a gloss for the place that becomes first. Even `se` matches `seller` on place 3 of `vecnu` and finds `te vecnu`.
+If the spelling is not recognized, the link back to the base keeps the search language.
 Neither search needs a separate publication for the conversion. An empty gloss list stays empty.
 A short rafsi such as `kla` in `selkla` requires an eligible claim. Only the server can resolve that alias. Saved search still finds stored `selkla` and the conversion through `se klama`.
 Pattern, rafsi and builder searches use stored rows only.
@@ -786,8 +787,8 @@ Index jobs bound work and expose coverage for eligible stored and virtual target
 The wizard checks typed headwords with the word page’s resolver. An offer reads “Use te vecnu” for either supported spelling.
 It opens the exact conversion of the chosen revision and preserves the current draft. It creates no publication or automatic judgment.
 “Edit base places” starts a native revision of the exact base in its original place order and opens its relevant descriptions and glosses.
-For `te vecnu`, the editor focuses base place 3 and says “You are editing vecnu. Its place 3 supplies te vecnu.”
-The preview states that publication creates a new virtual target and retains old judgments on the old target.
+For `te vecnu`, the editor focuses base place 3 and says “You came from te vecnu, which uses place 3 of vecnu.”
+The preview says that earlier judgments stay with the original conversion.
 The normal review, rights notice, saved-draft handling, and Publish action apply.
 A different intended meaning uses “Write a different meaning for tervecnu” and an ordinary lujvo draft, or Other for a multiword form.
 The editor never copies a pure permutation into a separate stored definition merely to change its gloss or description.
@@ -968,7 +969,7 @@ An explicit remote lexical request opens an in-app dialog that names the server,
 After consent, the panel sends one request for each word, pins the snapshot and view of the first answer, and ranks the combined results.
 Edits that keep the same words and language keep the results without new requests. A failed run offers a retry without another dialog.
 A “by meaning” choice enables the selected semantic-search profile after consent.
-The panel shows exact words, definitions, and languages beside each result.
+The panel shows exact words, definitions, and languages for written results. A derived suggestion shows only the base and the actions below.
 
 For stored definitions, the best match offers “Add a definition” and “Revise this one.” Other stored matches offer “Use this word.”
 A virtual match offers “Use te vecnu”, with its actual converted spelling, and “Edit base places” under the [virtual editing rules](#editing-and-accessibility).

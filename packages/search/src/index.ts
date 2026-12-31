@@ -1076,19 +1076,6 @@ export function selectMatches<T extends LexicalEntry>(
   const convert = options.conversions
     ? conversionMatcher(prepared, options, limit, derived, phrase)
     : null;
-  // A whole alias inside a longer query can put Lojban words first. It
-  // contributes no hit of its own. Look up its bases once before the scan.
-  const aliases = new Map<string, [keyof Slots, string][]>();
-  if (convert && queryWords.length > 1 && queryWords.length <= SEARCH_QUERY_WORD_LIMIT)
-    for (const token of querySpellings) {
-      const alias = conversionSpelling("extended-v4", token);
-      if (alias?.form !== "lujvo") continue;
-      for (const base of alias.rafsi ? (options.shortEvents?.(token) ?? []) : alias.bases) {
-        const list = aliases.get(base) ?? [];
-        list.push([alias.conversion, token]);
-        aliases.set(base, list);
-      }
-    }
   const wholeSpelling = knownSpelling(prepared.headword);
   let wholeKnown = false;
   if (!prepared.text) return { rows, segmentation, allLojban: false };
@@ -1144,16 +1131,11 @@ export function selectMatches<T extends LexicalEntry>(
     if (!accept(entry)) continue;
     if (
       convert &&
-      (index.placeGlosses || prepared.alias || phrase || aliases.size) &&
+      (index.placeGlosses || prepared.alias || phrase) &&
       entry.conversions &&
       (!options.canConvert || options.canConvert(entry))
     ) {
       if (convert(entry, index)) wholeKnown = true;
-      if (aliases.size)
-        for (const base of [entry.event, stripAcuteAccents(entry.word.spelling)])
-          if (base)
-            for (const [place, token] of aliases.get(base) ?? [])
-              if (entry.conversions[place]) known.add(token);
     }
     if (!options.knownWord || options.knownWord(entry)) {
       if (index.knownSpelling && querySpellings.has(index.knownSpelling))

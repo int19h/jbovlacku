@@ -258,7 +258,7 @@ test("an active definition wins an equal lexical match over a lower retired even
     evaluation,
     true,
   );
-  assert.equal(hit.preview.event, active.event);
+  assert.equal(hit.preview?.event, active.event);
   assert.deepEqual(hit.definitions, [retired.event, active.event]);
 
   const [stronger] = lexicalSearch(
@@ -271,7 +271,7 @@ test("an active definition wins an equal lexical match over a lower retired even
     evaluation,
     true,
   );
-  assert.equal(stronger.preview.event, retired.event);
+  assert.equal(stronger.preview?.event, retired.event);
 });
 
 test("downloaded pattern search uses the same retired filter as ordinary search", () => {
@@ -292,4 +292,18 @@ test("downloaded pattern search uses the same retired filter as ordinary search"
     [active.event, "active"],
     [onlyRetired.event, "retired"],
   ]);
+});
+
+test("a bare conversion token matches a place gloss without a base preview", () => {
+  const [base] = entries(["vecnu"]);
+  const entry = { ...base, conversions: { te: [{ language: "en", text: "seller", sense: null }] } };
+  const evaluation = {
+    publications: { [base.event]: { word: wordId(base.word), eligible: "eligible", status: "active" } },
+    receipts: { [base.event]: { interpretation: "effective" } },
+  } as unknown as Evaluation;
+  const [hit] = lexicalSearch([entry] as SearchEntry[], "se", "en", evaluation, false, undefined, {},
+    { conversions: true, group: "definitions" });
+  assert.equal(hit.word.spelling, "te vecnu");
+  assert.equal(hit.match, "gloss-prefix");
+  assert.equal(hit.preview, undefined);
 });

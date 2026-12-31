@@ -1,3 +1,5 @@
+import { deliver, Signatory, startCore } from "./retire-rig.ts";
+import { wordId } from "../../../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { rankNearby } from "../../../packages/service/src/nearby.ts";
 import type { SearchHit, SearchResponse } from "../src/model/types.ts";
@@ -1867,7 +1869,7 @@ test("a typed conversion uses one private check and edits the original place", a
   const offer = panel.locator(".actions").filter({ hasText: "Use se cukta" }).first();
   await offer.getByText("Edit base places").click();
   await page.getByRole("button", { name: /Keep my draft and start a revision/ }).click();
-  await expect(page.locator("main")).toContainText("You are editing cukta. Its place 2 supplies se cukta.");
+  await expect(page.locator("main")).toContainText("You came from se cukta, which uses place 2 of cukta.");
   await expect(page.getByLabel("Description for place 2", { exact: true }).first()).toBeFocused();
 });
 
@@ -1962,4 +1964,55 @@ test("a base in another language leaves the typed spelling for a separate meanin
   await expect(panel).toContainText("This definition is in English.");
   await panel.getByRole("button", { name: "Write a different meaning for selcukta" }).click();
   await expect(page).toHaveURL(/\/new\/type$/);
+});
+
+function threePlaces(spelling: string, language: string, gloss: string) {
+  const word = { language: "jbo" as const, spelling };
+  return new Signatory().sign({
+    kind: "definition.publish", word: wordId(word), language, parents: [], origin: "native",
+  }, {
+    word, language, text: [[1, " relates to ", 2, " via ", 3, "."]],
+    frame: { role: "predicate", arity: { mode: "fixed", count: 3 }, places: [
+      { index: 1 }, { index: 2 }, { index: 3, glosses: [{ language, text: gloss }] },
+    ] },
+    classification: { kind: spelling.includes(" zei ") ? "lujvo" : "other" },
+    license: { expression: "CC0-1.0" },
+  });
+}
+
+test("conversion fallback reaches the French revision from French search", async ({ page, browserName }) => {
+  await startCore();
+  const base = browserName === "chromium" ? "se klama" : "se pilno";
+  const french = threePlaces(base, "fr", "cachette");
+  await deliver(page, threePlaces(base, "en", "hiding place"), french);
+  await page.goto("/search?lang=fr&q=cachette");
+  await page.locator("article.hit").filter({ hasText: "Made from a definition of " + base }).locator(".hw").click();
+  await page.getByRole("link", { name: "Check the definitions of " + base }).click();
+  const link = page.locator("#place-conversions a").filter({ hasText: "te " + base });
+  await expect(link).toBeVisible();
+  expect(new URL(await link.evaluate(a => (a as HTMLAnchorElement).href)).searchParams.get("base")).toBe(french.envelope.id);
+});
+
+test("conversion offers choose one revision per base ID in the draft language", async ({ page, browserName }) => {
+  await startCore();
+  const base = browserName === "chromium" ? "djan zei ctuca" : "djan zei klama";
+  const accented = base.replace("djan", "dján");
+  const english = threePlaces(base, "en", "seller");
+  await deliver(page, english, threePlaces(accented, "fr", "vendeur"));
+  await page.goto("/preferences");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.locator("#app > [role=status]")).toHaveText("The English search package is saved in this browser.");
+  await page.goto("/new/meaning");
+  const panel = page.getByRole("region", { name: "Typed word" });
+  await page.getByLabel("Lojban word", { exact: true }).fill("te " + accented);
+  const check = async () => {
+    await expect(panel.getByText("Use te " + base, { exact: true }).first()).toBeVisible();
+    await expect.soft(panel.getByText("Edit base places")).toHaveAttribute("href",
+      "/new/editor?revise=" + encodeURIComponent(english.envelope.id) + "&focus_place=3");
+  };
+  await check();
+  await panel.getByText("Check this word on the server").click();
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(panel).toContainText("The server lists no definition");
+  await check();
 });

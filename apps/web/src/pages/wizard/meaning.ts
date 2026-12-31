@@ -458,7 +458,14 @@ export async function meaningPage(
         p("No usable local package is available for this language.", "small"),
       );
     const conversion = recognized(spelling);
-    const offer = (event: string, base: string, lang = language) => {
+    const candidates = new Map<string, { event: string; base: string; lang: string }>();
+    const choose = (event: string, base: string, lang = language) => {
+      const id = wordId({ language: "jbo", spelling: base });
+      const prior = candidates.get(id);
+      if (!prior || (prior.lang !== language && lang === language))
+        candidates.set(id, { event, base, lang });
+    };
+    const offer = ({ event, base, lang }: { event: string; base: string; lang: string }) => {
       if (!conversion) return;
       typedStatus.append(
         p(`Place ${places[conversion.conversion]} of ${base} gives this form. ${lang === language ? "" : "This definition is in " + languageName(lang) + ". "}Check whether it fits your meaning.`, "small"),
@@ -470,18 +477,15 @@ export async function meaningPage(
       if (conversion) {
         const view = getPreferredView();
         if (packageData && (!view || packageData.search_view === view) && !conversion.rafsi) {
-          let found = false;
-          for (const base of new Set(conversionBases(conversion, spelling))) {
+          for (const base of conversionBases(conversion, spelling)) {
             const key = wordId({ language: "jbo", spelling: base });
             const rows = packageWordEntries(packageData, language, key);
             const row = rows.find(entry =>
               entry.search_status === "active" && entry.conversions?.[conversion.conversion]);
-            if (row) {
-              offer(row.event, row.word.spelling);
-              found = true;
-            }
+            if (row) choose(row.event, row.word.spelling);
           }
-          if (!found) typedStatus.append(p("The local package lists no active conversion for this spelling.", "small"));
+          candidates.forEach(offer);
+          if (!candidates.size) typedStatus.append(p("The local package lists no active conversion for this spelling.", "small"));
         } else typedStatus.append(p(conversion.rafsi
           ? "Only the server can check the short rafsi in this spelling."
           : "A server check can look for this place conversion.", "small"));
@@ -525,15 +529,10 @@ export async function meaningPage(
       if (!valid()) return;
       if (conversion) {
         const statuses = new Map(result.virtual_statuses?.map(s => [s.id, s]));
-        const candidates = new Map<string, string>();
-        for (const v of result.virtuals ?? []) {
-          if (!v.base_word || statuses.get(v.id)?.eligibility !== "eligible") continue;
-          const base = v.base_word.spelling;
-          const prior = candidates.get(base);
-          if (!prior || (result.languages[prior] !== language && result.languages[v.descriptor.base] === language))
-            candidates.set(base, v.descriptor.base);
-        }
-        for (const [base, event] of candidates) offer(event, base, result.languages[event]);
+        for (const v of result.virtuals ?? [])
+          if (v.base_word && statuses.get(v.id)?.eligibility === "eligible")
+            choose(v.descriptor.base, v.base_word.spelling, result.languages[v.descriptor.base]);
+        candidates.forEach(offer);
         if (!candidates.size)
           typedStatus.append(p(result.virtual_statuses?.some(s => s.eligibility === "inactive")
             ? "The server lists a retired base but no active conversion."

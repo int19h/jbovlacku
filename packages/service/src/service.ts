@@ -789,7 +789,7 @@ export class DictionaryService {
     );
     for (const hit of rankNearby(searches)) {
       if (result.related.length === 30) break;
-      const entry = byEvent.get(hit.preview.event)!;
+      const entry = byEvent.get(hit.preview!.event)!;
       const identity = evaluation.publications[entry.event].word;
       if (supplied.has(entry.event) || words.has(identity)) continue;
       words.add(identity);
@@ -3907,7 +3907,7 @@ export class DictionaryService {
           : null;
         if (rafsiByWord)
           for (const hit of ordered)
-            if (!hit.derived) hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+            if (hit.preview) hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
         const countDefinitions = wordDefinitionCounter(evaluation, packages);
         // Count only the kept prefix, or just the requested page beyond it.
         const beyond = offset + size > SEARCH_HITS;
@@ -3949,7 +3949,7 @@ export class DictionaryService {
         segmentation: result.segmentation,
         all_lojban: result.allLojban,
         language,
-        hits: page.map(hit => hit.derived ? { ...hit, preview: undefined } : hit),
+        hits: page,
         next:
           offset + page.length < result.total
             ? hash + "." + (offset + page.length)

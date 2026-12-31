@@ -149,7 +149,7 @@ export function lexicalSearch(
       position: number;
       definitions: string[];
       derived?: Derived;
-      preview: SearchPreview;
+      preview?: SearchPreview;
     }
   >();
   const pattern = options.patterns !== false && isPatternQuery(query);
@@ -204,7 +204,6 @@ export function lexicalSearch(
           position,
           definitions: [],
           derived: { base: entry.event, base_word: entry.word, conversion, status },
-          preview: { event: entry.event, word_kind: "", plain_text: "", status },
         });
       }
       continue;
@@ -241,7 +240,7 @@ export function lexicalSearch(
     const old = hits.get(wordId);
     if (old) {
       old.definitions.push(entry.event);
-      if (prefersPreview(match, preview, old.match, old.preview)) {
+      if (prefersPreview(match, preview, old.match, old.preview!)) {
         old.match = match;
         old.position = position;
         old.preview = preview;

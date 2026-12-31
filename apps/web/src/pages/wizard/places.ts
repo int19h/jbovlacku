@@ -520,6 +520,7 @@ export async function placesPage(
   }
   main.append(stepBar(draft, 4));
   const placeNumber = Number(route.params.get("focus_place"));
+  const originalWord = draft.spelling;
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
     saver.autosave(() => delete draft.revisionNotice);
@@ -809,7 +810,7 @@ export async function placesPage(
     const { body, problems } = draftToBody(draft);
     preview.replaceChildren();
     if (draft.parents.length && draft.places.some(place => place.index === placeNumber))
-      preview.append(p("Publishing creates a new conversion. Earlier judgments stay with the old one.", "meta"));
+      preview.append(p("Earlier judgments stay with the conversion you came from.", "meta"));
     if (body)
       preview.append(
         renderRichText(body.text, {
@@ -1068,7 +1069,7 @@ export async function placesPage(
     if (place.index === placeNumber && draft.parents.length) {
       placeFocus = description.input;
       const prefix = Object.entries(conversionPlaces).find(([, n]) => n === placeNumber)?.[0];
-      const note = p(`You are editing ${draft.spelling}. Its place ${placeNumber} supplies ${prefix} ${draft.spelling}.`, "notice");
+      const note = p(`You came from ${prefix} ${originalWord}, which uses place ${placeNumber} of ${originalWord}.`, "notice");
       note.id = "conversion-source";
       description.wrapper.prepend(note);
       placeFocus.setAttribute("aria-describedby", note.id);

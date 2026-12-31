@@ -95,6 +95,7 @@ function predicateBody(
     kind?: "gismu" | "lujvo" | "fuhivla" | "cmavo";
     selmaho?: string[];
     text?: string;
+    thirdGloss?: string;
     legacy?: unknown;
     license?: unknown;
   } = {},
@@ -118,7 +119,7 @@ function predicateBody(
               glosses: [
                 {
                   language: "en",
-                  text: `p${index + 1}-${spelling}`,
+                  text: index === 2 && options.thirdGloss || `p${index + 1}-${spelling}`,
                 },
               ],
             })),
@@ -1884,7 +1885,7 @@ test("converted spellings and place glosses share one ordered search across both
   const { service } = await createFixture({
     loadReviewed: false,
     extra: [
-      define(authorSeed, "41", "vecnu", 3),
+      define(authorSeed, "41", "vecnu", 3, { thirdGloss: "seller" }),
       define(secondAuthorSeed, "42", "tervecnu", 2, { kind: "lujvo" }),
     ],
   });
@@ -1910,8 +1911,9 @@ test("converted spellings and place glosses share one ordered search across both
     ...["se", "te", "ve", "xe"].flatMap(prefix =>
       [prefix, prefix + " "].map(q => [q, "lojban"] as const),
     ),
-    ["p3-vecnu", "definitions"],
-    ["p3-vec", "definitions"],
+    ["seller", "definitions"],
+    ["se", "definitions"],
+    ["se ", "definitions"],
   ] as const) {
     const path = "/search?language=en&q=" + encodeURIComponent(query) + "&group=" + group;
     const result = await read(await service.fetch(request(path)));
@@ -1924,7 +1926,7 @@ test("converted spellings and place glosses share one ordered search across both
     const shape = (h: any) => [h.word, h.word_id, h.match, h.definitions, h.derived];
     assert.deepEqual(result.hits.map(shape), local.map(shape), query);
     const hit = result.hits.find((h: any) => h.derived);
-    if (query.trim().length === 2) {
+    if (group === "lojban" && query.trim().length === 2) {
       assert.equal(hit, undefined, query);
       continue;
     }
