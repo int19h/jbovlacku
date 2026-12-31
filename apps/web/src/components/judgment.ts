@@ -94,7 +94,6 @@ async function ownValue(
  * is the control that started the action or a later one for the same
  * target.
  */
-const announcedWaits = new WeakMap<OwnChange, Set<string>>();
 const busy = new Set<string>();
 const busyListeners = new Set<() => void>();
 function setBusy(target: string, value: boolean) {
@@ -293,7 +292,7 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
-  const waiting = el("span");
+  const waiting = el("span", { "aria-live": "polite" });
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
@@ -344,8 +343,6 @@ export function judgmentControl(
       redraw(ownNote, []);
       waitTimer = setTimeout(() => {
         waiting.textContent = "Updating your judgment…";
-        const announced = announcedWaits.get(change) ?? new Set<string>();
-        if (!announced.has(target.id)) { announced.add(target.id); announcedWaits.set(change, announced); app.announce("Updating your judgment…"); }
       }, 1000);
       syncDisabled();
     }

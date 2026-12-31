@@ -2335,28 +2335,27 @@ test("a slow judgment refresh explains the wait and keeps focus", async ({ page 
     await arrow.click();
     await acceptFirstSignature(page, "Sign endorsement");
     await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(status(page)).not.toContainText("Updating your judgment…");
     await expect(entry.locator('.score')).toBeFocused();
   } finally {
     release();
   }
   await expect(entry.getByText("Updating your judgment…")).toHaveCount(0);
   await expect(arrow).toBeEnabled();
+  await expect(status(page)).not.toContainText("Updating your judgment…");
 });
 
 test("a quick judgment refresh never shows a wait message", async ({ page }) => {
   await createIdentity(page);
   await openWord(page, "cukta");
   const entry = block(page, fixture().definitions.cukta1);
-  await page.evaluate(() => {
-    (window as any).sawJudgmentWait = false;
-    new MutationObserver(() => {
-      if (document.body.textContent?.includes("Updating your judgment…"))
-        (window as any).sawJudgmentWait = true;
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  let reads = 0;
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await new Promise((resolve) => setTimeout(resolve, 250));
+    await route.continue();
   });
   await endorse(entry).click();
   await acceptFirstSignature(page, "Sign endorsement");
   await expect(endorse(entry)).toBeEnabled();
-  await page.waitForTimeout(1200);
-  expect(await page.evaluate(() => (window as any).sawJudgmentWait)).toBe(false);
+  await expect(entry.getByText("Updating your judgment…")).toHaveCount(0);
 });
