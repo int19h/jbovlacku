@@ -410,6 +410,7 @@ test("3.8.1 forged matching Host and Origin without public origin get 421", asyn
 test("3.8.2 forged matching Host and Origin with JVC_PUBLIC_ORIGIN set get 421", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const headers = {
@@ -814,6 +815,7 @@ test("3.8.13 configured JVC_PUBLIC_ORIGIN and JVC_CORS_ORIGINS read and write wh
   const srv = await spawnServer(
     {
       JVC_PUBLIC_ORIGIN: "https://dict.example",
+      JVC_ALLOW_EMPTY: "enabled",
       JVC_CORS_ORIGINS: "https://reader.example",
       JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
     },
@@ -890,6 +892,7 @@ test("3.8.13 configured JVC_PUBLIC_ORIGIN and JVC_CORS_ORIGINS read and write wh
 test("3.8.14 Host matching public origin with wrong http scheme in Origin gets 403 on the API", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const res = await sendHttp(srv.port, {
@@ -959,6 +962,7 @@ test("3.8.15 JVC_ALLOWED_HOSTS permits listed private host and rejects unlisted 
 test("3.8.16 GET /api/health/live and /api/health/ready succeed for any syntactically valid Host", async () => {
   const srv = await spawnServer({
     JVC_PUBLIC_ORIGIN: "https://dict.example",
+    JVC_ALLOW_EMPTY: "enabled",
   });
   try {
     const liveRes = await sendHttp(srv.port, {

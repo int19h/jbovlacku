@@ -257,6 +257,7 @@ const keyPath = resolve(
 );
 await mkdir(dirname(keyPath), { recursive: true });
 await writeFile(keyPath, "browser-fixture-only", { mode: 0o600 });
+process.env.JVC_ALLOW_EMPTY ??= "enabled";
 process.env.JVC_AI_ENABLED = "enabled";
 process.env.JVC_AI_BASE_URL = `http://127.0.0.1:${providerPort}`;
 process.env.JVC_AI_KEY_FILE = keyPath;

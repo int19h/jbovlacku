@@ -422,3 +422,59 @@ test("a backup waits for the removal, and a restore applies the supplied rules",
     /refuses the body of the selected view jve1:/,
   );
 });
+
+for (const interrupt of [false, true])
+  test(`a restore removes refused texts from older vectors${interrupt ? " after interruption" : ""}`, async (context) => {
+    const { work, directory, view, pair, kept, hash } = await stopped(context);
+    const archive = join(work, "archive");
+    const target = join(work, "restored");
+    const policy = join(work, "policy");
+    await createBackup(directory, archive, { JVC_VIEW: view.envelope.id });
+    await writeFile(policy, rules(hash));
+    await restoreArchive(archive, target, policy);
+    const path = join(target, "semantic-vectors.sqlite");
+    new SqliteVectorStore(path).close();
+    const db = new DatabaseSync(path);
+    db.exec("INSERT INTO semantic_generations(id,snapshot,view,profile,eligible,state) VALUES('g','s','v','p',2,'completed')");
+    for (const event of [pair[0], kept]) {
+      const input = bodyOf(event);
+      db.prepare("INSERT INTO semantic_inputs VALUES('p',?,?)").run(input, utf8(input === hash ? SECRET : "kept"));
+      db.prepare("INSERT INTO semantic_vectors VALUES('p',?,X'01','op')").run(input);
+      db.prepare("INSERT INTO semantic_associations VALUES('g',?,'e',?,6,'w','en',?,NULL)")
+        .run(event.envelope.id, input, input);
+    }
+    db.exec("UPDATE semantic_usage SET associations=2,vectors=2,bytes=20");
+    db.close();
+    if (interrupt) {
+      // Interrupt after the transaction commits but before free pages are cleared.
+      litter(path);
+      const remove = SqliteVectorStore.prototype.removeRecords;
+      const interrupted = context.mock.method(SqliteVectorStore.prototype, "removeRecords",
+        function (this: SqliteVectorStore, ids: string[]) {
+          remove.call(this, ids);
+          throw new Error("stopped after deletion");
+        });
+      const coordinator = new SqliteCoordinator(join(target, "coordinator.sqlite"));
+      await assert.rejects(removeRefusedBodies(target, coordinator,
+        new FileObjectStore(join(target, "objects")), new Set([hash]), []), /stopped after deletion/);
+      coordinator.close();
+      interrupted.mock.restore();
+      assert.ok(readFileSync(path).includes(SECRET));
+    }
+    const restart = async () => {
+      const server = await start(context, target, view.envelope.id);
+      assert.equal((await server.get("/manifest")).status, 200);
+      await server.stop();
+    };
+    await restart();
+    assert.deepEqual(places(target), []);
+    const clean = readFileSync(path);
+    const checked = new DatabaseSync(path, { readOnly: true });
+    for (const table of ["semantic_inputs", "semantic_vectors", "semantic_associations"])
+      assert.deepEqual(checked.prepare(`SELECT input FROM ${table}`).all().map((row) => row.input), [bodyOf(kept)]);
+    checked.close();
+    const modified = statSync(path).mtimeMs;
+    await restart();
+    assert.equal(statSync(path).mtimeMs, modified);
+    assert.deepEqual(readFileSync(path), clean);
+  });

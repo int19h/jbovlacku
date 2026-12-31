@@ -42,6 +42,7 @@ COPY --from=application --chown=node:node /source/apps/server/dist/ apps/server/
 COPY --from=application --chown=node:node /source/apps/web/dist/ apps/web/dist/
 COPY --from=core --chown=node:node /source/packages/core/generated/ packages/core/generated/
 USER node
+RUN mkdir -m 700 /home/node/.ssh
 VOLUME ["/var/lib/jbovlacku"]
 EXPOSE 8789
 STOPSIGNAL SIGTERM
