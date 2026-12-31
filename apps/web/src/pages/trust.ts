@@ -35,8 +35,9 @@ export async function trustPage(
   const { main } = context;
   context.title("Trust");
   main.className = "";
+  const heading = el("h1", { class: "page", text: "Trust", tabindex: "-1" });
   main.append(
-    el("h1", { class: "page", text: "Trust" }),
+    heading,
     p("Whose judgments order the definitions you see.", "muted"),
   );
   const prefs = app.session.preferences;
@@ -125,7 +126,7 @@ export async function trustPage(
     });
     if (!context.live() || current !== draws) return;
     shown = own;
-    redraw(rules, nodes);
+    redraw(rules, nodes, undefined, () => context.live() && current === draws, heading);
   };
   const readAgain = () => {
     if (shown && shown.history.identity !== app.session.identity)
@@ -210,6 +211,8 @@ async function ruleLists(
       async () => {
         const identity = shown()?.history.identity;
         if (undo.disabled) return;
+        if (document.activeElement === undo)
+          undo.closest("main")?.querySelector("h1")?.focus({ preventScroll: true });
         undo.disabled = true;
         try {
           await app.session.requireUnlocked(

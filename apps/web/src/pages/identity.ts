@@ -33,20 +33,18 @@ import {
 } from "../components/attribution.ts";
 
 /**
- * Tracks focus from a form submit until its key work settles. Focus may be
- * moved only when it is still on the element that was focused at submit, or
- * on the body with no pointer or key press since then (the submitted control
- * was disabled or replaced). Any later choice by the reader wins.
+ * Tracks focus until key work settles. Focus follows a control that goes
+ * away. It also follows a disabled submit unless the reader moves on.
  */
 function trackSubmitFocus(): {
-  shouldRestore: () => boolean;
+  shouldRestore: (...removed: HTMLElement[]) => boolean;
   dispose: () => void;
 } {
   const element = document.activeElement;
   let interacted = false;
   let removed = false;
-  const mark = () => {
-    interacted = true;
+  const mark = (event: Event) => {
+    if (!(event instanceof KeyboardEvent) || event.key === "Tab") interacted = true;
   };
   window.addEventListener("pointerdown", mark, true);
   window.addEventListener("keydown", mark, true);
@@ -58,10 +56,11 @@ function trackSubmitFocus(): {
   };
   return {
     dispose,
-    shouldRestore() {
+    shouldRestore(...removed) {
       dispose();
       const active = document.activeElement;
       return (
+        removed.some((area) => area.contains(active)) ||
         (active === element && element !== document.body) ||
         (active === document.body && !interacted)
       );
@@ -74,6 +73,7 @@ export async function identityPage(
   page: RenderContext,
   app: App,
   focusResult = false,
+  focusAfterDraw = false,
 ) {
   const context = newDraw(page);
   const { main } = context;
@@ -94,11 +94,11 @@ export async function identityPage(
   if (!context.live()) return;
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
-  const rerender = () => {
+  const rerender = (restoreFocus = false) => {
     unsubscribePage();
     cancelProfile();
     if (!context.live()) return;
-    void identityPage(route, page, app);
+    void identityPage(route, page, app, false, restoreFocus || main.contains(document.activeElement));
   };
   if (!session.backup) {
     renderCreate(main, app, rerender);
@@ -131,6 +131,10 @@ export async function identityPage(
     }),
     profileNotice,
   );
+  if (focusAfterDraw) {
+    heading.tabIndex = -1;
+    focusIfBody(heading);
+  }
   let generation = 0;
   const loadProfile = async (force = false, focus = false) => {
     cancelProfile();
@@ -377,7 +381,11 @@ export async function identityPage(
       ),
     );
     lifecycle.append(banner);
-    const testForm = backupTestForm(app, (restoreFocus) => {
+    const focusHeading = () => {
+      heading.tabIndex = -1;
+      focusIfBody(heading);
+    };
+    const testForm = backupTestForm(app, banner, focusHeading, (restoreFocus) => {
       // A passing test replaces the banner with the passed note and
       // removes the test form. The rest of the page is not replaced.
       banner.replaceWith(
@@ -387,10 +395,7 @@ export async function identityPage(
         ),
       );
       testForm.remove();
-      if (restoreFocus) {
-        heading.tabIndex = -1;
-        heading.focus({ preventScroll: true });
-      }
+      if (restoreFocus) focusHeading();
     });
     testForm.hidden = true;
     lifecycle.append(testForm);
@@ -404,9 +409,11 @@ export async function identityPage(
   const rows = el("div", { style: "margin-top:24px" });
   // Lock state.
   const lockRow = el("div", { class: "row" });
+  let unlockFocus: ReturnType<typeof trackSubmitFocus> | undefined;
   const renderLock = () => {
     const active = document.activeElement;
     const inside = active instanceof HTMLElement && lockRow.contains(active);
+    const restore = session.unlocked && unlockFocus?.shouldRestore(lockRow);
     lockRow.replaceChildren();
     lockRow.append(
       icon(session.unlocked ? "unlock" : "lock", "", 20),
@@ -463,10 +470,11 @@ export async function identityPage(
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const focus = trackSubmitFocus();
+        unlockFocus = focus;
         submit.disabled = true;
         unlockError.hidden = true;
         try {
-          await session.unlock(pass.input.value);
+          await session.unlock(pass.input.value, context.signal);
           pass.input.value = "";
           app.announce("Your key is unlocked for this session.");
           if (session.pending) {
@@ -476,25 +484,22 @@ export async function identityPage(
               app.announce(describe(error));
             }
           }
-          if (focus.shouldRestore()) {
-            // The status text, not the Lock button: a repeated Enter or
-            // Space must not activate anything here.
-            const state = lockRow.querySelector(".lock-state");
-            if (state instanceof HTMLElement)
-              state.focus({ preventScroll: true });
-          }
         } catch (error) {
+          if (!context.live()) return;
           unlockError.textContent = describe(error);
           unlockError.hidden = false;
           app.announce(unlockError.textContent);
           submit.disabled = false;
           if (focus.shouldRestore())
             pass.input.focus({ preventScroll: true });
+        } finally {
+          focus.dispose();
+          if (unlockFocus === focus) unlockFocus = undefined;
         }
       });
       lockRow.append(form);
     }
-    if (inside)
+    if (inside || restore)
       focusIfBody(lockRow.querySelector(".lock-state") as HTMLElement | null);
   };
   renderLock();
@@ -674,7 +679,7 @@ export async function identityPage(
   // Profile lookup does not delay any local key control.
   void loadProfile(false, focusResult);
 }
-function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
+function renderCreate(main: HTMLElement, app: App, rerender: (restoreFocus?: boolean) => void) {
   const { session } = app;
   main.append(el("h1", { class: "page", text: "Your key" }));
   if (session.pending) {
@@ -797,16 +802,14 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
           app.announce(describe(error));
         }
       }
-      focus.dispose();
-      rerender();
+      rerender(focus.shouldRestore());
     } catch (error) {
       createError.textContent = describe(error);
       createError.hidden = false;
       app.announce(createError.textContent);
       submit.disabled = false;
       if (session.identity !== identityBefore) {
-        focus.dispose();
-        rerender();
+        rerender(focus.shouldRestore());
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
     }
@@ -817,7 +820,7 @@ function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
 }
 function importBackupForm(
   app: App,
-  rerender: () => void,
+  rerender: (restoreFocus?: boolean) => void,
   mode: "restore",
 ): HTMLFormElement {
   const form = el("form", {
@@ -898,8 +901,7 @@ function importBackupForm(
           app.announce(describe(error));
         }
       }
-      focus.dispose();
-      rerender();
+      rerender(focus.shouldRestore());
     } catch (error) {
       importError.textContent = describe(error);
       importError.hidden = false;
@@ -908,8 +910,7 @@ function importBackupForm(
       // A rerender is only for a changed selected identity. Otherwise the
       // form, its alert and focus stay where the user left them.
       if (app.session.identity !== identityBefore) {
-        focus.dispose();
-        rerender();
+        rerender(focus.shouldRestore());
       } else if (focus.shouldRestore())
         pass.input.focus({ preventScroll: true });
     }
@@ -919,6 +920,8 @@ function importBackupForm(
 }
 function backupTestForm(
   app: App,
+  banner: HTMLElement,
+  focusHeading: () => void,
   succeed: (restoreFocus: boolean) => void,
 ): HTMLFormElement {
   const form = el("form", {
@@ -954,7 +957,9 @@ function backupTestForm(
       app.announce(
         "Without a tested backup, losing this browser's storage loses the key. The reminder stays until a test passes.",
       );
+      const restore = form.contains(document.activeElement);
       form.hidden = true;
+      if (restore) focusHeading();
     },
     { class: "btn btn-quiet" },
   );
@@ -982,7 +987,7 @@ function backupTestForm(
       await app.session.testBackup(selected, pass.input.value);
       pass.input.value = "";
       app.announce("The backup unlocked and matches this identity.");
-      succeed(focus.shouldRestore());
+      succeed(focus.shouldRestore(form, banner));
     } catch (error) {
       testError.textContent = describe(error);
       testError.hidden = false;

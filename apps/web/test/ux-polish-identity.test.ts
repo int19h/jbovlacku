@@ -853,3 +853,77 @@ test("key creation explains browser failures in plain words and recovers on the 
     page.getByRole("button", { name: "Download the new key's backup" }),
   ).toBeVisible();
 });
+
+test("key focus reaches the heading after creating a key", async ({ page }) => {
+  await createIdentity(page);
+  await expect(page.locator("main h1")).toBeFocused();
+});
+
+for (const label of ["Skip for now", "Download again"]) {
+  test(`key focus reaches the heading when a passing test removes ${label}`, async ({
+    page,
+  }) => {
+    const backup = await createIdentity(page);
+    await page.getByRole("button", { name: "Test the backup" }).click();
+    const form = page.getByRole("form", { name: "Test the backup" });
+    await form.getByLabel("Backup file").setInputFiles({
+      name: "backup.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await form.getByLabel("Backup passphrase").fill(PASSPHRASE);
+    await page.evaluate(() => {
+      const original = File.prototype.text;
+      File.prototype.text = async function () {
+        File.prototype.text = original;
+        await new Promise<void>((resolve) =>
+          Object.assign(window, { releaseKeyWork: resolve }),
+        );
+        return original.call(this);
+      };
+    });
+    await form.getByRole("button", { name: "Run the test" }).click();
+    await page.waitForFunction(() => "releaseKeyWork" in window);
+    const target = page.getByRole("button", { name: label, exact: true });
+    await target.focus();
+    await expect(target).toBeFocused();
+    await page.evaluate(() =>
+      (window as unknown as { releaseKeyWork: () => void }).releaseKeyWork(),
+    );
+    await expect(form).toHaveCount(0);
+    await expect(page.locator("main h1")).toBeFocused();
+  });
+}
+
+for (const move of [false, true]) {
+  test(`key focus after a slow unlock ${move ? "keeps the download control" : "reaches Unlocked after an arrow key"}`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    const passphrase = page.getByLabel("Passphrase", { exact: true });
+    await passphrase.fill(PASSPHRASE);
+    await page.evaluate(() => {
+      const original = crypto.subtle.decrypt.bind(crypto.subtle);
+      crypto.subtle.decrypt = async (...args) => {
+        await new Promise<void>((resolve) =>
+          Object.assign(window, { releaseKeyWork: resolve }),
+        );
+        return original(...args);
+      };
+    });
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await page.waitForFunction(() => "releaseKeyWork" in window);
+    const download = page.getByRole("button", {
+      name: "Download the encrypted backup",
+    });
+    if (move) await download.focus();
+    else await page.keyboard.press("ArrowLeft");
+    await page.evaluate(() =>
+      (window as unknown as { releaseKeyWork: () => void }).releaseKeyWork(),
+    );
+    const unlocked = page.getByText("Unlocked", { exact: true });
+    await expect(unlocked).toBeVisible();
+    await expect(move ? download : unlocked).toBeFocused();
+  });
+}

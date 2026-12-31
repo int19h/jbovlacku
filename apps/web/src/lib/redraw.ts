@@ -141,6 +141,7 @@ export function redraw(
   nodes: Node[],
   drawn: () => void = () => {},
   current: () => boolean = () => true,
+  focusFallback?: HTMLElement,
 ) {
   if (!current()) return;
   watchPresses();
@@ -154,11 +155,14 @@ export function redraw(
     (held && parent.matches("bdi")) ||
     (control?.isConnected && (!parent.contains(control) || stays(control, parent, nodes)))
   ) {
-    waiting.set(parent, () => redraw(parent, nodes, drawn, current));
+    waiting.set(parent, () => redraw(parent, nodes, drawn, current, focusFallback));
     return;
   }
   if (press) press.drawn = true;
+  const hadFocus = focusFallback && parent.contains(document.activeElement);
   merge(parent, nodes);
+  if (hadFocus && document.activeElement === document.body)
+    focusFallback?.focus({ preventScroll: true });
   drawn();
 }
 /**

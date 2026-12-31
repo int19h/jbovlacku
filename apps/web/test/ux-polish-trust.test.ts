@@ -512,3 +512,118 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
   await expect(undo).toHaveCount(0);
   expect(cleared.size).toBe(1);
 });
+
+for (const [first, next] of [
+  ["Trust", "Ignore"],
+  ["Ignore", "Trust"],
+  ["Trust", "Trust"],
+] as const) {
+  test(`person panel keeps ${next} after the earlier ${first} save`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await page.goto(
+      `/identity/${encodeURIComponent(fixture().identities.author)}`,
+    );
+    await settledPerson(page);
+    const opener = (mode: string) =>
+      page.getByRole("button", { name: `${mode} their judgments` });
+    const panel = (mode: string) =>
+      page.getByRole("region", { name: new RegExp(`^${mode} `) });
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const original = LocalStore.prototype.updateOverlay;
+      LocalStore.prototype.updateOverlay = async function (
+        ...args: Parameters<typeof original>
+      ) {
+        await new Promise<void>((resolve) =>
+          Object.assign(window, { finishPanelSave: resolve }),
+        );
+        return original.apply(this, args);
+      };
+    });
+    await opener(first).click();
+    await panel(first)
+      .getByRole("button", { name: first, exact: true })
+      .click();
+    await page.waitForFunction(() => "finishPanelSave" in window);
+    if (first === next)
+      await panel(first).getByRole("button", { name: "Cancel" }).click();
+    await opener(next).click();
+    await panel(next)
+      .getByRole("button", { name: /limit by language/ })
+      .click();
+    const word = panel(next).getByLabel("Word ID");
+    await word.fill("cukta");
+    await page.evaluate(() =>
+      (window as unknown as { finishPanelSave: () => void }).finishPanelSave(),
+    );
+    await expect(page.locator(".status")).toContainText(/Saved as a private/);
+    await expect(word).toHaveValue("cukta");
+    await expect(word).toBeFocused();
+    await expect(opener(next)).toHaveAttribute("aria-expanded", "true");
+    await expect(opener(next === "Trust" ? "Ignore" : "Trust")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+}
+
+test("person panel keeps a failed save beside its choices and preserves outside focus", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.goto(
+    `/identity/${encodeURIComponent(fixture().identities.author)}`,
+  );
+  await settledPerson(page);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    LocalStore.prototype.updateOverlay = async function () {
+      await new Promise<void>((resolve) =>
+        Object.assign(window, { finishPanelSave: resolve }),
+      );
+      throw new Error("The private choice could not be saved.");
+    };
+  });
+  const opener = page.getByRole("button", { name: "Trust their judgments" });
+  await opener.click();
+  const panel = page.getByRole("region", { name: /^Trust / });
+  await panel.getByRole("button", { name: "Trust", exact: true }).click();
+  await page.waitForFunction(() => "finishPanelSave" in window);
+  const outside = page.getByRole("button", { name: "Ignore their judgments" });
+  await outside.focus();
+  await page.evaluate(() =>
+    (window as unknown as { finishPanelSave: () => void }).finishPanelSave(),
+  );
+  await expect(panel.getByRole("alert")).toHaveText(
+    "The private choice could not be saved.",
+  );
+  await expect(outside).toBeFocused();
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
+});
+
+test("person panel closes its own save and restores its own opener", async ({ page }) => {
+  await createIdentity(page);
+  await page.goto(`/identity/${encodeURIComponent(fixture().identities.author)}`);
+  await settledPerson(page);
+  const ignore = page.getByRole("button", { name: "Ignore their judgments" });
+  await ignore.click();
+  const panel = page.getByRole("region", { name: /^Ignore / });
+  await panel.getByRole("button", { name: "Ignore", exact: true }).press("Enter");
+  await expect(panel).toHaveCount(0);
+  await expect(ignore).toBeFocused();
+  await expect(ignore).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Trust their judgments" })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("trust focus reaches the heading when a private row is removed", async ({ page }) => {
+  const f = fixture();
+  await createIdentity(page);
+  await saveForeignRule(page, f.identities.rootB, f.identities.curator);
+  await page.goto("/trust");
+  const remove = page.getByRole("button", { name: "Remove", exact: true });
+  await remove.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Trust", exact: true })).toBeFocused();
+});
