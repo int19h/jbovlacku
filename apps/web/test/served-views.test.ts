@@ -371,3 +371,120 @@ test("person and converted definition reads offer the same return action", async
     await expect(page.locator(recovered).first()).toBeVisible();
   }
 });
+
+for (const saved of [false, true])
+  test(`Trust checks the current offer on Back (saved=${saved})`, async ({ page }) => {
+    const f = fixture();
+    await page.goto("/about");
+    const former = await createUnofferedView(page);
+    if (saved) await saveView(page, former, f.identities.rootA);
+    const manifest = await (await page.request.get("/api/v1/manifest")).json();
+    await page.goto("/trust");
+    await page.getByLabel("Signed view event ID").waitFor();
+    await page.evaluate((manifest) => {
+      history.replaceState({
+        ...history.state,
+        jvcPageUpdate: { manifest },
+      }, "");
+    }, { ...manifest, view: former, served_views: [former] });
+    await page.locator('a[href="/about"]').first().click();
+    await page.goBack();
+    const trust = page.locator("main");
+    await expect(trust).toContainText(f.view);
+    if (saved) {
+      await expect(trust).toContainText(former);
+      await expect(trust).toContainText("This server does not offer that view.");
+      await expect(trust.getByRole("button", { name: chooseBack })).toHaveCount(1);
+      await trust.getByRole("button", { name: chooseBack }).click();
+    }
+    await expect(trust).toContainText("Selected by this server.");
+    await expect(trust).not.toContainText(former);
+  });
+
+for (const next of ["return", "leave", "conversion"] as const)
+  test(`a late author refusal stays with its page (${next})`, async ({ page }) => {
+    const f = fixture();
+    await page.goto("/about");
+    const choice = await createUnofferedView(page);
+    await saveView(page, choice, f.identities.rootA);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let authorStarted!: () => void;
+    const started = new Promise<void>((resolve) => { authorStarted = resolve; });
+    const oldAuthor = (url: string) =>
+      url.includes("/api/v1/identities/") &&
+      new URL(url).searchParams.get("view") === choice;
+    await page.route("**/api/v1/identities/**", async (route) => {
+      if (!oldAuthor(route.request().url())) return route.continue();
+      const response = await route.fetch();
+      expect(response.status()).toBe(422);
+      authorStarted();
+      await held;
+      await route.fulfill({ response });
+    });
+    const notice = page.getByRole("region", { name: "View unavailable" });
+    try {
+      await page.goto("/definition/" + f.definitions.cukta1);
+      await started;
+      await expect(notice).toContainText(choice);
+      if (next === "leave") {
+        await page.locator('a[href="/about"]').first().click();
+        await expect(page).toHaveURL(/\/about$/);
+      } else {
+        await notice.getByRole("button", { name: chooseBack }).click();
+        await expect(page.locator("article.definition .score:not(.unavailable)").first()).toBeVisible();
+      }
+      if (next === "conversion") {
+        let finish!: () => void;
+        const conversion = new Promise<void>((resolve) => { finish = resolve; });
+        await page.route("**/api/v1/virtual-definitions/**", async (route) => {
+          await conversion;
+          await route.continue();
+        });
+        try {
+          const requested = page.waitForRequest((r) => r.url().includes("/virtual-definitions/"));
+          await page.getByText("Place conversions", { exact: true }).click();
+          await page.getByRole("link", { name: "se cukta", exact: true }).click();
+          await requested;
+          const late = page.waitForResponse((response) => oldAuthor(response.url()));
+          release();
+          await (await late).finished();
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        } finally {
+          finish();
+        }
+        await expect(page.locator("article.definition .score:not(.unavailable)").first()).toBeVisible();
+      } else {
+        const late = page.waitForResponse((response) => oldAuthor(response.url()));
+        release();
+        await (await late).finished();
+        await page.waitForLoadState("networkidle");
+      }
+      await expect(notice).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
+
+test("the meaning wizard offers a return action for a refused view", async ({ page }) => {
+  await page.goto("/about");
+  const choice = await createUnofferedView(page);
+  await saveView(page, choice, fixture().identities.rootA);
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
+  await page.getByRole("button", { name: "Check this word on the server" }).click();
+  await page.getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByRole("region", { name: "View unavailable" })).toContainText(choice);
+  await expect(page.getByRole("button", { name: "Check the server again" })).toHaveCount(0);
+
+  await page.getByLabel("Meaning", { exact: true }).fill("a small blue bird that sings");
+  await page.getByRole("button", { name: "allow server search", exact: true }).click();
+  const refused = page.waitForResponse((r) => r.url().includes("/api/v1/search") && r.status() === 422);
+  await page.getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true }).click();
+  await (await refused).finished();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("button", { name: "retry server search", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: chooseBack })).toHaveCount(1);
+});

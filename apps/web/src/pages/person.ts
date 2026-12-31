@@ -351,19 +351,19 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal, context.update?.manifest, response.view).catch(() => null);
+  const view = await loadSiteView(context.signal, { snapshot: response.snapshot }, response.view).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
     if (root)
       main.append(
         p(
-          `Root of the site's trust view with allocation ${root.q.numerator}/${root.q.denominator}. This describes the selected view only.`,
+          `Root of the view used on this page with allocation ${root.q.numerator}/${root.q.denominator}.`,
           "meta",
         ),
       );
     if (view.body.account_witnesses.includes(identity))
-      main.append(p("Account witness in the site view.", "meta"));
+      main.append(p("Account witness in this view.", "meta"));
     if (view.body.excluded.some((e) => e.identity === identity))
       main.append(
         p(

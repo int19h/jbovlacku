@@ -242,6 +242,11 @@ export async function objectBytes(
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
 export const serverReadEvents = new EventTarget();
+// Shared reads can finish after the page that started them closes.
+let readPage: AbortSignal | undefined;
+export function setReadPage(signal: AbortSignal) {
+  readPage = signal;
+}
 export interface MissedRead {
   snapshot: string;
   started: number;
@@ -277,6 +282,7 @@ async function readResponse(
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
   const { onRetryAfter, readStarted: _started, readSnapshot: _snapshot, ...fetchOptions } = options;
+  const page = readPage;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -353,7 +359,7 @@ async function readResponse(
       event,
       field,
     );
-    if (error.unofferedView && localPeer(peer) && !signal.aborted)
+    if (error.unofferedView && localPeer(peer) && page && !page.aborted && !signal.aborted)
       serverReadEvents.dispatchEvent(
         new CustomEvent("unoffered-view", { detail: error.unofferedView }),
       );

@@ -1842,7 +1842,9 @@ Ignore blocks the identity and routes through it in the personal view.
 The trust page distinguishes public records, private overrides, and the active public view.
 The site view is the server's selected signed view by default. The reader can choose a signed view by its event ID if the server offers it.
 The Trust page checks the server's list before it saves a choice. Each signed view names its calculation profile, and the page shows that profile and its route rule.
+When browser Back or Forward restores Trust, the page reads the server's current list. An immediate page update uses the list it just read.
 If the server refuses a view from a saved choice or page, the page names that view and offers “Back to the server's view”.
+The refusal belongs to the page that asked for that view. A late answer from a page the reader left cannot open a notice on the next page.
 That action clears the signed view choice and reads the page again. It keeps Mine and the reader's private choices.
 A definition page can still show its signed text while its scores are unavailable.
 A result from a calculation profile this client does not know gives no scores and no order. The word page then shows definitions in event order and says so, with the profile name. Nothing substitutes another profile or a number.

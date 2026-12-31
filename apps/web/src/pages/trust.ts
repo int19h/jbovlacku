@@ -91,7 +91,9 @@ export async function trustPage(
   // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
-  const loadView = () => (view ??= loadSiteView(context.signal, context.update?.manifest));
+  const loadView = () => (view ??= loadSiteView(
+    context.signal, context.restoringHistory ? undefined : context.update?.manifest,
+  ));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =
@@ -509,6 +511,7 @@ async function siteView(
       p(view.error ?? "The site view body is unavailable.", "notice"),
     );
     if (view.id) main.append(p(`View event ${view.id}`, "fingerprint"));
+    if (view.selected) main.append(p(`Server's selected view: ${view.selected}`, "fingerprint"));
     return;
   }
   const body = view.body;

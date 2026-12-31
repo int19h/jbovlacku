@@ -609,7 +609,7 @@ test("person page keeps one view for its trust-view role and activity", async ({
     ).toBeVisible();
     expect(activityViews).toEqual([f.view]);
     await expect(page.locator("main")).not.toContainText(
-      "Root of the site's trust view with allocation 2/3.",
+      "Root of the view used on this page with allocation 2/3.",
     );
 
     // Navigating away and pressing Back loads the person page under the new view.
@@ -621,7 +621,7 @@ test("person page keeps one view for its trust-view role and activity", async ({
       page.getByRole("list", { name: "Recent activity" }),
     ).toBeVisible();
     await expect(page.locator("main")).toContainText(
-      "Root of the site's trust view with allocation 2/3.",
+      "Root of the view used on this page with allocation 2/3.",
     );
     expect(activityViews.slice(beforeBack)).toEqual([rootViewId]);
   } finally {

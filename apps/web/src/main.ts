@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { forgetHere, serverReadEvents, shareKeyChanges, stopPosts } from "./data/api.ts";
+import { forgetHere, serverReadEvents, setReadPage, shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -275,6 +275,7 @@ async function start() {
     controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    setReadPage(signal);
     const { again } = options;
     const update = takePageUpdate(options.restoringHistory);
     if (!again && !update?.depth) shell.resetNoticeSpace();
@@ -466,9 +467,7 @@ async function start() {
         return;
       }
       if (readingPages.has(page)) watchReads(context, shell.notices, () => signer.signing > 0, page !== recentPage);
-      await page(route, page === virtualDefinitionPage
-        ? { ...context, live: () => context.live() && !context.viewRefused?.() }
-        : context, app);
+      await page(route, context, app);
     } catch (error) {
       if (current === revision) {
         main.append(p(describe(error), "notice"));
