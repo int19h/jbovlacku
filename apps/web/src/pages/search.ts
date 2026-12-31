@@ -643,7 +643,7 @@ export async function searchPage(
         group.loaded || group.retry || group.stopped ? groupSummary(group) : statusText,
       );
       group.end.replaceChildren();
-      if (!group.stopped && (group.retry || remaining === null || remaining > 0)) {
+      if (group.retry || (!group.stopped && (remaining === null || remaining > 0))) {
         group.end.append(
           group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
