@@ -19,6 +19,7 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
       delete manifest.packages_available;
     } else {
       manifest.view = declaration === "none" ? sentinel : f.view;
+      manifest.served_views = [manifest.view, f.views.shun];
       manifest.packages_available = false;
       manifest.packages = [];
       manifest.package_versions = [];
