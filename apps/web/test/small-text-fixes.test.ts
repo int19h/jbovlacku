@@ -32,3 +32,48 @@ test('search offers Add it only after every group succeeds', async ({ page }) =>
   await expect(page.getByRole('link', { name: 'Add it' })).toHaveCount(0);
   await expect(page.getByLabel('Include retired results')).toBeVisible();
 });
+
+test('a later page failure keeps the Add it prompt', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String('/src/data/store.ts'));
+    await new LocalStore().setPreferences({ searchMode: 'remote', remoteSearchDisclosed: true });
+  });
+  await page.route('**/api/v1/words/**', route => route.abort());
+  await page.route('**/api/v1/search?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('after')) return route.fulfill({ status: 503, json: { code: 'resource_unavailable', message: 'Busy.', event: null, field: null } });
+    const group = params.get('group');
+    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view: 'jve1:' + 'b'.repeat(64), all_lojban: false, next: group === 'definitions' ? 'next' : null, hits: group === 'definitions' ? [{word:{language:'jbo',spelling:'klama'},word_id:'jvw1:'+'d'.repeat(64),definitions:['jve1:'+'c'.repeat(64)],match:'token',preview:{event:'jve1:'+'c'.repeat(64),word_kind:'gismu',plain_text:'goes',status:'active'}}] : [] } });
+  });
+  await page.goto('/search?q=goes&lang=en');
+  const add = page.getByRole('link', { name: 'Add it' });
+  await expect(add).toBeVisible();
+  await page.getByRole('region', { name: 'Definitions', exact: true }).getByRole('button', { name: 'Show more', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry reading' })).toBeVisible();
+  await expect(add).toBeVisible();
+});
+
+test('a late refused word read removes the Add it prompt', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String('/src/data/store.ts'));
+    await new LocalStore().setPreferences({ searchMode: 'remote', remoteSearchDisclosed: true });
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const view = 'jve1:' + 'b'.repeat(64), event = 'jve1:' + 'c'.repeat(64);
+  await page.route('**/api/v1/words/**', async route => {
+    await held;
+    await route.fulfill({ status: 422, json: { code: 'view_not_offered', message: 'View unavailable.', event: view, field: 'view' } });
+  });
+  await page.route('**/api/v1/search?*', route => {
+    const group = new URL(route.request().url()).searchParams.get('group');
+    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view, all_lojban: false, next: null, hits: group === 'lojban' ? [{word:{language:'jbo',spelling:'klama'},word_id:'jvw1:'+'d'.repeat(64),definitions:[event],match:'headword',preview:{event,word_kind:'gismu',plain_text:'goes',status:'active'}}] : [] } });
+  });
+  await page.goto('/search?q=goes&lang=en');
+  await expect(page.getByRole('link', { name: 'Add it' })).toBeVisible();
+  release();
+  await expect(page.getByRole('region', { name: 'View unavailable' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Add it' })).toHaveCount(0);
+});
