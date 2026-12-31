@@ -1157,6 +1157,7 @@ export function getWord(
     view?: string | null;
     fresh?: boolean;
     spelling?: string;
+    draftSpelling?: string;
     reviewers?: boolean;
     inputs?: boolean;
   } = {},
@@ -1176,6 +1177,8 @@ export function getWord(
   if (options.spelling) query.set("spelling", options.spelling);
   if (options.reviewers) query.set("reviewers", "1");
   if (withInputs) query.set("inputs", "1");
+  const draftSpelling = options.draftSpelling;
+  if (draftSpelling) query.set("spelling", draftSpelling);
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
   if (request.fresh || keyChangePending()) wordCache.delete(key);
   let pending = wordCache.get(key);
@@ -1184,6 +1187,14 @@ export function getWord(
     const started = performance.now();
     pending = (async () => {
       if (request.fresh && !snapshot) await waitForMaterialization(request);
+      if (draftSpelling) {
+        const pin = new URLSearchParams(query);
+        pin.delete("spelling");
+        return api<unknown>(`/words/${encodeURIComponent(id)}${pin.size ? "?" + pin : ""}`, {
+          ...request, method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ spelling: draftSpelling }),
+        }, limit);
+      }
       return api<unknown>(
         `/words/${encodeURIComponent(id)}${query.size ? `?${query}` : ""}`,
         request,

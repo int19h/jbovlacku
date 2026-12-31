@@ -82,6 +82,9 @@ export function conversionSpelling(
       return null;
     const trimmed = trimWord(spelling);
     if (!trimmed) return null;
+    // A single word of plain letters can only start with a conversion rafsi.
+    // Leave punctuation, accents and phrases to the full parser.
+    if (/^[a-z]+$/i.test(trimmed) && !/^(sel|ter|vel|xel)/i.test(trimmed)) return null;
 
     const phraseMatch = /^([^\t\n\r ]+)[\t\n\r ]+([\s\S]+)$/.exec(trimmed);
     if (phraseMatch !== null) {
@@ -203,4 +206,14 @@ export function conversionSpelling(
   } catch {
     return null;
   }
+}
+
+/** Spellings to look up when the conversion names its base without a short rafsi. */
+export function conversionBases(parsed: ConversionSpelling, spelling: string) {
+  const bases = [...parsed.bases];
+  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
+  // words, so the exact rest of a phrase is a candidate too.
+  if (parsed.form === "phrase")
+    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
+  return bases;
 }

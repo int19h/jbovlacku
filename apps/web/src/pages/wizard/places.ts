@@ -518,6 +518,7 @@ export async function placesPage(
     saver.autosave(() => fillDefinition(draft));
   }
   main.append(stepBar(draft, 4));
+  const placeNumber = Number(route.params.get("focus_place"));
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
     saver.autosave(() => delete draft.revisionNotice);
@@ -806,6 +807,8 @@ export async function placesPage(
   const refreshPreview = (saver.touched = () => {
     const { body, problems } = draftToBody(draft);
     preview.replaceChildren();
+    if (draft.parents.length && draft.places.some(place => place.index === placeNumber))
+      preview.append(p("Earlier judgments stay with the conversion you came from.", "meta"));
     if (body)
       preview.append(
         renderRichText(body.text, {
@@ -1001,6 +1004,7 @@ export async function placesPage(
     saver.touch();
     renderPlaces();
   };
+  let placeFocus: HTMLElement | undefined;
   const placeRow = (place: DraftPlace, index: number): HTMLElement => {
     const li = el("li", { class: "place-row" });
     const marker = el("span", {
@@ -1060,6 +1064,13 @@ export async function placesPage(
         saver.touch();
       },
     );
+    if (place.index === placeNumber && draft.parents.length) {
+      placeFocus = description.input;
+      const note = p(`The conversion you chose uses place ${placeNumber} of the original definition.`, "notice");
+      note.id = "conversion-source";
+      description.wrapper.prepend(note);
+      placeFocus.setAttribute("aria-describedby", note.id);
+    }
     description.label.textContent = "Description";
     description.label.append(
       el("span", { class: "sr", text: ` for place ${place.index}` }),
@@ -2221,7 +2232,11 @@ export async function placesPage(
         : [link("Full editor", "/new/editor", { class: "btn btn-quiet" })],
     }),
   );
-  await focusNamedRow(route, context);
+  if (placeFocus) {
+    for (let section = placeFocus.closest("details"); section; section = section.parentElement?.closest("details") ?? null)
+      section.open = true;
+    context.focus(placeFocus);
+  } else await focusNamedRow(route, context);
 }
 
 /** A chip list of glosses. Each gloss keeps its language and sense. */

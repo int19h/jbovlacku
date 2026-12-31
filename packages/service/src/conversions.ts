@@ -11,7 +11,7 @@ import {
   type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
-  conversionSpelling,
+  conversionSpelling, conversionBases as baseSpellings,
   type MorphologyProfile,
 } from "../../morphology/src/index.ts";
 import type { MaterializedPackages } from "./packages.ts";
@@ -83,9 +83,6 @@ function baseCandidates(
   evaluation: Evaluation,
   packages: MaterializedPackages,
 ): { conversion: Conversion; words: Set<string | null> } | null {
-  // A single word of plain letters can only start with a conversion rafsi.
-  // Leave punctuation, accents and phrases to the full parser.
-  if (/^[a-z]+$/i.test(spelling) && !/^(sel|ter|vel|xel)/i.test(spelling)) return null;
   const parsed = conversionSpelling(
     CONVERSION_MORPHOLOGY_PROFILE,
     stripAcuteAccents(spelling),
@@ -103,14 +100,9 @@ function baseCandidates(
           .map(([word]) => word),
       ),
     };
-  const bases = [...parsed.bases];
-  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
-  // words, so the exact rest of a phrase is a candidate too.
-  if (parsed.form === "phrase")
-    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
   return {
     conversion: parsed.conversion,
-    words: new Set(bases.map(lojbanWordId)),
+    words: new Set(baseSpellings(parsed, spelling).map(lojbanWordId)),
   };
 }
 
@@ -293,6 +285,13 @@ export interface UncountedRecords {
   definitions: string[];
   rafsi: string[];
 }
+export function conversionEvents(
+  spelling: string, evaluation: Evaluation, packages: MaterializedPackages,
+) {
+  const { kept: groups } = conversionBases(spelling, evaluation, packages);
+  return new Set(groups.flatMap(([, list]) => list.map(base => base.id)));
+}
+
 export function collectWord(
   id: string,
   spelling: string | null,

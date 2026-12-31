@@ -82,6 +82,16 @@ test("remote search keeps its starting view on Show more, reruns on Back, and up
     const url = `/search?q=${query}&lang=en`;
     const calls: { view: string | null; after: boolean; q: string | null }[] =
       [];
+    const shunHits: { word: { spelling: string }; definitions: string[] }[] = [];
+    await page.route("**/api/v1/search?*", async (route) => {
+      const response = await route.fetch();
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get("view") === shun && params.get("group") === "lojban") {
+        const data = await response.json();
+        shunHits.push(...data.hits);
+      }
+      await route.fulfill({ response });
+    });
     page.on("request", (req) => {
       const parsed = new URL(req.url());
       if (parsed.pathname === "/api/v1/search") {
@@ -135,10 +145,16 @@ test("remote search keeps its starting view on Show more, reruns on Back, and up
     // Switch back to the server's view in another tab before expanding the shun search.
     await setSignedViewInTab(second, page, null);
     await words.getByRole("button", { name: "Show more", exact: true }).click();
-    await expect(words.locator("article")).toHaveCount(22);
+    await expect.poll(() => shunHits.filter((hit) => hit.word.spelling.startsWith(prefix)).length).toBe(22);
+    const expectedWords = [...new Set(shunHits.map((hit) => hit.word.spelling))];
+    await expect(words.locator("article")).toHaveCount(expectedWords.length);
     const shunWords = await words.locator(".hw").allTextContents();
-    expect(new Set(shunWords).size).toBe(22);
-    expect(shunWords).not.toContain("ckusro");
+    expect(new Set(shunWords)).toEqual(new Set(expectedWords));
+    expect(new Set(shunWords.filter((word) => word.startsWith(prefix)))).toEqual(
+      new Set(expandedWords.filter((word) => word.startsWith(prefix))),
+    );
+    for (const hit of shunHits.filter((hit) => hit.word.spelling === "ckusro"))
+      expect(hit.definitions).not.toContain(f.definitions.imported);
     expect(
       await page.evaluate(() => ({
         choice: history.state?.dictionarySearch?.choice,
@@ -626,5 +642,34 @@ test("person page keeps one view for its trust-view role and activity", async ({
     expect(activityViews.slice(beforeBack)).toEqual([rootViewId]);
   } finally {
     await second.close();
+  }
+});
+
+test("a converted hit opens its group on the server and in a saved search", async ({
+  page,
+}) => {
+  for (const local of [false, true]) {
+    if (local) {
+      await page.goto("/preferences");
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      await expect(page.locator("#app > [role=status]")).toHaveText(
+        "The English search package is saved in this browser.",
+      );
+    }
+    const requests: string[] = [];
+    if (local)
+      page.on("request", (r) => {
+        if (/\/api\/v1\/(search|words|events|bodies)/.test(r.url())) requests.push(r.url());
+      });
+    await page.goto("/search?q=se%20cukta&lang=en");
+    const row = page
+      .locator("article.hit")
+      .filter({ hasText: "Made from a definition of cukta" });
+    const head = row.getByRole("link", { name: "se cukta", exact: true });
+    await expect(head).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
+    await expect(row.getByRole("button", { name: /Endorse|Oppose/ })).toHaveCount(0);
+    expect(requests).toEqual([]);
+    await head.click();
+    await expect(page.locator("article.definition").first()).toBeVisible();
   }
 });

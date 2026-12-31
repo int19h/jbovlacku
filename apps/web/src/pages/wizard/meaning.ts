@@ -1,3 +1,4 @@
+import { conversionBases } from "../../../../../packages/morphology/src/index.ts";
 import { CIRCLED, circledPlace } from "../../model/place-glyphs.ts";
 import {
   SEARCH_QUERY_LENGTH_LIMIT,
@@ -45,6 +46,7 @@ import {
   PackageValidationError,
   savedPackage,
 } from "../../data/saved-package.ts";
+import { places, recognized } from "../virtual-definition.ts";
 import { getPreferredView, getWord, loadRecord, remoteDraftSearch } from "../../data/api.ts";
 import { placeholderCount, type Draft } from "../../model/draft.ts";
 import { countNodes, placeMarker } from "../../model/richtext.ts";
@@ -245,6 +247,20 @@ export async function meaningPage(
   let typedRequest = 0;
   const typedKey = () =>
     JSON.stringify([typedWord(draft.spelling), draft.language]);
+  const writeMeaning = async () => {
+    saver.autosave(() => continueWithWord(draft));
+    if (await saver.flush()) navigate("/new/type");
+  };
+  const conversionOffer = (base: string, spelling: string, conversion: keyof typeof places) => {
+    const name = conversion + " " + spelling;
+    return el("div", { class: "actions" },
+      link("Use " + name, routes.virtualDefinition({ base, conversion, rule: "place-conversion-v1" }),
+        { class: "btn" }),
+      link("Edit base places",
+        `/new/editor?revise=${encodeURIComponent(base)}&focus_place=${places[conversion]}`,
+        { class: "btn btn-quiet" }),
+    );
+  };
   const checkTypedWord = async () => {
     const request = ++typedRequest;
     const key = typedKey();
@@ -398,10 +414,7 @@ export async function meaningPage(
           { style: "margin-top:10px" },
           button(
             "Add a definition",
-            async () => {
-              saver.autosave(() => continueWithWord(draft));
-              if (await saver.flush()) navigate("/new/type");
-            },
+            writeMeaning,
             { class: "btn" },
           ),
         ),
@@ -436,7 +449,7 @@ export async function meaningPage(
       } else
         typedStatus.append(
           p(
-            `No definition of this word is in the local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}. Other languages and servers are unknown.`,
+            `No definition written for this word is in the local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}. Other languages and servers are unknown.`,
             "meta",
           ),
         );
@@ -444,7 +457,39 @@ export async function meaningPage(
       typedStatus.append(
         p("No usable local package is available for this language.", "small"),
       );
+    const conversion = recognized(spelling);
+    const candidates = new Map<string, { event: string; base: string; lang: string }>();
+    const choose = (event: string, base: string, lang = language) => {
+      const id = wordId({ language: "jbo", spelling: base });
+      const prior = candidates.get(id);
+      if (!prior || (prior.lang !== language && lang === language))
+        candidates.set(id, { event, base, lang });
+    };
+    const offer = ({ event, base, lang }: { event: string; base: string; lang: string }) => {
+      if (!conversion) return;
+      typedStatus.append(
+        p(`Place ${places[conversion.conversion]} of ${base} gives this form. ${lang === language ? "" : "This definition is in " + languageName(lang) + ". "}Check whether it fits your meaning.`, "small"),
+        conversionOffer(event, base, conversion.conversion),
+        button("Write a different meaning for " + spelling, writeMeaning, { class: "btn btn-quiet" }),
+      );
+    };
     if (typedConsent !== key) {
+      if (conversion) {
+        const view = getPreferredView();
+        if (packageData && (!view || packageData.search_view === view) && !conversion.rafsi) {
+          for (const base of conversionBases(conversion, spelling)) {
+            const key = wordId({ language: "jbo", spelling: base });
+            const rows = packageWordEntries(packageData, language, key);
+            const row = rows.find(entry =>
+              entry.search_status === "active" && entry.conversions?.[conversion.conversion]);
+            if (row) choose(row.event, row.word.spelling);
+          }
+          candidates.forEach(offer);
+          if (!candidates.size) typedStatus.append(p("The local package lists no active conversion for this spelling.", "small"));
+        } else typedStatus.append(p(conversion.rafsi
+          ? "Only the server can check the short rafsi in this spelling."
+          : "A server check can look for this place conversion.", "small"));
+      }
       typedStatus.append(
         button(
           "Check this word on the server",
@@ -475,9 +520,24 @@ export async function meaningPage(
       );
       return;
     }
+    const checking = p("Checking this word on the server…", "small");
+    typedStatus.append(checking);
     try {
-      const result = await getWord(id, { signal: context.signal });
+      const result = await getWord(id, {
+        signal: context.signal, draftSpelling: conversion ? spelling : undefined,
+      });
       if (!valid()) return;
+      if (conversion) {
+        const statuses = new Map(result.virtual_statuses?.map(s => [s.id, s]));
+        for (const v of result.virtuals ?? [])
+          if (v.base_word && statuses.get(v.id)?.eligibility === "eligible")
+            choose(v.descriptor.base, v.base_word.spelling, result.languages[v.descriptor.base]);
+        candidates.forEach(offer);
+        if (!candidates.size)
+          typedStatus.append(p(result.virtual_statuses?.some(s => s.eligibility === "inactive")
+            ? "The server lists a retired base but no active conversion."
+            : "The server found no active conversion in this view.", "small"));
+      }
       if (!result.definitions.length) {
         typedStatus.append(
           p(
@@ -553,6 +613,8 @@ export async function meaningPage(
             { class: "btn btn-quiet" },
           ),
         );
+    } finally {
+      checking.remove();
     }
   };
   // Nearby definitions from the local package. No private text leaves the browser by default.
@@ -577,7 +639,7 @@ export async function meaningPage(
   right.append(
     head,
     p(
-      "If one of these fits, add your definition to it instead of making a new word.",
+      "Check whether an existing word fits your meaning.",
       "meta",
     ),
   );
@@ -644,6 +706,12 @@ export async function meaningPage(
   };
   const buildHitRow = (hit: SearchHit, index: number, lang: string) => {
     const item = actsOn(el("li", { class: "similar-item" }), hit.word_id);
+    if (hit.derived) {
+      const { base, base_word, conversion } = hit.derived;
+      item.append(p("Made from a definition of " + base_word.spelling + ".", "small"),
+        conversionOffer(base, base_word.spelling, conversion));
+      return item;
+    }
     item.append(
       link(hit.word.spelling, routes.word(hit.word.spelling, lang), {
         class: "hw",
@@ -1001,7 +1069,7 @@ export async function meaningPage(
       try {
         const found = await searchPackage(pkg, language, terms, {
           patterns: false,
-          nearby: true,
+          nearby: true, conversions: true, view: getPreferredView(),
           limit: 6,
           signal: context.signal,
         });
@@ -1041,11 +1109,7 @@ export async function meaningPage(
       back: null,
       primary: {
         label: "New word",
-        action: async () => {
-          saver.autosave(() => continueWithWord(draft));
-          if (!(await saver.flush())) return;
-          navigate("/new/type");
-        },
+        action: writeMeaning,
       },
       extra: [
         button(

@@ -15,6 +15,7 @@ export { BuilderError } from "./errors.ts";
 export { builderPresets } from "./presets.ts";
 export { stripAcuteAccents } from "./accents.ts";
 export {
+  conversionBases,
   conversionSpelling,
   type Conversion,
   type ConversionSpelling,
