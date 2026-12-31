@@ -1,3 +1,4 @@
+import { onePress } from "../lib/double-press.ts";
 import type { App } from "../app/context.ts";
 import { expandFocus } from "../app/focus.ts";
 import {
@@ -423,7 +424,7 @@ export async function meaningSearchGroup(
       } catch (error) {
         if (!live()) return;
         saved = null;
-        const recovery = el("div", { class: "stack-s" });
+        const recovery = el("div", { ...onePress, class: "stack-s" });
         if (
           error instanceof RequestError &&
           error.status === 429 &&
@@ -490,7 +491,7 @@ export async function meaningSearchGroup(
             refreshConsentActions();
           }
         },
-        { "aria-label": "Allow meaning search" },
+        { ...onePress, "aria-label": "Allow meaning search" },
       );
       const turnOff = button("Turn off meaning search", async () => {
         if (!live() || savingOff) return;
@@ -508,7 +509,7 @@ export async function meaningSearchGroup(
             expansion.changed();
           } else app.announce(failure);
         }
-      });
+      }, onePress);
       consentActions = { accept, off: turnOff };
       refreshConsentActions();
       notice.append(
@@ -527,13 +528,13 @@ export async function meaningSearchGroup(
               consentActions = undefined;
               setStatus("Meaning search is off for this page.");
               const enable = button("Enable meaning search", () =>
-                consent(true),
+                consent(true), onePress,
               );
               body.replaceChildren(enable);
               enable.focus();
               expansion.changed();
             },
-            { class: "btn btn-quiet" },
+            { ...onePress, class: "btn btn-quiet" },
           ),
         ),
         el(
@@ -563,7 +564,7 @@ export async function meaningSearchGroup(
     };
     if (allowed() && !savingOff && consentVersion === 0) {
       if ((context.restoringHistory || context.readRetryAttempt) && history.state?.dictionaryMeaning === null)
-        body.append(button("Try meaning search again", () => void run(true)));
+        body.append(button("Try meaning search again", () => void run(true), onePress));
       else await run();
     }
     else consent();

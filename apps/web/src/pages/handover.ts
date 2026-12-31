@@ -6,6 +6,7 @@
  * refreshed before signing, and a changed preview needs renewed approval.
  * Retries use the stored events.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -260,7 +261,7 @@ export async function handoverPage(
   step3.append(
     el("h2", { id: "s3", class: "section", text: "3. Approve and sign" }),
   );
-  const approveBox = el("div", { class: "stack" });
+  const approveBox = el("div", { ...onePress, class: "stack" });
   step3.append(approveBox);
   main.append(step3);
   let gathered: Gathered | null = null;
@@ -698,7 +699,7 @@ export async function handoverPage(
         "small",
       ),
     );
-    const form = el("form", { class: "stack", "aria-label": "Recover a lost acceptance" });
+    const form = el("form", { ...onePress, class: "stack", "aria-label": "Recover a lost acceptance" });
     const file = field("Successor backup file", {
       type: "file",
       required: true,

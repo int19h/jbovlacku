@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -336,6 +337,7 @@ test("9.6.5: meaning search at a reached budget limit shows word results and the
       name: "Similar in meaning",
       exact: true,
     });
+    expect(await secondClick(meaning.getByRole("button", { name: "Allow meaning search" }))).toEqual([]);
     await meaning
       .getByRole("button", { name: "Allow meaning search", exact: true })
       .click();
@@ -421,6 +423,7 @@ test("9.6.5: meaning search at a reached budget limit shows word results and the
       name: "Before using AI assistance",
     });
     await expect(consentDialog).toBeVisible();
+    expect(await secondClick(consentDialog.getByRole("button", { name: "Allow these tasks" }))).toEqual([]);
     await consentDialog
       .getByRole("button", { name: "Allow these tasks", exact: true })
       .click();

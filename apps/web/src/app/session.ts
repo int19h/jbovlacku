@@ -3,6 +3,7 @@
  * working key stays in memory and locks after 15 idle minutes unless the
  * session setting applies.
  */
+import { onePress } from "../lib/double-press.ts";
 import { notifyListener } from "../lib/notify.ts";
 import { setPreferredView } from "../data/api.ts";
 import {
@@ -529,6 +530,7 @@ export class Session {
       const origin = document.querySelector("main")?.firstElementChild;
       const originLive = () => !origin || origin.isConnected;
       const dialog = el("dialog", {
+        ...onePress,
         class: "sheet",
         "aria-labelledby": "unlock-title",
       });
@@ -611,6 +613,7 @@ export class Session {
     return new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
+        ...onePress,
         class: "sheet",
         "aria-labelledby": "first-sign-title",
       });

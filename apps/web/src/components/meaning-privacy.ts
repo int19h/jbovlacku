@@ -4,6 +4,7 @@ import { navigate } from "../app/router.ts";
 import type { RenderContext } from "../app/router.ts";
 import { getCapabilities } from "../data/api.ts";
 import { embeddingProfiles } from "../data/semantic-search.ts";
+import { onePress } from "../lib/double-press.ts";
 
 export const meaningSearchDataScope = [
   "search query",
@@ -184,6 +185,7 @@ export function meaningPrivacy(
                 }
               },
               {
+                ...onePress,
                 class: "btn btn-quiet",
                 "aria-label": enabled
                   ? "Turn off meaning search"

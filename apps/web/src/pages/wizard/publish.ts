@@ -1,3 +1,4 @@
+import { onePress } from "../../lib/double-press.ts";
 import { LENSISKU_NOTICE } from "../../../../../packages/core/src/lensisku-rights.ts";
 import {
   importCitation, importRightsMessage, importsWithNotice, isLensiskuNotice,
@@ -768,7 +769,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I publish ${body?.word.spelling ?? "this form"} although the local package shows ${collision} with ${foundRoots.map((c) => c.spelling).join(", ")}.`,
           rootAcknowledged,
@@ -793,7 +794,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I keep ${body?.word.spelling ?? "this form"} although other words claim its component rafsi ${[...new Set(componentConflicts.map((c) => c.rafsi))].join(", ")}.`,
           componentsAcknowledged,
@@ -811,7 +812,7 @@ export async function publishPage(
     panel.append(
       el(
         "div",
-        { class: "notice", style: "margin-top:12px" },
+        { ...onePress, class: "notice", style: "margin-top:12px" },
         checkbox(
           `I keep the ${collisions.length === 1 ? "claim" : "claims"} ${collisions.map((c) => c.rafsi).join(", ")} although other words claim the same rafsi.`,
           acknowledged,
@@ -1017,6 +1018,7 @@ export async function publishPage(
       }
     },
     {
+      ...onePress,
       class: "btn btn-primary",
       style:
         "margin-top:14px;width:100%;--target-min-height:48px;font-size:17px",
