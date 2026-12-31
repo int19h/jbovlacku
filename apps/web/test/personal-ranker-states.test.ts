@@ -1859,7 +1859,7 @@ for (const surface of ["word", "definition", "rafsi", "search"]) {
     const fx = fixture();
     if (surface === "search") {
       const word = await (await page.request.get(
-        `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?inputs=1`,
+        `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?spelling=cukta&inputs=1`,
       )).json();
       await page.route("**/api/v1/search?**", (route) => {
         const lojban = new URL(route.request().url()).searchParams.get("group") === "lojban";
