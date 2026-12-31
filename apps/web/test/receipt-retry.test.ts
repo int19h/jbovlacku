@@ -1194,6 +1194,8 @@ test("both files of the outbox hold a record that another window signed", async 
   );
   await judge(0, "Oppose");
   const other = await context.newPage();
+  // Keep the list stale so a successful export must read the store.
+  await other.addInitScript(() => { Object.defineProperty(window, "BroadcastChannel", { value: undefined }); });
   await other.goto("/outbox");
   const list = other.getByRole("list", { name: "Unfinished records" });
   await expect(list.getByRole("listitem")).toHaveCount(1);
@@ -1203,7 +1205,7 @@ test("both files of the outbox hold a record that another window signed", async 
   const [first, second, third] = (await readOutbox(page))
     .sort((a, b) => a.signedAt - b.signedAt)
     .map(({ transport }) => transport);
-  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
   const lines = async (name?: string) =>
     (await savedFile(other, name)).trimEnd().split("\n").sort();
   expect(await lines()).toEqual([second, third].sort());
@@ -1217,7 +1219,7 @@ test("both files of the outbox hold a record that another window signed", async 
       throw new DOMException("Test outbox read failure.", "UnknownError");
     };
   });
-  expect(await lines()).toEqual([second, third].sort());
+  expect(await lines()).toEqual([second]);
 });
 
 test("a handover whose results cannot be saved yet shows them on every page", async ({
@@ -2056,3 +2058,63 @@ for (const how of ["mouse", finger] as const)
     await expect(retained).toHaveAttribute("open", "");
     await expect(retained.getByRole("listitem")).toHaveCount(2);
   });
+
+test("a list read for another tab keeps the retry saved while it runs", async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto("/about");
+  await page.goto("/outbox");
+  await expect(page.getByText("No unfinished records.")).toBeVisible();
+  await freeze(page);
+  const item = await queueProfile(page);
+  const { posts } = deliveryRequests(page);
+  await page.route("**/api/v1/events", (route) =>
+    posts.length === 1
+      ? route.fulfill({ status: 503, json: { message: "Busy." } })
+      : route.continue(),
+  );
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+    const store = LocalStore.prototype;
+    const engine = DeliveryEngine.prototype;
+    const merge = store.mergeOutbox;
+    const items = engine.items;
+    const tick = engine.tick;
+    let read!: () => void, finish!: () => void;
+    const reading = new Promise<void>((resolve) => { read = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    engine.tick = async function () {
+      await tick.call(this);
+      finish();
+    };
+    store.mergeOutbox = async function (...args: unknown[]) {
+      const result = await merge.apply(this, args);
+      if (result?.peers.self.nextAttempt) {
+        store.mergeOutbox = merge;
+        // Delay the return of the saved 503 until the other tab's read starts.
+        engine.items = async function () {
+          engine.items = items;
+          read();
+          await finished;
+          return items.call(this);
+        };
+        document.body.dataset.saving = "yes";
+        await reading;
+      }
+      return result;
+    };
+  });
+  await wake(page, "online");
+  await expect(page.locator("body")).toHaveAttribute("data-saving", "yes");
+  await other.evaluate(async () => {
+    const { tellOtherTabs } = await import(String("/src/data/api.ts"));
+    tellOtherTabs();
+  });
+  await expect.poll(async () => {
+    await page.clock.runFor(250);
+    return page.getByText(/Next receipt check in/).count();
+  }).toBe(1);
+  const due = (await readOutbox(page))[0].peers.self.nextAttempt!;
+  await page.clock.fastForward(due - await page.evaluate(() => Date.now()) + 1);
+  await expect.poll(() => posts).toEqual([item.transport, item.transport]);
+});

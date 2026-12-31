@@ -143,7 +143,7 @@ function watchTabs({ store, session, delivery, own, shell }: App, currentPage: (
     const changed = (await overlay) !== next;
     await own.checkSaved(changed);
     overlay = Promise.resolve(next);
-    if (await coreReady) await delivery.refreshList(true);
+    if (await coreReady) await delivery.refreshList();
   };
   // One read after a burst. A hint during the read gets one more turn.
   let timer: ReturnType<typeof setTimeout>;
