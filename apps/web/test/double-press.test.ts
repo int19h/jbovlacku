@@ -107,7 +107,7 @@ test.describe("meaning search choice", () => {
       const off = page.getByRole("button", { name: "Turn off meaning search" });
       const on = page.getByRole("button", { name: "Turn on meaning search" });
       const pair = async (first: typeof off, next: typeof on) => {
-        await first.scrollIntoViewIfNeeded();
+        await expect(async () => first.scrollIntoViewIfNeeded()).toPass();
         const box = (await first.boundingBox())!;
         const x = box.x + 18, y = box.y + box.height / 2;
         if (pointer === "mouse") {
