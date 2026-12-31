@@ -292,7 +292,7 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
-  const waiting = el("span", { "aria-live": "polite" });
+  const waiting = el("span");
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
