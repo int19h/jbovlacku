@@ -847,7 +847,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderText = document.createTextNode("");
   if (judgmentsNote) {
     if (judgmentsReason) judgmentsNote.append(text(`${judgmentsReason} `));
-    if (own?.earlier) {
+    if (own) {
       const earlier = document.createTextNode("");
       const describeEarlier = async () => {
         const latest = await app.own.registers();
@@ -856,7 +856,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         const note = latest && !latest.earlier ? ""
           : status?.cause === suspendedLink ? suspendedLink + " "
           : status && !status.cause ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
-        earlier.data = `This order uses the judgments available when this page opened. ${note}`;
+        earlier.data = own.earlier || latest?.earlier
+          ? `This order uses the judgments available when this page opened. ${note}` : "";
       };
       void describeEarlier();
       const stop = app.own.subscribe(describeEarlier);

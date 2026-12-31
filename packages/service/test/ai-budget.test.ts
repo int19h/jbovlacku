@@ -34,11 +34,13 @@ import {
   AssistanceError,
   EMBEDDING_MODEL,
   providerConfig,
+  reportedCost,
   type ProviderConfig,
 } from "../src/inference.ts";
 import { DictionaryService } from "../src/service.ts";
 import { createQwenProfile, profileId } from "../src/semantic/profile.ts";
 import { SemanticIndexer } from "../src/semantic/indexer.ts";
+import { createLifecycleServer } from "../../../apps/server/src/lifecycle.ts";
 import { SqliteAssistanceBudgetStore } from "../../../apps/server/src/assistance.ts";
 import { SqliteVectorStore } from "../../../apps/server/src/semantic.ts";
 import { NodeVectorScanner } from "../../../apps/server/src/semantic-scanner.ts";
@@ -1781,8 +1783,7 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
     'globalThis.fetch = async () => { throw new Error("Provider must not be called at the 30-day limit."); };\n',
   );
 
-  try {
-    const { stdout } = await promisify(execFile)(
+  const runCli = () => promisify(execFile)(
       process.execPath,
       [
         "--import",
@@ -1813,6 +1814,8 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
         timeout: 30000,
       },
     );
+  try {
+    const { stdout } = await runCli();
     const lines = stdout
       .trim()
       .split("\n")
@@ -1825,6 +1828,31 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
       runLine.message,
       /30-day AI spending limit.*JVC_AI_MONTHLY_BUDGET_USD/,
     );
+    const ledgerPath = join(directory, "assistance-spending.sqlite");
+    const reopened = new SqliteAssistanceBudgetStore(ledgerPath);
+    await reopened.save({ version: 3, networkHashKey: "ab".repeat(32), entries: [], days: [] });
+    reopened.close();
+    await writeFile(preloadFile, `
+      globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+        process.once("SIGTERM", () => {
+          console.log(JSON.stringify({ event: "provider_stop", aborted: signal.aborted }));
+          reject(signal.reason ?? new Error("The stop did not abort the request."));
+        });
+        process.kill(process.pid, "SIGTERM");
+      });
+    `);
+    const stopped = (await runCli()).stdout.trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(stopped.find((line) => line.event === "provider_stop"), {
+      event: "provider_stop", aborted: true,
+    });
+    const settled = new SqliteAssistanceBudgetStore(ledgerPath);
+    try {
+      const [charge] = (await settled.load())!.entries;
+      assert.equal(charge.active, false);
+      assert.ok(charge.settledUsd > 0);
+    } finally {
+      settled.close();
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -2185,7 +2213,7 @@ test("9.3: a person at a full server reads that AI help is busy, and only a pers
   assert.equal(stranger.code, "billing_pending");
   assert.equal(
     stranger.message,
-    "AI help is busy for now on this server. Try again by 09:02 UTC or sooner.",
+    "AI help is busy for now on this server. Try again at 09:02 UTC, or sooner.",
   );
   // A second session on the first network has no results of its own.
   const neighbor = await refusal(
@@ -2222,7 +2250,90 @@ test("9.3: the hourly number of tasks of one network names the time and no earli
   assert.equal(refused.headers.get("retry-after"), "3600");
   assert.deepEqual(await refused.json(), {
     code: "billing_network_limit",
-    message: "AI help is not available for you until 10:00 UTC.",
+    message: "AI help is used up for your network until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
+});
+
+test("9.3: session and network hourly task limits keep cause apart from the latest retry time", async (t) => {
+  let clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () =>
+      Response.json(definitionCompletion(0.001))) as typeof fetch,
+  };
+  const network = "198.51.100.1";
+  const app = buildApp(provider, () => clock, {
+    sessionJobs: 1,
+    networkJobs: 2,
+  });
+  const finishIn = async (headers: Record<string, string>) => {
+    const response = (await app.route(
+      "/assist",
+      headers,
+      definitionRequest(),
+      network,
+    ))!;
+    assert.equal(response.status, 202);
+    const id = ((await response.json()) as { job: string }).job;
+    assert.equal((await app.poll(id, headers, network)).state, "completed");
+    await app.route(`/jobs/${id}`, headers, undefined, network, "DELETE");
+  };
+
+  // 1. Session limit alone: same session gets billing_session_limit; another session on the network passes.
+  const first = await app.session(network);
+  await finishIn(first);
+  const sessionOnly = (await app.route(
+    "/assist",
+    first,
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(sessionOnly.status, 429);
+  assert.equal(sessionOnly.headers.get("retry-after"), "3600");
+  assert.deepEqual(await sessionOnly.json(), {
+    code: "billing_session_limit",
+    message: "You used up AI help in this session until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
+
+  // 2. Both limits reached, with the session clearing later than the network: network cause, latest retry time.
+  clock += 15 * 60 * 1000;
+  const second = await app.session(network);
+  await finishIn(second);
+  const both = (await app.route(
+    "/assist",
+    second,
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(both.status, 429);
+  assert.equal(both.headers.get("retry-after"), "3600");
+  assert.deepEqual(await both.json(), {
+    code: "billing_network_limit",
+    message: "AI help is used up for your network until 10:15 UTC.",
+    event: null,
+    field: null,
+  });
+
+  // 3. Network limit alone: fresh session gets billing_network_limit until the network window clears.
+  const networkOnly = (await app.route(
+    "/assist",
+    await app.session(network),
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(networkOnly.status, 429);
+  assert.equal(networkOnly.headers.get("retry-after"), "2700");
+  assert.deepEqual(await networkOnly.json(), {
+    code: "billing_network_limit",
+    message: "AI help is used up for your network until 10:00 UTC.",
     event: null,
     field: null,
   });
@@ -2502,7 +2613,7 @@ for (const { name, spentUsd, pair, starts } of [
   },
 ] as const)
   test(`9.2: the second task of one network leaves room for help with places of another network: ${name}`, async (t) => {
-    const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+    const clock = Date.UTC(2026, 11, 22, 23, 59, 0);
     t.mock.method(Date, "now", () => clock);
     const gate = deferred();
     const provider: ProviderConfig = {
@@ -2569,7 +2680,7 @@ for (const { name, spentUsd, pair, starts } of [
         assert.deepEqual(await second.json(), {
           code: "billing_network_busy",
           message:
-            "Another AI task from your network still runs. Try again after 09:02 UTC.",
+            "Another AI task from your network still runs. Try again on Dec 23 at 00:01 UTC, or sooner.",
           event: null,
           field: null,
         });
@@ -2651,4 +2762,86 @@ test("9.2: the room for another network is exactly the price of ordinary help wi
   } finally {
     gate.resolve();
   }
+});
+
+test("both provider routes count charges paid with an upstream key", async () => {
+  const now = () => Date.UTC(2026, 11, 1);
+  const usage = {
+    cost: 0.01,
+    is_byok: true,
+    cost_details: { upstream_inference_cost: 0.6 },
+  };
+  const provider = {
+    ...providerConfig({ JVC_AI_ENABLED: "enabled" }, async () => "disposable-key")!,
+    fetch: async (url: RequestInfo | URL) =>
+      String(url).endsWith("/embeddings")
+        ? Response.json({ usage }, { status: 500 })
+        : Response.json({ ...definitionCompletion(usage.cost), usage }),
+  };
+  const ledger = new SqliteAssistanceBudgetStore(":memory:");
+  try {
+    const app = buildApp(provider, now, { budgetStore: ledger });
+    await app.runSettled(definitionRequest(), "198.51.100.1");
+    await assert.rejects(
+      app.service.embed([utf8("test")], {
+        kind: "query", network: "198.51.100.1", route: "nebius",
+      }),
+      { code: "embedding_provider" },
+    );
+    await app.service.drainEmbeddingTransports();
+    assert.deepEqual((await ledger.load())!.entries.map((row) => row.settledUsd), [0.61, 0.61]);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an ordered stop settles a sent turn before storage closes", async () => {
+  const now = () => Date.UTC(2026, 11, 1);
+  let sent!: () => void;
+  const started = new Promise<void>((resolve) => { sent = resolve; });
+  let canceled = false;
+  const provider = {
+    ...providerConfig({ JVC_AI_ENABLED: "enabled" }, async () => "disposable-key")!,
+    fetch: async (_url: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init!.signal!;
+        signal.addEventListener("abort", () => {
+          canceled = true;
+          reject(signal.reason);
+        }, { once: true });
+        sent();
+      }),
+  };
+  const ledger = new SqliteAssistanceBudgetStore(":memory:");
+  const app = buildApp(provider, now, { budgetStore: ledger });
+  const host = createLifecycleServer({
+    assetsDir: ".", acceptedHosts: [], clientIpHeader: "x-real-ip",
+    trustedProxies: [], corsOrigins: [], log: () => {},
+    servicePromise: Promise.resolve({
+      fetch: async () => new Response(),
+      service: app.service,
+    }),
+  });
+  try {
+    await host.settled;
+    const response = await app.route("/assist", await app.session(), definitionRequest());
+    assert.equal(response?.status, 202);
+    await started;
+    const reserved = (await ledger.load())!.entries[0].reservedUsd;
+    await host.stopAccepting();
+    assert.equal(canceled, true);
+    const [row] = (await ledger.load())!.entries;
+    assert.equal(row.active, false);
+    assert.equal(row.reservedUsd, 0);
+    assert.ok(row.settledUsd > 0 && row.settledUsd < reserved);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("itemized costs without an upstream key flag count only once", () => {
+  assert.equal(reportedCost({
+    cost: 0.012,
+    cost_details: { upstream_inference_cost: 0.01 },
+  }), 0.012);
 });

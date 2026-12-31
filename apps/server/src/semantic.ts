@@ -25,14 +25,14 @@ export function semanticVectorLimits(
   return limits;
 }
 
-/** A caller timeout cannot close the stores or release the host lock during retained transport work. */
+/** Settle paid work before closing the stores. */
 export async function closeSemanticIndexHost(
-  assistance: Pick<AssistanceService, "drainEmbeddingTransports"> | undefined,
+  assistance: Pick<AssistanceService, "stopAssistance"> | undefined,
   budget: { close(): void } | undefined,
   vectors: { close(): void } | undefined,
   release: () => Promise<void>,
 ): Promise<void> {
-  await assistance?.drainEmbeddingTransports();
+  await assistance?.stopAssistance();
   budget?.close();
   vectors?.close();
   await release();

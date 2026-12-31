@@ -20,7 +20,7 @@ export const LEDGER_FORMAT = "jbovlacku-import-ledger-v4";
 const parse = <T>(text: string): T => JSON.parse(canonicalize(utf8(text))) as T;
 const digest = (value: unknown) => contentHash(utf8(canonical(value)));
 
-export function openExistingLedger(output: string): DatabaseSync | undefined {
+export function openExistingLedger(output: string, readOnly = false): DatabaseSync | undefined {
   const refuse = () =>
     new Error(
       "The import journal uses an unsupported format, so start with a new output directory.",
@@ -29,7 +29,7 @@ export function openExistingLedger(output: string): DatabaseSync | undefined {
   const path = join(output, "journal.sqlite");
   if (!existsSync(path)) return undefined;
 
-  const db = new DatabaseSync(path);
+  const db = new DatabaseSync(path, { readOnly });
   try {
     const table = db.prepare(
       "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name='state' DESC LIMIT 1",

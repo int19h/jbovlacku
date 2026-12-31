@@ -8,6 +8,7 @@ import type { Shell } from "./shell.ts";
 import {
   deriveRegisters,
   loadOwnHistory,
+  unreachable,
   trustRows,
   trustSubjects,
   OwnHistoryInterrupted,
@@ -202,6 +203,7 @@ export class OwnState {
         follow: options.registers && !options.offline ? (key, transfer) => this.follow(key, transfer) : undefined,
         progress: (saved) => { if (visible()) progress(saved); },
       });
+      if (!owner && visible() && (history.earlier || history.pending)) this.invalidate();
       if (history.earlier)
         end = { cause: history.earlier, saved: this.loadStatus?.earlier ? this.loadStatus.saved : undefined, earlier: true };
       else if (history.pending && this.offline())
@@ -209,6 +211,7 @@ export class OwnState {
       else if (options.offline && !history.currentComplete) end = this.loadStatus;
       return history;
     } catch (error) {
+      if (!owner && visible() && !unreachable(error)) this.invalidate();
       end = { saved: this.reads.get(controller)?.saved,
         cause: signal.aborted ? "You left before the read finished."
           : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space." : describe(error) };

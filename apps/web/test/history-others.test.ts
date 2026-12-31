@@ -149,8 +149,8 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
         return route.fulfill({ json: {
           snapshot: url.searchParams.get("snapshot") ?? snapshot, view: url.searchParams.get("view") ?? undefined,
           identity: id, actor: old, profile: { state: "none", claims: [] }, counts: {},
-          suspended: link === "suspended", compromised: false, retired: id !== current.identity,
-          successor: id === current.identity || (id === old && link === "rejected") ? null : id === old && depth === 2 ? middle : current.identity,
+          suspended: link === "suspended", compromised: false, retired: id !== current.identity && link !== "unfinished",
+          successor: id === current.identity || link === "unfinished" || (id === old && link === "rejected") ? null : id === old && depth === 2 ? middle : current.identity,
         } });
       const after = url.searchParams.get("after");
       if (id === old) {
@@ -259,11 +259,28 @@ for (const [depth, retry] of [[1, false], [2, false], [2, true]] as const) {
         await expect(notice).toBeHidden();
         await expect(page.getByText(/This order uses the judgments available/)).toBeVisible();
         await expect(page.getByText(/Earlier choices (are still loading|were not loaded)/)).toHaveCount(0);
-        link = "suspended";
-        await page.reload();
-        await expect(notice).toHaveText(/The server has suspended the link/);
-        await expect(again).toBeHidden();
-        await expect(page.getByText(/This order uses .*suspended the link/)).toBeVisible();
+        const dunda = fixture().definitions.dunda1;
+        for (const state of ["suspended", "unfinished"]) {
+          await followLink(page, "/word/dunda?lang=en");
+          await expect(endorse(dunda)).toHaveAttribute("aria-pressed", "false");
+          link = state;
+          await endorse(dunda).click();
+          const suspended = state === "suspended";
+          await expect(notice).toContainText(suspended ? "suspended the link" : "Finish loading history");
+          await expect(again).toBeVisible({ visible: !suspended });
+          await expect.soft(endorse(dunda)).not.toHaveAttribute("aria-pressed", "false");
+          await expect(page.getByText(suspended ? /This order uses .*suspended the link/ : /Earlier choices were not loaded/)).toBeVisible();
+          await followLink(page, "/word/cukta?lang=en");
+          await settledWord(page);
+          await expect.soft(page.getByText(suspended ? /This order uses .*suspended the link/ : /Earlier choices were not loaded/)).toBeVisible();
+          await expect.soft(page.locator(`article.definition[data-key="${oldTarget}"]`)).toContainText("Your judgment is unknown here");
+          link = "recognized";
+          await followLink(page, "/word/dunda?lang=en");
+          await settledWord(page);
+          await expect.soft(notice).toBeHidden();
+          await expect(endorse(dunda)).toHaveAttribute("aria-pressed", "false");
+        }
+        await followLink(page, "/word/cukta?lang=en");
         link = "rejected";
         await page.reload();
         await settledWord(page);
