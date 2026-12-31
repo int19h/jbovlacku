@@ -1,4 +1,4 @@
-import { watchPresses } from "./redraw.ts";
+import { finishPress } from "./redraw.ts";
 
 /**
  * Gives a double press on a marked control the result of one press. The first
@@ -12,13 +12,11 @@ export const onePress = { [mark]: true };
 
 /** The last pointer click, and whether its gesture began on a marked control. */
 let last: { touch: boolean; time: number; x: number; y: number; marked: boolean } | undefined;
-// Finish the redraw tracker’s press before a canceled click stops propagation.
-watchPresses();
 // Firefox can send a second touch click from a label to its checkbox.
 // A direct tap on the checkbox always has its own pointerdown.
 let forwarded: HTMLElement | null = null;
-document.addEventListener("pointerdown", () => { forwarded = null; }, true);
-document.addEventListener(
+window.addEventListener("pointerdown", () => { forwarded = null; }, true);
+window.addEventListener(
   "click",
   (event) => {
     const { pointerType } = event as Partial<PointerEvent>;
@@ -40,6 +38,7 @@ document.addEventListener(
     if (again) marked ||= !!last?.marked;
     last = { touch, time, x, y, marked };
     if (!again || !marked) return;
+    finishPress();
     event.preventDefault();
     event.stopImmediatePropagation();
   },
