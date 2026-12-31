@@ -948,6 +948,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         await getWord(id, {
           spelling: spellingHint ?? undefined,
           fresh: true,
+          signal: context.signal,
           inputs: personal,
         });
       } catch {}

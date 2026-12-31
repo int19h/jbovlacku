@@ -319,3 +319,35 @@ test("a French conversion stays on its language tab even with an English alterna
   await page.getByText("All definitions").click();
   await expect(page.locator("article .prose")).toContainText("En français.");
 });
+
+test("a language tab gets its own view refusal during a judgment refresh", async ({ page, browserName }) => {
+  const spelling = browserName === "chromium" ? "tercitka" : "selcitka";
+  const plain = new Signatory().define(spelling, "Written here.");
+  await deliver(page, publication(new Signatory()), plain);
+  const view = fixture().views.shun;
+  await signIn(page, new Signatory(), { view });
+  await openInApp(page, `/word/${spelling}?lang=en`);
+  const oppose = page.locator(`article[data-key="${plain.envelope.id}"]`).getByRole("button", { name: "Oppose", exact: true });
+  await expect(oppose).toHaveAttribute("aria-pressed", "false");
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const words = "**/api/v1/words/**";
+  await page.route(words, async route => {
+    await held;
+    await route.fulfill({ status: 422, json: {
+      code: "view_not_offered", field: "view", event: view, message: "This server does not offer that view.",
+    } });
+  });
+  try {
+    await Promise.all([page.waitForRequest(words), oppose.click()]);
+    await page.locator('.tabs a[href$="lang=all"]').click();
+    await expect(page).toHaveURL(/lang=all$/);
+    await expect(page.getByText("Reading definitions…", { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("region", { name: "View unavailable" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Back to the server's view" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /retry|try again/i })).toHaveCount(0);
+});
