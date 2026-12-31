@@ -1347,7 +1347,7 @@ test("a refused view offers no retry for all-failed, single-group, Show more, or
   await expect(defs.locator(".count")).toHaveText("· 20+");
   await expect(defs.locator(".count")).toHaveAttribute("aria-label", "20 or more definition results.");
   await expect(defs.locator(".count")).toBeFocused();
-  await expect(page.locator(".status[role=status]")).toContainText("20 or more definition results.");
+  await expect(page.locator("main .count-line .count")).toContainText("20 or more definition results.");
   await expect(viewNotice).toHaveCount(1);
   await expect(retries).toHaveCount(0);
   await expect(defs.getByRole("button", { name: "Show more" })).toHaveCount(0);
