@@ -5,6 +5,7 @@ import {
   createIdentity,
   fixture,
   PASSPHRASE,
+  openTrust,
   openWord,
   acceptFirstSignature,
   transferFixture,
@@ -186,7 +187,7 @@ test("an ordinary signature keeps the personal scores on the open word page", as
   page,
 }) => {
   await createIdentity(page);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
     .check();

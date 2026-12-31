@@ -8,12 +8,11 @@ import {
   finger,
   fixture,
   hold,
+  openTrust,
   openWord,
   PASSPHRASE,
   press,
   presses,
-  settledPerson,
-  settledWord,
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
@@ -65,30 +64,6 @@ const lastAction = async (page: Page) =>
 const savedHere = /signed and saved here|Signed and saved here/;
 const unknown = "Your judgment is unknown here";
 const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
-const openTrust = async (page: Page) => {
-  const path = new URL(page.url()).pathname;
-  if (path === "/about")
-    await expect(
-      page.getByRole("heading", { name: "Source and notices", exact: true }),
-    ).toBeVisible();
-  else if (path.startsWith("/word/")) await settledWord(page);
-  else if (
-    path.startsWith("/identity/") &&
-    path !== "/identity/transfer" &&
-    path !== "/identity/compromise"
-  )
-    await settledPerson(page);
-  else if (path === "/identity")
-    await expect(
-      page
-        .getByText("This site supplies the code", { exact: false })
-        .or(page.getByRole("form", { name: "Create a key" })),
-    ).toBeVisible();
-  await page.getByRole("link", { name: /^Trust:/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "Site view", exact: true }),
-  ).toBeVisible();
-};
 /** The row that links to a key on the Trust page. */
 const trustRow = (page: Page, key: string) =>
   page
