@@ -160,8 +160,9 @@ export async function settledPerson(page: Page) {
 export async function openWord(page: Page, spelling: string) {
   await page.getByLabel("Search words and meanings").fill(spelling);
   await page.getByLabel("Search words and meanings").press("Enter");
-  await page
-    .getByRole("region", { name: "Search results" })
+  const results = page.getByRole("region", { name: "Search results" });
+  await expect(results).toHaveAttribute("aria-busy", "false");
+  await results
     .getByRole("link", { name: spelling, exact: true })
     .first()
     .click();

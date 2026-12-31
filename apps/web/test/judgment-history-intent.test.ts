@@ -13,6 +13,7 @@ import {
   press,
   presses,
   settledPerson,
+  settledWord,
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
@@ -65,8 +66,24 @@ const savedHere = /signed and saved here|Signed and saved here/;
 const unknown = "Your judgment is unknown here";
 const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
 const openTrust = async (page: Page) => {
-  if (await page.locator('ol[aria-label="Recent activity"]').count())
+  const path = new URL(page.url()).pathname;
+  if (path === "/about")
+    await expect(
+      page.getByRole("heading", { name: "Source and notices", exact: true }),
+    ).toBeVisible();
+  else if (path.startsWith("/word/")) await settledWord(page);
+  else if (
+    path.startsWith("/identity/") &&
+    path !== "/identity/transfer" &&
+    path !== "/identity/compromise"
+  )
     await settledPerson(page);
+  else if (path === "/identity")
+    await expect(
+      page
+        .getByText("This site supplies the code", { exact: false })
+        .or(page.getByRole("form", { name: "Create a key" })),
+    ).toBeVisible();
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await expect(
     page.getByRole("heading", { name: "Site view", exact: true }),
@@ -691,7 +708,7 @@ test("an accepted handover carries public trust and Undo clears its inherited he
   await createIdentity(page);
   await publicTrust(page, subject);
   const accept = await handover(page, signed);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeVisible();
   await undo.click();

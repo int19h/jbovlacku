@@ -403,6 +403,9 @@ test("retire and Refresh status read the current dictionary after an update", as
     { times: 1 },
   );
   await choose(page, first, "Retire");
+  await expect(own(first)).toContainText(
+    "Could not update the status. Try again.",
+  );
   const refresh = cardAction(first, "Refresh status");
   await expect(refresh).toBeVisible();
   await refresh.click();
