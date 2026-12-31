@@ -410,3 +410,23 @@ for (const cause of ["theft", "second transfer"])
       await check(true, null, cause === "theft");
       await service.prepareEvaluationShutdown();
     }));
+
+test("a theft notice is visible while a missing parent keeps the old key suspended", () =>
+  withService(async (open, send) => {
+    const service = open();
+    const [old, next] = [key(24), key(25)];
+    const transfer = old.sign({ kind: "identity.transfer", successor: next.identity });
+    const accept = next.sign({ kind: "identity.accept", transfer: transfer.envelope.id });
+    const notice = old.notice();
+    const thief = key(24);
+    thief.define("missing parent");
+    await send(service, transfer, accept, thief.define("child"));
+    for (const compromised of [false, true]) {
+      if (compromised) await send(service, notice);
+      const state = await read(service, `/identities/${old.identity}`);
+      assert.equal(state.successor, compromised ? null : next.identity);
+      assert.equal(state.suspended, true);
+      assert.equal(state.compromised, compromised);
+    }
+    await service.prepareEvaluationShutdown();
+  }));

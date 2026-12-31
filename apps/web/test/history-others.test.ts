@@ -896,7 +896,7 @@ for (const end of ["finished", "failed"]) {
   });
 }
 
-for (const rejection of ["theft", "second transfer", "different successor"])
+for (const rejection of ["theft", "theft during suspension", "second transfer", "different successor"])
 test(`a recovered key drops inherited choices after ${rejection}`, async ({ page }) => {
   const { identity } = await createIdentity(page);
   const results = await page.evaluate(async ({ identity, passphrase, snapshot, rejection, other }) => {
@@ -931,8 +931,8 @@ test(`a recovered key drops inherited choices after ${rejection}`, async ({ page
       }
       return Response.json({ snapshot, view, identity, actor: identity,
         successor: mode === "recognized" ? backup.identity : ["other transfer only", "different successor"].includes(mode) ? other : null,
-        retired: !["pending", "accept only"].includes(mode), compromised: mode === "theft",
-        suspended: mode === "suspended", profile: { state: "none", claims: [] }, counts: {} });
+        retired: !["pending", "accept only"].includes(mode), compromised: mode.startsWith("theft"),
+        suspended: mode === "suspended" || mode === "theft during suspension", profile: { state: "none", claims: [] }, counts: {} });
     };
     const answers: (boolean | string)[] = [];
     const attempts = ["offline", "503", "pending", "accept only", "other transfer only", "suspended", "recognized", rejection, rejection, "undo"];
