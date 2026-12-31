@@ -55,6 +55,7 @@ test('a later page failure keeps the Add it prompt', async ({ page }) => {
 });
 
 test('a late refused word read removes the Add it prompt', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
   await page.goto('/');
   await page.evaluate(async () => {
     const { LocalStore } = await import(String('/src/data/store.ts'));
@@ -69,13 +70,17 @@ test('a late refused word read removes the Add it prompt', async ({ page }) => {
   });
   await page.route('**/api/v1/search?*', route => {
     const group = new URL(route.request().url()).searchParams.get('group');
-    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view, all_lojban: false, next: null, hits: group === 'lojban' ? [{word:{language:'jbo',spelling:'klama'},word_id:'jvw1:'+'d'.repeat(64),definitions:[event],match:'headword',preview:{event,word_kind:'gismu',plain_text:'goes',status:'active'}}] : [] } });
+    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view, all_lojban: false, next: null, hits: group === 'lojban' ? Array.from({ length: 16 }, (_, i) => ({word:{language:'jbo',spelling:`klama${i}`},word_id:'jvw1:'+i.toString(16).padStart(64,'0'),definitions:[event],match:'headword',preview:{event,word_kind:'gismu',plain_text:'goes',status:'active'}})) : [] } });
   });
   await page.goto('/search?q=goes&lang=en');
   await expect(page.getByRole('link', { name: 'Add it' })).toBeVisible();
+  await page.getByRole('link', { name: 'Add it' }).scrollIntoViewIfNeeded();
   await page.getByRole('link', { name: 'Add it' }).focus();
+  const scroll = await page.evaluate(() => scrollY);
+  expect(scroll).toBeGreaterThan(0);
   release();
   await expect(page.getByRole('region', { name: 'View unavailable' })).toBeVisible();
   await expect(page.locator('main h1')).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(scroll);
   await expect(page.getByRole('link', { name: 'Add it' })).toHaveCount(0);
 });

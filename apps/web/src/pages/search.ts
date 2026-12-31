@@ -438,7 +438,7 @@ export async function searchPage(
   const missingText = p("Missing a word for this?");
   const missingLink = link("Add it", `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`, { class: "btn" });
   const hideMissing = (hidden: boolean) => {
-    if (hidden && document.activeElement === missingLink) main.querySelector<HTMLElement>("h1")?.focus();
+    if (hidden && document.activeElement === missingLink) main.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
     missingText.hidden = missingLink.hidden = hidden;
   };
   const updateMissing = () => {
