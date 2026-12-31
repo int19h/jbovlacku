@@ -411,6 +411,9 @@ for (const next of ["return", "leave", "conversion"] as const)
     const held = new Promise<void>((resolve) => { release = resolve; });
     let authorStarted!: () => void;
     const started = new Promise<void>((resolve) => { authorStarted = resolve; });
+    // Navigation can abort the browser request before the held reply arrives.
+    let replied!: () => void;
+    const reply = new Promise<void>((resolve) => { replied = resolve; });
     const oldAuthor = (url: string) =>
       url.includes("/api/v1/identities/") &&
       new URL(url).searchParams.get("view") === choice;
@@ -421,6 +424,7 @@ for (const next of ["return", "leave", "conversion"] as const)
       authorStarted();
       await held;
       await route.fulfill({ response });
+      replied();
     });
     const notice = page.getByRole("region", { name: "View unavailable" });
     try {
@@ -446,18 +450,16 @@ for (const next of ["return", "leave", "conversion"] as const)
           await page.getByText("Place conversions", { exact: true }).click();
           await page.getByRole("link", { name: "se cukta", exact: true }).click();
           await requested;
-          const late = page.waitForResponse((response) => oldAuthor(response.url()));
           release();
-          await (await late).finished();
+          await reply;
           await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         } finally {
           finish();
         }
         await expect(page.locator("article.definition .score:not(.unavailable)").first()).toBeVisible();
       } else {
-        const late = page.waitForResponse((response) => oldAuthor(response.url()));
         release();
-        await (await late).finished();
+        await reply;
         await page.waitForLoadState("networkidle");
       }
       await expect(notice).toHaveCount(0);
