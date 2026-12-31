@@ -407,8 +407,13 @@ export async function personPage(
         mode,
         watchChanges: (hasChanges) => { page.hasUnsavedChanges = hasChanges; },
         onDone: () => {
-          slot.replaceChildren();
-          trustButton.focus();
+          if (!context.live()) return;
+          redraw(slot, [], () => {
+            trustButton.setAttribute("aria-expanded", "false");
+            ignoreButton.setAttribute("aria-expanded", "false");
+            page.hasUnsavedChanges = undefined;
+          }, () => context.live() && panel.parentElement === slot,
+          mode === "trust" ? trustButton : ignoreButton);
           void drawChoices();
         },
       });

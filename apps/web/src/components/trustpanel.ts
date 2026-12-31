@@ -267,6 +267,20 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     hint: "Enter a Lojban spelling or a jvw1: word ID.",
   });
   scopeForm.append(kind.wrapper, language.wrapper, word.wrapper);
+  const scopeDescription = text("");
+  const scopeToggle = button(
+    "",
+    () => {
+      scopeForm.hidden = !scopeForm.hidden;
+      updateScope();
+    },
+    { class: "btn btn-quiet", style: "padding:0 6px" },
+  );
+  scopeLine.append(scopeDescription, scopeToggle);
+  const setChoicesDisabled = (disabled: boolean) => {
+    for (const control of [visibility, scopeToggle, kind.input, language.input, word.input])
+      control.disabled = disabled;
+  };
   const updateScope = () => {
     scope = {
       kind: kind.input.value as TrustScope["kind"],
@@ -274,41 +288,40 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
       language:
         kind.input.value === "rafsi" ? "*" : language.input.value.trim() || "*",
     };
-    scopeLine.replaceChildren(text(`For ${describeScope(scope)} · `));
-    scopeLine.append(
-      button(
-        scopeForm.hidden
-          ? "limit by language, word, or rafsi"
-          : "hide scope fields",
-        () => {
-          scopeForm.hidden = !scopeForm.hidden;
-          updateScope();
-        },
-        { class: "btn btn-quiet", style: "padding:0 6px" },
-      ),
-    );
+    scopeDescription.textContent = `For ${describeScope(scope)} · `;
+    scopeToggle.textContent = scopeForm.hidden
+      ? "limit by language, word, or rafsi"
+      : "hide scope fields";
   };
   for (const input of [kind.input, language.input, word.input])
     input.addEventListener("input", updateScope);
   updateScope();
   panel.append(scopeLine, scopeForm);
   const actions = el("div", { ...onePress, class: "actions", style: "margin-top:14px" });
+  const failure = el("p", { class: "notice", role: "alert", hidden: true });
+  const reportFailure = (message: string) => {
+    if (!panel.isConnected) return app.announce(message);
+    failure.hidden = false;
+    failure.textContent = message;
+  };
   const go = button(
     mode === "trust" ? "Trust" : "Ignore",
     async () => {
-      go.disabled = true;
+      if (go.hasAttribute("aria-disabled")) return;
+      go.setAttribute("aria-disabled", "true");
+      setChoicesDisabled(true);
+      failure.hidden = true;
       try {
-        scope = checkedScope(scope);
+        const requestedScope = checkedScope(scope);
         if (chosen === "private") {
           if (!app.session.identity) await app.session.refreshKey();
           if (mode === "trust" && !app.session.identity) {
-            app.announce(
+            reportFailure(
               "Create or restore a key on Your key before saving private trust.",
             );
             return;
           }
           const issuer = app.session.identity;
-          const requestedScope = { ...scope };
           await app.store.updateOverlay((overlay) => {
             if (mode === "trust") {
               overlay.trust = overlay.trust.filter(
@@ -359,10 +372,11 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
           error: describe(error),
         }));
         if (
+          !panel.isConnected ||
           !(await confirmPublicTrust(
             app,
             subject,
-            scope,
+            requestedScope,
             value,
             previewProfile(site),
           ))
@@ -377,18 +391,20 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
             if (!(await app.session.firstSignatureDisclosure())) return;
             const result = await app.signer.publish([
               {
-                action: { kind: "trust.set", subject, scope, value },
+                action: { kind: "trust.set", subject, scope: requestedScope, value },
                 body: null,
               },
             ]);
             app.announce(publicTrustOutcome(result));
             options.onDone();
           },
+          { refused: reportFailure },
         );
       } catch (error) {
-        app.announce(describe(error));
+        reportFailure(describe(error));
       } finally {
-        go.disabled = false;
+        setChoicesDisabled(false);
+        go.removeAttribute("aria-disabled");
       }
     },
     { class: "btn btn-primary" },
@@ -397,7 +413,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     go,
     button("Cancel", () => options.onDone(), { class: "btn btn-quiet" }),
   );
-  panel.append(actions);
+  panel.append(failure, actions);
   options.watchChanges?.(() => panel.isConnected && (
     chosen !== "private" || kind.input.value !== "*" ||
     language.input.value !== "" || word.input.value !== ""

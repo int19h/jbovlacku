@@ -2582,3 +2582,19 @@ test("an open score redraw moves focus from a removed Trust link to the summary 
   await expect(summary).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
 });
+
+test("judgment focus returns to Score details when a clear removes its button", async ({ page }) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await endorse.click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  const summary = entry.locator(".judgment-details summary");
+  await summary.click();
+  const clear = entry.getByRole("button", { name: "Clear my judgment" });
+  await clear.press("Enter");
+  await expect(clear).toHaveCount(0);
+  await expect(summary).toBeFocused();
+});
