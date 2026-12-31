@@ -657,3 +657,67 @@ test("canceling unlock returns focus to the Trust page Undo", async ({
   await expect(undo).toBeInViewport();
   await expect(undo).toBeEnabled();
 });
+
+test("person panel holds its choices until a save fails", async ({ page }) => {
+  await page.goto(
+    `/identity/${encodeURIComponent(fixture().identities.author)}`,
+  );
+  await settledPerson(page);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    LocalStore.prototype.updateOverlay = async function () {
+      await new Promise<void>((resolve) =>
+        Object.assign(window, { finishPanelSave: resolve }),
+      );
+      throw new Error("The private choice could not be saved.");
+    };
+  });
+  await page.getByRole("button", { name: "Ignore their judgments" }).click();
+  const panel = page.getByRole("region", { name: /^Ignore / });
+  await panel.getByRole("button", { name: /limit by language/ }).click();
+  const word = panel.getByLabel("Word ID");
+  await word.fill("cukta");
+  await panel.getByRole("button", { name: "Ignore", exact: true }).press("Enter");
+  await page.waitForFunction(() => "finishPanelSave" in window);
+  await word.press("a");
+  await expect.soft(word).toHaveValue("cukta", { timeout: 1000 });
+  for (const choice of [
+    word,
+    panel.getByLabel("Definition language"),
+    panel.getByLabel("Kind", { exact: true }),
+    panel.getByRole("radio", { name: /Publicly/ }),
+    panel.getByRole("radio", { name: /Just for me/ }),
+  ]) {
+    await expect.soft(choice).toBeDisabled({ timeout: 1000 });
+  }
+  await expect(panel.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Trust their judgments" })).toBeEnabled();
+  await page.evaluate(() =>
+    (window as unknown as { finishPanelSave: () => void }).finishPanelSave(),
+  );
+  await expect(panel.getByRole("alert")).toHaveText(
+    "The private choice could not be saved.",
+  );
+  await word.fill("klama");
+  await expect(word).toHaveValue("klama");
+  await panel.getByRole("radio", { name: /Publicly/ }).check();
+});
+
+test("person panel scope button keeps focus while opening and closing", async ({
+  page,
+}) => {
+  await page.goto(
+    `/identity/${encodeURIComponent(fixture().identities.author)}`,
+  );
+  await settledPerson(page);
+  await page.getByRole("button", { name: "Ignore their judgments" }).click();
+  const panel = page.getByRole("region", { name: /^Ignore / });
+  const show = panel.getByRole("button", { name: /limit by language/ });
+  const hide = panel.getByRole("button", { name: "hide scope fields" });
+  await show.press("Enter");
+  await expect(panel.getByLabel("Word ID")).toBeVisible();
+  await expect.soft(hide).toBeFocused({ timeout: 1000 });
+  await hide.press("Enter");
+  await expect(panel.getByLabel("Word ID")).toBeHidden();
+  await expect(show).toBeFocused({ timeout: 1000 });
+});

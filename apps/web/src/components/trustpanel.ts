@@ -267,6 +267,20 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     hint: "Enter a Lojban spelling or a jvw1: word ID.",
   });
   scopeForm.append(kind.wrapper, language.wrapper, word.wrapper);
+  const scopeDescription = text("");
+  const scopeToggle = button(
+    "",
+    () => {
+      scopeForm.hidden = !scopeForm.hidden;
+      updateScope();
+    },
+    { class: "btn btn-quiet", style: "padding:0 6px" },
+  );
+  scopeLine.append(scopeDescription, scopeToggle);
+  const setChoicesDisabled = (disabled: boolean) => {
+    for (const control of [visibility, scopeToggle, kind.input, language.input, word.input])
+      control.disabled = disabled;
+  };
   const updateScope = () => {
     scope = {
       kind: kind.input.value as TrustScope["kind"],
@@ -274,19 +288,10 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
       language:
         kind.input.value === "rafsi" ? "*" : language.input.value.trim() || "*",
     };
-    scopeLine.replaceChildren(text(`For ${describeScope(scope)} · `));
-    scopeLine.append(
-      button(
-        scopeForm.hidden
-          ? "limit by language, word, or rafsi"
-          : "hide scope fields",
-        () => {
-          scopeForm.hidden = !scopeForm.hidden;
-          updateScope();
-        },
-        { class: "btn btn-quiet", style: "padding:0 6px" },
-      ),
-    );
+    scopeDescription.textContent = `For ${describeScope(scope)} · `;
+    scopeToggle.textContent = scopeForm.hidden
+      ? "limit by language, word, or rafsi"
+      : "hide scope fields";
   };
   for (const input of [kind.input, language.input, word.input])
     input.addEventListener("input", updateScope);
@@ -299,13 +304,12 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     failure.hidden = false;
     failure.textContent = message;
   };
-  let saving = false;
   const go = button(
     mode === "trust" ? "Trust" : "Ignore",
     async () => {
-      if (saving) return;
-      saving = true;
+      if (go.hasAttribute("aria-disabled")) return;
       go.setAttribute("aria-disabled", "true");
+      setChoicesDisabled(true);
       failure.hidden = true;
       try {
         const requestedScope = checkedScope(scope);
@@ -399,7 +403,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
       } catch (error) {
         reportFailure(describe(error));
       } finally {
-        saving = false;
+        setChoicesDisabled(false);
         go.removeAttribute("aria-disabled");
       }
     },
