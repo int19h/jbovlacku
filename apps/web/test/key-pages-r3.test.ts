@@ -93,7 +93,7 @@ test("a redraw lands on the first enabled control", async ({ page }) => {
   await page.goto(
     `/identity/compromise?key=${encodeURIComponent(identity.identity)}`,
   );
-  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  const retry = page.locator("main").getByRole("button", { name: "Retry", exact: true });
   await retry.focus();
   await page.unroute("**/api/v1/identity-heads/**");
   await retry.press("Enter");

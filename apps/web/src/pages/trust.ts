@@ -19,7 +19,7 @@ import {
 } from "../components/saved-name.ts";
 import { scopeKey, undoTrust, type TrustRow } from "../data/history.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
-import { actsOn, redraw } from "../lib/redraw.ts";
+import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { describeScope } from "../components/trustpanel.ts";
 import { scopeError } from "../data/scope.ts";
@@ -126,6 +126,7 @@ export async function trustPage(
     redraw(rules, nodes);
   };
   const readAgain = () => {
+    if (shown && shown.history.identity !== app.session.identity) clear(rules);
     read = app.own.trust({ ask: true });
     void draw();
   };

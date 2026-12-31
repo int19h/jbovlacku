@@ -1,5 +1,5 @@
 import { statusFixture, statusFixtures } from "./status-fixture.ts";
-import { test, expect, type Page, type Route } from "@playwright/test";
+import { test, expect, type Page, type Request, type Route } from "@playwright/test";
 import { openInApp } from "./retire-rig.ts";
 import {
   acceptFirstSignature,
@@ -2234,6 +2234,9 @@ async function holdJudgmentHistory(
   const signed: { id: string; value: string; previous: string[] }[] = [];
   let reads = 0;
   let captured = false;
+  let request: Request | undefined;
+  let canceled = false;
+  page.on("requestfailed", (failed) => { if (failed === request) canceled = true; });
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/v1/events", (route) => {
@@ -2253,6 +2256,7 @@ async function holdJudgmentHistory(
   });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
     if (++reads !== held) return route.continue();
+    request = route.request();
     const response = await route.fetch();
     captured = true;
     await waiting;
@@ -2261,6 +2265,7 @@ async function holdJudgmentHistory(
   return {
     signed,
     waitForCapture: () => expect.poll(() => captured).toBe(true),
+    waitForCancel: () => expect.poll(() => canceled).toBe(true),
     release,
   };
 }
@@ -2359,13 +2364,8 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
     await expect(
       entry.getByRole("button", { name: "Clear my judgment" }),
     ).toBeEnabled();
-    const oldResponse = page.waitForResponse((response) =>
-      response.url().includes("/api/v1/identity-heads/"),
-    );
     history.release();
-    await oldResponse;
-    // Give the returned read time to derive and paint its register.
-    await page.waitForTimeout(500);
+    await history.waitForCancel();
     await expect(oppose).toHaveAttribute("aria-pressed", "true");
     await expect(endorse).toHaveAttribute("aria-pressed", "false");
     await expect(
@@ -2421,13 +2421,8 @@ test("delayed judgment history in newly opened Score details follows later own h
     );
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await expect(clear).toBeEnabled();
-    const oldResponse = page.waitForResponse((response) =>
-      response.url().includes("/api/v1/identity-heads/"),
-    );
     history.release();
-    await oldResponse;
-    // Give the returned read time to derive and paint its register.
-    await page.waitForTimeout(500);
+    await history.waitForCancel();
     await expect(clear).toBeEnabled();
   } finally {
     history.release();
@@ -2455,8 +2450,8 @@ test("an incomplete local judgment history refuses to sign", async ({
   const target = fixture().definitions.cukta1;
   const history = await holdJudgmentHistory(page, target);
   await block(page, target).getByRole("button", { name: "Endorse" }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Your judgment is unknown here. Nothing was signed.",
+  await expect(page.getByRole("status")).toContainText(
+    "Finish loading your signing history before signing.",
   );
   expect(history.signed).toHaveLength(0);
   expect(
