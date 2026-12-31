@@ -2318,3 +2318,45 @@ test("a late lookup stays with its read when another tab clears the judgment", a
     return [after.judgments.get(id).value, before.judgments.get(id).value];
   }, target)).toEqual(["clear", "bless"]);
 });
+
+test("a slow judgment refresh explains the wait and keeps focus", async ({ page }) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  const arrow = endorse(entry);
+  let reads = 0, release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await held;
+    await route.continue();
+  });
+  try {
+    await arrow.click();
+    await acceptFirstSignature(page, "Sign endorsement");
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(entry.locator('.score')).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(entry.getByText("Updating your judgment…")).toHaveCount(0);
+  await expect(arrow).toBeEnabled();
+});
+
+test("a quick judgment refresh never shows a wait message", async ({ page }) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  await page.evaluate(() => {
+    (window as any).sawJudgmentWait = false;
+    new MutationObserver(() => {
+      if (document.body.textContent?.includes("Updating your judgment…"))
+        (window as any).sawJudgmentWait = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await endorse(entry).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(endorse(entry)).toBeEnabled();
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => (window as any).sawJudgmentWait)).toBe(false);
+});

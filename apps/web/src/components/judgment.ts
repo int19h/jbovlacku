@@ -94,6 +94,7 @@ async function ownValue(
  * is the control that started the action or a later one for the same
  * target.
  */
+const announcedWaits = new WeakMap<OwnChange, Set<string>>();
 const busy = new Set<string>();
 const busyListeners = new Set<() => void>();
 function setBusy(target: string, value: boolean) {
@@ -292,9 +293,11 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
+  const waiting = el("span");
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
-    el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote),
+    el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote, waiting),
   );
   let displayed: RegisterState<JudgmentValue> = unknownRegister;
   let label = "";
@@ -332,10 +335,18 @@ export function judgmentControl(
   };
   let reads = 0;
   let released = false;
-  const applyOwn = async ({ judged }: OwnChange = {}) => {
+  const applyOwn = async (change: OwnChange = {}) => {
+    const { judged } = change;
     const read = ++reads;
     if (judged?.has(target.id)) {
       outdated = true;
+      clearTimeout(waitTimer);
+      redraw(ownNote, []);
+      waitTimer = setTimeout(() => {
+        waiting.textContent = "Updating your judgment…";
+        const announced = announcedWaits.get(change) ?? new Set<string>();
+        if (!announced.has(target.id)) { announced.add(target.id); announcedWaits.set(change, announced); app.announce("Updating your judgment…"); }
+      }, 1000);
       syncDisabled();
     }
     const identity = app.session.identity;
@@ -353,6 +364,8 @@ export function judgmentControl(
       if (current()) redraw(ownNote, [text(describe(error))]);
     }
     if (current()) {
+      clearTimeout(waitTimer);
+      waiting.textContent = "";
       outdated = false;
       syncDisabled();
     }
@@ -364,6 +377,7 @@ export function judgmentControl(
     wrapper,
     () => {
       released = true;
+      clearTimeout(waitTimer);
       unsubscribe();
       unfollow();
       busyListeners.delete(syncDisabled);
