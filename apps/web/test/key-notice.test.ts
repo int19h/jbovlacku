@@ -347,7 +347,7 @@ test("a notice list keeps the brodu branch and excludes the sibling", async ({
         ),
       );
       const sibling = await definition("ckusro", "a sibling branch", [brodu], []);
-      await store.recordBranch(identity, [sibling.envelope as never]);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(store, identity, [sibling.envelope as never]);
       return { brodu, revision, retire, restore, ckusro: sibling.envelope.id, meaning };
     },
     { corePath, passphrase: PASSPHRASE },

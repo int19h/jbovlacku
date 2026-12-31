@@ -86,7 +86,7 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
     });
     const app = {
       session: { storageAvailable: true },
-      store: { list: async () => [] },
+      store: { list: async () => [], ownPages: async () => [] },
       announce() {},
       delivery: {
         summary: (item: any) => engine.summary(item),
