@@ -126,8 +126,9 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      ...(context.viewRefused?.() ? [] : [button("Refresh the profile", () => refresh(), { class: "btn" })]),
     );
+    if (!context.viewRefused?.())
+      main.append(button("Refresh the profile", () => refresh(), { class: "btn" }));
     if (focusResult) context.focus(failure);
     return;
   }

@@ -665,7 +665,10 @@ export async function searchPage(
                 );
                 group.retry = undefined;
               } catch (error) {
-                if (context.live()) group.retry = { all, notice: showError(key, error, true) };
+                if (context.live() && context.viewRefused?.()) {
+                  group.next = null;
+                  group.stopped = true;
+                } else if (context.live()) group.retry = { all, notice: showError(key, error, true) };
               } finally {
                 loadingGroup = null;
                 expanding = false;

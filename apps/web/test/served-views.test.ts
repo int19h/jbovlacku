@@ -327,3 +327,47 @@ test("a refused ranking base keeps the view refusal and has no retry", async ({
     page.getByRole("button", { name: /^(Retry|Try again|Use the site view)$/ }),
   ).toHaveCount(0);
 });
+
+test("person and converted definition reads offer the same return action", async ({
+  page,
+}) => {
+  const f = fixture();
+  await page.goto("/about");
+  const choice = await createUnofferedView(page);
+  const conversion = await page.evaluate(async (base) => {
+    const { routes } = await import(String("/src/app/router.ts"));
+    return routes.virtualDefinition({
+      base,
+      conversion: "se",
+      rule: "place-conversion-v1",
+    });
+  }, f.definitions.cukta1);
+  for (const [target, endpoint, recovered] of [
+    [
+      `/identity/${encodeURIComponent(f.identities.author)}`,
+      "/identities/",
+      "main h1",
+    ],
+    [conversion, "/virtual-definitions/", "article.definition"],
+  ]) {
+    await saveView(page, choice, f.identities.rootA);
+    const response = page.waitForResponse(
+      (r) =>
+        r.url().includes(endpoint) &&
+        new URL(r.url()).searchParams.get("view") === choice,
+    );
+    await page.goto(target);
+    expect((await response).status()).toBe(422);
+    await expect(
+      page.getByRole("region", { name: "View unavailable" }),
+    ).toContainText(choice);
+    await expect(
+      page.getByRole("button", { name: /^(Try again|Refresh the profile)$/ }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: chooseBack }).click();
+    await expect(
+      page.getByRole("region", { name: "View unavailable" }),
+    ).toHaveCount(0);
+    await expect(page.locator(recovered).first()).toBeVisible();
+  }
+});

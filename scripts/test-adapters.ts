@@ -533,6 +533,7 @@ try {
       await assertResponseStatus(shunResponse, 201);
       await materializedReceipt(await shunResponse.json());
       const wordPath = `/words/${encodeURIComponent(wordId(definitionWord))}`;
+      const savedSnapshot = completedManifest.snapshot;
       for (const [chosen, other, algorithm] of [
         [shunView, view, "simple-routes-shun-v1"],
         [view, shunView, "simple-routes-bounds-v1"],
@@ -544,7 +545,7 @@ try {
         assert.equal(ranked.view, chosen.envelope.id);
         assert.equal(ranked.calculation?.algorithm, algorithm);
         assert.equal(ranked.calculation?.exact, true);
-        const refusal = await api(`${wordPath}?view=${other.envelope.id}`);
+        const refusal = await api(`${wordPath}?snapshot=${savedSnapshot}&view=${other.envelope.id}`);
         await assertResponseStatus(refusal, 422);
         assert.deepEqual(await refusal.json(), {
           code: "view_not_offered",

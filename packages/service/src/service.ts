@@ -2085,7 +2085,10 @@ export class DictionaryService {
       throw new ApiError(400, "identifier", "Identifier is invalid.");
   }
   private offeredViews(): string[] {
-    return [...new Set([this.options.selectedView ?? zeroView, ...(this.options.servedViews ?? [])])];
+    return [...new Set([
+      this.options.selectedView ?? zeroView,
+      ...(this.options.servedViews ?? []),
+    ])];
   }
   private readView(value: string | null): string {
     const own = this.options.selectedView ?? zeroView;

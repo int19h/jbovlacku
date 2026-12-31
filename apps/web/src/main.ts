@@ -321,7 +321,7 @@ async function start() {
     };
     serverReadEvents.addEventListener("unoffered-view", (event) => {
       const view = (event as CustomEvent<string>).detail;
-      if (!context.live() || route.path === "/trust" || viewNotice) return;
+      if (!context.live() || route.segments[0] === "trust" || viewNotice) return;
       const back = button("Back to the server's view", async () => {
         try {
           if (session.preferences.view) await session.setPreferences({ view: null });
