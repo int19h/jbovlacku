@@ -1,4 +1,5 @@
 /** Trust: the active view, public decisions, private overrides, and the site view detail. */
+import { onePress } from "../lib/double-press.ts";
 import { el, p, link, text, button, describe, disclosure } from "../lib/dom.ts";
 import { fractionText, plural } from "../lib/format.ts";
 import {
@@ -236,7 +237,7 @@ async function ruleLists(
           undo.disabled = false;
         }
       },
-      { class: "btn btn-quiet" },
+      { ...onePress, class: "btn btn-quiet" },
     );
     return actsOn(undo, headIds(drawn));
   };
@@ -325,7 +326,7 @@ async function ruleLists(
             rule.scope,
             rule.value === "heed" ? "heed" : "shun",
           ),
-        { class: "btn btn-quiet" },
+        { ...onePress, class: "btn btn-quiet" },
       ),
       button(
         "Remove",
@@ -389,7 +390,7 @@ async function ruleLists(
             blocked.scope,
             "shun",
           ),
-        { class: "btn btn-quiet" },
+        { ...onePress, class: "btn btn-quiet" },
       ),
       button(
         "Remove",

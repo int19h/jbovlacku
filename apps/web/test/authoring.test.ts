@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { randomUUID } from "node:crypto";
 import { LENSISKU_NOTICE } from "../../../packages/core/src/lensisku-rights.ts";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
@@ -195,6 +196,7 @@ test("a first-time contributor writes a short literal definition and publishes i
     await receiptsReady;
     await route.continue();
   });
+  expect(await secondClick(page.locator("aside").getByRole("button", { name: "Publish" }))).toEqual([]);
   await page.locator("aside").getByRole("button", { name: "Publish" }).click();
   await acceptFirstSignature(page);
   try {

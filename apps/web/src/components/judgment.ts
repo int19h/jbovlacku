@@ -2,6 +2,7 @@
  * The judgment control: Endorse arrow, net score, Oppose arrow, and a
  * keyboard-accessible breakdown. Pressed state reflects known own judgments only.
  */
+import { onePress } from "../lib/double-press.ts";
 import { el, icon, button, p, describe, text } from "../lib/dom.ts";
 import {
   fractionText,
@@ -220,6 +221,7 @@ export function judgmentControl(
     style: "display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap",
   });
   const group = el("div", {
+    ...onePress,
     class: "judgment",
     role: "group",
     "aria-label": target.converted ? `Your judgment on ${target.spelling}` : "Your judgment",
@@ -832,7 +834,7 @@ function renderOwnActions(
         actsOn(
           el(
             "div",
-            { class: "actions", style: "margin-top:8px" },
+            { ...onePress, class: "actions", style: "margin-top:8px" },
             ...choices.map(([label, value]) =>
               button(
                 label,
