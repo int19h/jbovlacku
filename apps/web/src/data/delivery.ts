@@ -938,12 +938,15 @@ export class DeliveryEngine {
    * change, so one more follows it.
    */
   async invalidate() {
+    if (await this.refreshList()) void this.deliverDue();
+  }
+  async refreshList() {
     if (this.reading)
       this.following ??= this.reading.then(() => {
         this.following = undefined;
         return this.readList();
       });
-    if (await (this.following ?? this.readList())) void this.deliverDue();
+    return this.following ?? this.readList();
   }
   /**
    * Starts an action that saves new records first. Its turns exist before a

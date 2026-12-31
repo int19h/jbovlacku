@@ -1559,13 +1559,14 @@ export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
 export const forgetHere = () => forgetters.forEach((forget) => forget());
 let tabs: BroadcastChannel | undefined;
 /** Connects this tab to the others. The app calls it once when it starts. */
-export function shareKeyChanges() {
+export function shareKeyChanges(check: () => void) {
   if (typeof BroadcastChannel === "undefined") return;
   tabs = new BroadcastChannel("jbovlacku-key-changes");
-  tabs.addEventListener("message", forgetHere);
+  tabs.addEventListener("message", ({ data }) => data === "saved" ? check() : forgetHere());
 }
 /** Changes of this tab that the server accepted and does not show yet. */
 let changesPending = 0;
+export const tellOtherTabs = () => tabs?.postMessage("saved");
 /** While it is true, a saved answer can be older than the server's view. */
 export const keyChangePending = () => changesPending > 0;
 /** Call after `rememberAcceptedReceipt` for each accepted record. */
