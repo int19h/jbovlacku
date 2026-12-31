@@ -1303,7 +1303,7 @@ test("a refused view offers no retry for all-failed, single-group, Show more, or
         snapshot: SNAPSHOT,
         view: VIEW,
         all_lojban: false,
-        hits: grp === "lojban" ? [{ ...remoteHit(1), match: "headword" }] : [remoteHit(2)],
+        hits: grp === "lojban" ? [{ ...remoteHit(1), match: "headword" }] : mode === "more" ? Array.from({ length: 20 }, (_, i) => remoteHit(i + 2)) : [remoteHit(2)],
         next: grp === "definitions" || mode === "one" ? "page-2" : null,
       },
     });
@@ -1339,10 +1339,16 @@ test("a refused view offers no retry for all-failed, single-group, Show more, or
   mode = "more";
   refuseMeaning = false;
   await page.goto("/search?q=refmore&lang=en");
-  await expect(defs.locator("article")).toHaveCount(1);
-  await defs.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(20);
+  await defs.getByRole("button", { name: "Show more", exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(viewNotice).toContainText(VIEW);
-  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(defs.locator("article")).toHaveCount(20);
+  await expect(defs.locator(".count")).toHaveText("· 20+");
+  await expect(defs.locator(".count")).toHaveAttribute("aria-label", "20 or more definition results.");
+  await expect(defs.locator(".count")).toBeFocused();
+  await expect(page.locator(".status[role=status]")).toContainText("20 or more definition results.");
+  await expect(viewNotice).toHaveCount(1);
   await expect(retries).toHaveCount(0);
   await expect(defs.getByRole("button", { name: "Show more" })).toHaveCount(0);
   await expect(defs.getByText("No more results.")).toHaveCount(0);

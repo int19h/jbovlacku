@@ -643,7 +643,7 @@ export async function searchPage(
         group.loaded || group.retry || group.stopped ? groupSummary(group) : statusText,
       );
       group.end.replaceChildren();
-      if (group.retry || remaining === null || remaining > 0) {
+      if (!group.stopped && (group.retry || remaining === null || remaining > 0)) {
         group.end.append(
           group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
@@ -681,7 +681,7 @@ export async function searchPage(
                   refresh();
                   moveFocus(
                     (added && !group.retry ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
-                      group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']"),
+                      group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']") ?? (group.stopped ? group.status : null),
                     !added && done,
                   );
                   announceCounts();
@@ -721,7 +721,6 @@ export async function searchPage(
   const showError = (key: SearchGroup, error: unknown, all = false) => {
     const group = groups[key];
     if (context.viewRefused?.()) {
-      group.next = null;
       group.stopped = true;
       group.retry = undefined;
       return;
@@ -881,7 +880,7 @@ export async function searchPage(
       try {
         const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
         await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
-        while (context.live() && groups[key].next && groups[key].hits.length < depth)
+        while (context.live() && !groups[key].stopped && groups[key].next && groups[key].hits.length < depth)
           await loadNext(key, false, depth);
       } catch (error) {
         if (!context.live()) return;
