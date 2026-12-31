@@ -1,0 +1,285 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { settledWord } from "./helpers.ts";
+
+const message = "Signed. Others can build on it.";
+const status = (page: Page) => page.locator(".status");
+
+test.use({ hasTouch: true });
+
+test.beforeEach(async ({ page }) => {
+  // Send a message at a precise time through the same callback as a save.
+  await page.route("**/src/app/session.ts", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body:
+        (await response.text()) +
+        `
+const subscribe = Session.prototype.subscribePreferenceStatus;
+Session.prototype.subscribePreferenceStatus = function (listener) {
+  addEventListener("test:status", (event) => this.announce(event.detail));
+  return subscribe.call(this, listener);
+};
+`,
+    });
+  });
+});
+
+async function announce(page: Page, text = message) {
+  await page.evaluate(
+    (detail) => dispatchEvent(new CustomEvent("test:status", { detail })),
+    text,
+  );
+  await expect(status(page)).toHaveText(text);
+}
+
+async function centerAt(locator: Locator, y: number) {
+  return locator.evaluate((node, y) => {
+    const box = node.getBoundingClientRect();
+    scrollBy(0, box.top + box.height / 2 - y);
+    const after = node.getBoundingClientRect();
+    return { x: after.left + after.width / 2, y: after.top + after.height / 2 };
+  }, y);
+}
+
+function noFocusOverlap(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector(".status")!.getBoundingClientRect();
+    const active = document.activeElement!;
+    const control = active.getBoundingClientRect();
+    return (
+      box.bottom <= control.top ||
+      box.top >= control.bottom ||
+      box.right <= control.left ||
+      box.left >= control.right
+    );
+  });
+}
+
+for (const action of [
+  "before a click",
+  "during a click",
+  "before a tap",
+] as const) {
+  test(`a word control works when the message appears ${action}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto("/word/cukta");
+    await settledWord(page);
+    const summary = page
+      .locator("article.definition summary")
+      .filter({ hasText: /^Signed record$/ })
+      .first();
+    const details = summary.locator("..");
+    const point = await centerAt(summary, 606);
+    expect(point.y).toBeCloseTo(606, 0);
+    const before = await summary.boundingBox();
+    const scroll = await page.evaluate(() => scrollY);
+    if (action !== "during a click") {
+      await announce(page);
+      const box = (await status(page).boundingBox())!;
+      expect(point.y).toBeGreaterThan(box.y);
+      expect(point.y).toBeLessThan(box.y + box.height);
+      expect(point.x).toBeGreaterThan(box.x);
+      expect(point.x).toBeLessThan(box.x + box.width);
+    }
+    if (action === "before a tap") {
+      await page.touchscreen.tap(point.x, point.y);
+    } else {
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+      if (action === "during a click") await announce(page);
+      expect(await summary.boundingBox()).toEqual(before);
+      expect(await page.evaluate(() => scrollY)).toBe(scroll);
+      await page.mouse.up();
+    }
+    await expect(details).toHaveAttribute("open", "", { timeout: 1000 });
+  });
+}
+
+for (const [width, height] of [
+  [360, 640],
+  [1280, 720],
+]) {
+  test(`Tab keeps each focused control clear of a message at ${width}×${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/word/cukta");
+    await settledWord(page);
+    await page.clock.install();
+    await page.locator(".wordmark").focus();
+    await announce(page);
+    for (let i = 0; i < 120; i++) {
+      await page.keyboard.press("Tab");
+      await page.clock.runFor(32);
+      expect
+        .soft(
+          await noFocusOverlap(page),
+          await page.evaluate(() =>
+            document.activeElement?.textContent?.trim(),
+          ),
+        )
+        .toBe(true);
+      if (
+        await page
+          .getByRole("link", { name: "Source", exact: true })
+          .evaluate((link) => link === document.activeElement)
+      )
+        break;
+    }
+    await expect(
+      page.getByRole("link", { name: "Source", exact: true }),
+    ).toBeFocused();
+    await expect(status(page)).toHaveText(message);
+  });
+}
+
+test("a message leaves the short page footer visible and still", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/identity/invalid");
+  await expect(page.locator("main h1")).toBeVisible();
+  const footer = page.getByRole("link", { name: "Trust: site view" });
+  await footer.focus();
+  const before = await footer.boundingBox();
+  const scroll = await page.evaluate(() => scrollY);
+  await page.mouse.move(
+    before!.x + before!.width / 2,
+    before!.y + before!.height / 2,
+  );
+  await page.mouse.down();
+  await announce(
+    page,
+    "The change is saved in this browser. You can check the choices and read the current view on the Trust page.",
+  );
+  expect.soft(await noFocusOverlap(page)).toBe(true);
+  expect(await footer.boundingBox()).toEqual(before);
+  expect(await page.evaluate(() => scrollY)).toBe(scroll);
+  await page.mouse.up();
+  await expect(page).toHaveURL(/\/trust$/, { timeout: 1000 });
+});
+
+test("the whole message stays readable at double text size on a scrolled page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/word/cukta");
+  await settledWord(page);
+  await page.clock.install();
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  const summary = page
+    .locator("article.definition summary")
+    .filter({ hasText: /^Signed record$/ })
+    .first();
+  await centerAt(summary, 320);
+  const scroll = await page.evaluate(() => scrollY);
+  expect(scroll).toBeGreaterThan(0);
+  await summary.evaluate((node) => node.focus({ preventScroll: true }));
+  const text =
+    "This is signed and saved in this browser. It will be sent when the server is available. You can read the saved record and try to send it again from the Outbox.";
+  await announce(page, text);
+  await expect(status(page)).toHaveCSS("font-size", "28px");
+  await expect(page.getByRole("status").filter({ hasText: text })).toHaveCount(
+    1,
+  );
+  expect(
+    await status(page).evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = node.getBoundingClientRect();
+      return [...range.getClientRects()].every(
+        (line) =>
+          line.top >= Math.max(0, box.top) &&
+          line.bottom <= Math.min(innerHeight, box.bottom) &&
+          line.left >= Math.max(0, box.left) &&
+          line.right <= Math.min(innerWidth, box.right),
+      );
+    }),
+  ).toBe(true);
+  expect(await noFocusOverlap(page)).toBe(true);
+  await page.clock.fastForward(8000);
+  await expect(status(page)).toHaveText(text);
+  await page.clock.fastForward(3000);
+  await expect(status(page)).toBeEmpty();
+  expect(await page.evaluate(() => scrollY)).toBe(scroll);
+});
+
+test("the message leaves startup and shell notices readable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/identity/invalid");
+  await expect(page.locator("main h1")).toBeVisible();
+  // These are the two notices the shell can show at the same time.
+  const notices = page.locator(".shell-notices");
+  await notices.evaluate((shell) => {
+    for (const [className, text] of [
+      ["page-status", "The server is starting. Some parts may be missing."],
+      ["shell-notice", "Signing waits until your history is ready."],
+    ]) {
+      const notice = document.createElement("section");
+      notice.className = className;
+      const button = document.createElement("button");
+      button.textContent = "Dismiss " + className;
+      button.onclick = () => notice.remove();
+      notice.append(text, button);
+      shell.append(notice);
+    }
+  });
+  await announce(page);
+  const messageBox = await status(page).boundingBox();
+  const noticesBox = await notices.boundingBox();
+  expect(messageBox!.y + messageBox!.height).toBeLessThanOrEqual(noticesBox!.y);
+  await notices.getByRole("button", { name: "Dismiss page-status" }).click();
+  await expect(notices).not.toContainText("The server is starting");
+  await expect(notices).toContainText("Signing waits");
+});
+
+test("an open dialog keeps its focus and press when a message appears", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/identity/invalid");
+  await expect(page.locator("main h1")).toBeVisible();
+  await page.evaluate(() => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "sheet";
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.onclick = () => dialog.close();
+    dialog.append("Read before continuing.", close);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  const dialog = page.getByRole("dialog");
+  const close = dialog.getByRole("button", { name: "Close" });
+  await announce(page);
+  expect(await noFocusOverlap(page)).toBe(true);
+  const dialogBox = await dialog.boundingBox();
+  const messageBox = await status(page).boundingBox();
+  expect(
+    messageBox!.y + messageBox!.height <= dialogBox!.y ||
+      messageBox!.y >= dialogBox!.y + dialogBox!.height,
+  ).toBe(true);
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(dialog).toBeHidden();
+});
+
+test("the inline key alert speaks in place of its copy in the status message", async ({
+  page,
+}) => {
+  await page.goto("/identity");
+  await page.getByLabel("New passphrase", { exact: true }).fill("short");
+  await page.getByLabel("Repeat passphrase").fill("short");
+  await page.getByRole("button", { name: "Create a key" }).click();
+  const warning = "Use at least 12 characters.";
+  await expect(page.getByRole("alert")).toHaveText(warning);
+  await expect(status(page)).toHaveText(warning);
+  await expect(status(page)).toHaveAttribute("aria-live", "off");
+  await announce(page);
+  await expect(status(page)).toHaveAttribute("aria-live", "polite");
+});

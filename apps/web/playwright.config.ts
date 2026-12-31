@@ -81,7 +81,7 @@ export default defineConfig({
     {
       name: "firefox-ux",
       testMatch:
-        /(?:ux-regressions|ux-fixes|ai-budget|retire-presses)\.test\.ts/,
+        /(?:ux-regressions|ux-fixes|ai-budget|retire-presses|status-message)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {

@@ -187,10 +187,10 @@ async function start() {
     shell,
     own,
     offlineSigning,
-    announce: (message) => {
+    announce: (message, live) => {
       preferenceMessage = undefined;
       session.announcements++;
-      shell.announce(message);
+      shell.announce(message, live);
     },
   };
   session.announce = app.announce;

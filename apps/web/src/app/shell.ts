@@ -15,7 +15,8 @@ export interface Shell {
   notices: HTMLElement;
   resetNoticeSpace: () => void;
   status: HTMLElement;
-  announce: (message: string) => void;
+  /** Use "off" when an inline alert already reads the same text. */
+  announce: (message: string, live?: "polite" | "off") => void;
   searchInput: HTMLInputElement;
   setViewLabel: (label: string) => void;
   /** Called when the search query changes while typing. */
@@ -205,17 +206,47 @@ export function buildShell(
   // before that would start a send whose answer nothing can check.
   delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let statusFrame = 0;
+  const placeStatus = () => {
+    if (!status.textContent) return;
+    const { left, right, height } = status.getBoundingClientRect();
+    const viewTop = visualViewport?.offsetTop ?? 0;
+    const viewBottom = viewTop + (visualViewport?.height ?? innerHeight);
+    const active = document.activeElement;
+    const warning = main.previousElementSibling;
+    const obstacles = [
+      notices, footer, document.querySelector("dialog[open]"),
+      warning?.matches(".notice[role=alert]") ? warning : null,
+      active === document.body ? null : active,
+    ].flatMap((element) => element ? [element.getBoundingClientRect()] : [])
+      .filter((box) => box.height && box.right > left && box.left < right &&
+        box.top < viewBottom && box.bottom > viewTop);
+    const gap = 8;
+    // The lowest slot starts above the window edge or above an obstacle.
+    const top = [viewBottom, ...obstacles.map((box) => box.top)]
+      .map((edge) => Math.floor(edge - gap - height))
+      .filter((y) => y >= viewTop + gap &&
+        obstacles.every((box) => y + height + gap <= box.top || y >= box.bottom + gap))
+      .reduce((lowest, y) => Math.max(lowest, y), viewTop + gap);
+    const position = `${top}px`;
+    if (status.style.top !== position) status.style.top = position;
+    statusFrame = requestAnimationFrame(placeStatus);
+  };
   return {
     main,
     notices,
     resetNoticeSpace: () => { setSpace(fixedHeight()); syncNotices(); },
     status,
     searchInput,
-    announce(message: string) {
+    announce(message, live = "polite") {
+      status.ariaLive = live;
       status.textContent = message;
       clearTimeout(statusTimer);
-      if (message)
-        statusTimer = setTimeout(() => (status.textContent = ""), 8000);
+      cancelAnimationFrame(statusFrame);
+      if (message) {
+        placeStatus();
+        statusTimer = setTimeout(() => (status.textContent = ""), Math.max(8000, message.length * 60));
+      }
     },
     setViewLabel(label: string) {
       viewLink.textContent = label;
