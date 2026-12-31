@@ -307,11 +307,11 @@ test("an unchanged revision keeps uppercase word links and derivations publishab
       }),
     ).body;
     body.text = [
-      [{ word: { language: "jbo", spelling: "CUKTA" }, label: "CUKTA" }],
+      [{ word: { language: "jbo", spelling: "BLACI" }, label: "BLACI" }],
     ];
     body.frame.places[0].derivation = [
       {
-        word: { language: "jbo", spelling: "CUKTA" },
+        word: { language: "jbo", spelling: "BLACI" },
         definition: null,
         place: 1,
         explanation: [],

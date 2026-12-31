@@ -227,7 +227,8 @@ export async function establishOwnHistory(page: Page) {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
     const items = await store.list("outbox");
-    await store.recordBranch(
+    await (await import(String("/test/seed-own.ts"))).seedOwn(
+      store,
       items[0].identity,
       items.map((item: any) => JSON.parse(item.transport).envelope),
     );

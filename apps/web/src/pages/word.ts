@@ -50,7 +50,7 @@ import {
   uncountedSections,
   uncountedSpelling,
 } from "../components/cutoff.ts";
-import { snapshotExpired } from "../data/history.ts";
+import { snapshotExpired, suspendedLink } from "../data/history.ts";
 import {
   wordIdValid,
   type DefinitionBody,
@@ -849,6 +849,23 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderText = document.createTextNode("");
   if (judgmentsNote) {
     if (judgmentsReason) judgmentsNote.append(text(`${judgmentsReason} `));
+    if (own) {
+      const earlier = document.createTextNode("");
+      const describeEarlier = async () => {
+        const latest = await app.own.registers();
+        if (!context.live()) return;
+        const status = app.own.loadStatus;
+        const note = latest && !latest.earlier ? ""
+          : status?.cause === suspendedLink ? suspendedLink + " "
+          : status && !status.cause ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
+        earlier.data = own.earlier || latest?.earlier
+          ? `This order uses the judgments available when this page opened. ${note}` : "";
+      };
+      void describeEarlier();
+      const stop = app.own.subscribe(describeEarlier);
+      context.signal.addEventListener("abort", stop, { once: true });
+      judgmentsNote.append(earlier);
+    }
     judgmentsNote.append(orderText);
   }
   const describeOrder = (v: ViewScores) => {
