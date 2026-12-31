@@ -63,6 +63,7 @@ import {
   loadDefinition,
   remoteSearch,
   selfPeer,
+  serverReadEvents,
   TransportError,
 } from "../data/api.ts";
 import type {
@@ -434,6 +435,13 @@ export async function searchPage(
   let expanding = true;
   let loadingGroup: SearchGroup | null = null;
   const pattern = isPatternQuery(query);
+  const missingText = p("Missing a word for this?");
+  const missingLink = link("Add it", `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`, { class: "btn" });
+  const updateMissing = () => {
+    const unavailable = context.viewRefused?.() || (pattern ? [groups.lojban] : Object.values(groups)).some((group) => !group.loaded || group.retry || group.stopped);
+    missingText.hidden = missingLink.hidden = Boolean(unavailable);
+  };
+  serverReadEvents.addEventListener("unoffered-view", () => { missingText.hidden = missingLink.hidden = true; }, { signal: context.signal });
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
     "notice",
@@ -601,6 +609,7 @@ export async function searchPage(
       ),
     );
     segmentationNote.hidden = segmentation !== "limited";
+    updateMissing();
     const ordered = orderedGroups();
     // Keep the DOM order equal to the reading and keyboard order.
     const before = results.firstElementChild;
@@ -927,12 +936,8 @@ export async function searchPage(
     }),
   );
   missing.append(
-    p("Missing a word for this?"),
-    link(
-      "Add it",
-      `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`,
-      { class: "btn" },
-    ),
+    missingText,
+    missingLink,
     retired,
   );
   if (!pattern) {

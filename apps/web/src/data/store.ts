@@ -1590,7 +1590,7 @@ export const exportLines = (items: OutboxItem[]) =>
 /** Label with a record-ID subject replaced by the target record's word, when that record is in the same list. */
 export function resolvedLabel(
   item: OutboxItem,
-  source: OutboxItem[] | Map<string, string>,
+  source: Map<string, string>,
 ): OutboxLabel {
   if (!item.label.subject.startsWith("jve1:")) return item.label;
   try {
@@ -1598,10 +1598,7 @@ export function resolvedLabel(
       .action as unknown as Record<string, unknown>;
     const target = typeof action.target === "string" ? action.target : null;
     if (!target) return item.label;
-    const subject =
-      source instanceof Map
-        ? source.get(target)
-        : labelIndex(source).get(target);
+    const subject = source.get(target);
     return subject ? { ...item.label, subject } : item.label;
   } catch {
     return item.label;

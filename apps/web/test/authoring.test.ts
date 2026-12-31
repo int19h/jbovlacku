@@ -21,6 +21,7 @@ async function outboxActions(page: Page) {
         group: item.group,
         order: item.order,
         state: item.peers.self.state,
+        label: item.label,
         transport: JSON.parse(item.transport),
       }));
   });
@@ -841,6 +842,7 @@ test("a standalone rafsi claim shows competing words, signs the claim with its p
   expect(actions[1].transport.envelope.header.action.target).toBe(
     actions[0].transport.envelope.header.action.assignment,
   );
+  expect(actions[1].label.subject).toBe("cku for vlacku");
   await expect(
     page.getByRole("link", { name: "cku", exact: true }).first(),
   ).toBeVisible();

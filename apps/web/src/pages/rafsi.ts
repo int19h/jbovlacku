@@ -273,6 +273,7 @@ async function pairCard(
       id: pair,
       word: id,
       choice: pairTarget(rafsi, w.spelling, pair),
+      spelling: `${rafsi} for ${w.spelling}`,
     };
     if (personal && !noRank) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
@@ -771,6 +772,7 @@ export async function claimPage(
               {
                 action: { kind: "judgment.set", target: pair, value: "bless" },
                 body: null,
+                label: { subject: `${value} for ${spelling}` },
               },
             ],
             success: `Published the claim ${value} for ${spelling} with your endorsement.`,

@@ -1511,6 +1511,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         id: entry.assignment,
         word: id,
         choice: pairTarget(rafsi, namedSpelling, entry.assignment),
+        spelling: `${rafsi} for ${namedSpelling}`,
       },
       {
         ...pairScore,

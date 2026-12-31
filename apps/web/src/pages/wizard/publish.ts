@@ -240,6 +240,7 @@ export async function publishPage(
       group.push({
         action: { kind: "judgment.set", target: claim.pair, value: "bless" },
         body: null,
+        label: { subject: `${claim.rafsi} for ${body.word.spelling}` },
       });
     }
     return group;
