@@ -190,7 +190,6 @@ export default defineConfig({
         JVC_DATA_DIR: resolve(testRoot, "service"),
         JVC_SERVER_ID: "browser-test",
         JVC_PUBLIC_ORIGIN: `http://127.0.0.1:${webPort}`,
-        JVC_ALLOW_EMPTY: "enabled",
         JVC_FIXTURE: "seeded",
         // Every test of a job shares this one server and one client network.
         // The seed posts import selections, and the job sends far more than

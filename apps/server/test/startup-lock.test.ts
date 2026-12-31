@@ -311,6 +311,10 @@ test("a public start requires a record or explicit permission for an empty dicti
     assert.match(proc.stderr(), /JVC_DATA_DIR.*JVC_ALLOW_EMPTY=enabled/);
   };
   await refuse();
+  assert.equal(existsSync(data), false);
+  await mkdir(data);
+  await refuse();
+  assert.deepEqual(await readdir(data), []);
   // A crash can leave the file before SQLite has created the tables.
   await writeFile(join(data, "coordinator.sqlite"), "");
   await refuse("false");

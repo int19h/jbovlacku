@@ -354,7 +354,6 @@ async function initializeService(
 
 // A first start can leave a file or a schema without any accepted records.
 function hasRecords(path: string) {
-  if (!existsSync(path)) return false;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='events'").get() &&
@@ -365,6 +364,14 @@ function hasRecords(path: string) {
 }
 
 // Step 2: Take the data directory lock.
+const requireDictionary = publicOrigin && process.env.JVC_ALLOW_EMPTY !== "enabled";
+const coordinatorPath = join(directory, "coordinator.sqlite");
+function refuseEmpty(): never {
+  throw new Error(
+    `No dictionary records in ${directory}. Correct JVC_DATA_DIR or set JVC_ALLOW_EMPTY=enabled to start a new empty dictionary.`,
+  );
+}
+if (requireDictionary && !existsSync(coordinatorPath)) refuseEmpty();
 await durableDirectory(directory);
 // SQLite reads this once, at the first open. A rewrite of a database then needs
 // its space on the data disk and not in a small temporary folder.
@@ -392,11 +399,7 @@ const lifecycle = createLifecycleServer({
 lifecycleState = () => lifecycle.state();
 
 try {
-  if (publicOrigin && process.env.JVC_ALLOW_EMPTY !== "enabled" &&
-      !hasRecords(join(directory, "coordinator.sqlite")))
-    throw new Error(
-      `No dictionary records in ${directory}. Correct JVC_DATA_DIR or set JVC_ALLOW_EMPTY=enabled to start a new empty dictionary.`,
-    );
+  if (requireDictionary && !hasRecords(coordinatorPath)) refuseEmpty();
   await lifecycle.listen(listenPort, listenHost, directory);
 } catch (error) {
   for (const signal of ["SIGTERM", "SIGINT"] as const)
