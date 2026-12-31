@@ -315,5 +315,5 @@ export interface App {
   shell: Shell;
   own: OwnState;
   offlineSigning: { value: boolean };
-  announce(message: string): void;
+  announce: Shell["announce"];
 }

@@ -3381,7 +3381,7 @@ async function scoredGismu(page: Page) {
     page.getByRole("button", { name: "Use makru", exact: true }),
   ).toBeEnabled();
   await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  await page.clock.pauseAt(Date.now() + 1000);
 }
 
 for (const input of ["letters", "language", "weight"]) {

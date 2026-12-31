@@ -307,20 +307,19 @@ main.surface-publish {
 }
 .status {
   position: fixed;
-  inset-inline: 16px;
+  inset-inline: 0;
+  top: 8px;
   margin-inline: auto;
-  width: fit-content;
-  bottom: calc(16px + var(--notice-inset, 0px));
-  max-width: min(40rem, calc(100vw - 32px));
-  max-height: calc(100vh - 32px - var(--notice-inset, 0px));
-  max-height: calc(100dvh - 32px - var(--notice-inset, 0px));
-  overflow-y: auto;
+  width: max-content;
+  max-width: min(40rem, calc(100% - 24px));
+  pointer-events: none;
   background: var(--surface);
   border: 1px solid var(--ink3);
   border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 14px;
-  z-index: 10;
+  padding: 8px 10px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  z-index: 6;
 }
 /* The page gets this height at its end, so the notices cover no entry there. */
 .shell-notices {
@@ -367,7 +366,6 @@ main.surface-publish {
 }
 .status:empty {
   opacity: 0;
-  pointer-events: none;
 }
 .notice {
   padding: 12px 14px;
