@@ -211,6 +211,7 @@ self.onmessage = ({ data }) => {
       const queries = options.grouped
         ? texts.map((query) =>
             prepareQuery(query, metrics, {
+              conversions: options.conversions,
               patterns: options.patterns !== false && !options.nearby,
               requestBudget,
             }),
@@ -225,6 +226,7 @@ self.onmessage = ({ data }) => {
             group: group as PackageSearchOptions["group"],
             view: options.view,
             packageView: stored.pkg.search_view,
+            conversions: options.conversions,
             includeRetired: options.includeRetired,
             workLimit: options.workLimit,
             deadlineMs: options.deadlineMs,
@@ -290,10 +292,11 @@ self.onmessage = ({ data }) => {
             match: hit.match,
             entries,
             definitions,
-            preview: stored.events.get(hit.preview!.event)!,
+            preview: hit.derived ? entries[0] : stored.events.get(hit.preview!.event)!,
+            ...(hit.derived ? { conversion: hit.derived.conversion } : {}),
             ...(searchRows
               ? {
-                  status: hit.preview!.status,
+                  status: hit.derived?.status ?? hit.preview!.status,
                   definition_count: stored.definitionCounts!.get(
                     stripAcuteAccents(hit.word.spelling),
                   ),

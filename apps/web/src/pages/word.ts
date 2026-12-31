@@ -310,7 +310,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   if (prefix && !word.virtuals?.some((v) => v.base_word?.spelling === base))
     main.append(el("p", { class: "notice" },
       text("This view lists no conversion from that spelling. "),
-      link(`Check the definitions of ${base}`, routes.word(base) + "#place-conversions")));
+      link(`Check the definitions of ${base}`, routes.word(base, requestedLanguage) + "#place-conversions")));
 
   const composition = el("p", {
     class: "muted composition-line",

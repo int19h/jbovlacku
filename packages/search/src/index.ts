@@ -1,5 +1,7 @@
 import {
   BuilderError,
+  conversionBases,
+  conversionSpelling,
   segmentText,
   stripAcuteAccents,
 } from "../../morphology/src/index.ts";
@@ -124,6 +126,14 @@ export function entryContentUnits(
     text(gloss?.text);
     text(gloss?.sense);
   }
+  if (record.conversions) {
+    for (const glosses of Object.values(record.conversions as Slots))
+      for (const gloss of glosses) {
+        items++;
+        text(gloss.text);
+        bound();
+      }
+  }
   const attribution = record.attribution;
   if (attribution && typeof attribution === "object") {
     const info = attribution as Record<string, unknown>;
@@ -220,6 +230,8 @@ export const prefersPreview = (
     (preview.event < currentPreview.event ? -1 : 1)) < 0;
 
 export interface LexicalEntry {
+  event?: string;
+  conversions?: Slots;
   word: { spelling: string };
   glosses: { text: string }[];
   plain_text: string;
@@ -263,6 +275,7 @@ interface Components {
   prefix: number[];
 }
 interface PreparedEntry {
+  placeGlosses?: [keyof Slots, string[]][];
   spelling: string;
   knownSpelling: string;
   canonical: string;
@@ -435,7 +448,7 @@ function prepareEntry(
   const cached = entryIndex.get(entry);
   if (cached) return cached;
   const spelling = headwordKey(entry.word.spelling);
-  const indexed = {
+  const indexed: PreparedEntry = {
     units,
     spelling,
     knownSpelling: knownSpelling(spelling),
@@ -444,6 +457,16 @@ function prepareEntry(
     text: normalizeQuery(entry.plain_text),
     ...indexedComponents(spelling, metrics, allowance),
   };
+  if (entry.conversions)
+    for (const key in entry.conversions) {
+      const place = key as keyof Slots;
+      const glosses = entry.conversions[place];
+      if (glosses?.length)
+        (indexed.placeGlosses ??= []).push([
+          place,
+          glosses.map((g) => normalizeQuery(g.text)),
+        ]);
+    }
   // As above, a limit reached under a tight allowance is never cached.
   if (!indexed.limited || allowance >= SEARCH_HEADWORD_WORK_LIMIT)
     entryIndex.set(entry, indexed);
@@ -672,6 +695,9 @@ export function* prepareIndexParts<T extends LexicalEntry>(
   return index;
 }
 export interface SearchOptions extends SearchBudgetOptions {
+  conversions?: boolean;
+  canConvert?: (entry: LexicalEntry) => boolean;
+  shortEvents?: (query: string) => Set<string>;
   patterns?: boolean;
   /**
    * Check SEARCH_QUERY_LENGTH_LIMIT against the given string, which must be
@@ -689,6 +715,8 @@ export interface SearchOptions extends SearchBudgetOptions {
   rafsiFor?: (entry: LexicalEntry) => readonly string[];
 }
 export interface PreparedQuery {
+  raw?: string;
+  alias?: ReturnType<typeof conversionSpelling>;
   text: string;
   headword: string;
   components: Components | null;
@@ -733,6 +761,10 @@ export function prepareQuery(
   if (new TextEncoder().encode(query).length > SEARCH_QUERY_BYTE_LIMIT) {
     result.segmentation = "limited";
     return result;
+  }
+  if (options.conversions) {
+    result.raw = query.normalize("NFC").trim();
+    result.alias = conversionSpelling("extended-v4", stripAcuteAccents(result.raw));
   }
   // The query parser runs on at most the remaining shared allowance, so an
   // exhausted budget stops it instead of running its own cap alone. Only
@@ -828,7 +860,85 @@ function sequenceMatch(
   }
   return null;
 }
+type Slots = Partial<Record<"se" | "te" | "ve" | "xe", { text: string }[]>>;
+export interface Derived {
+  base: string;
+  base_word: { language: "jbo"; spelling: string };
+  conversion: keyof Slots;
+  status: "active" | "retired";
+}
+
+/** Stored rows come first in the scan and keep ties at the best match class. */
+export function conversionWins(
+  match: MatchKind,
+  candidate: { event: string; status: string },
+  current: { match: MatchKind; derived?: Derived } | undefined,
+) {
+  if (!current || matchRank(match) < matchRank(current.match)) return true;
+  return (
+    !!current.derived &&
+    prefersPreview(match, candidate, current.match, {
+      event: current.derived.base,
+      status: current.derived.status,
+    })
+  );
+}
+
+/** Use the original spelling for identity, and the headword key for prefixes. */
+function conversionMatcher<T extends LexicalEntry>(
+  query: PreparedQuery,
+  options: SearchOptions,
+  limit: SearchRequestBudget,
+  matches: LexicalMatch<T>[],
+  phrase: RegExpExecArray | null,
+) {
+  const raw = query.raw ?? query.text;
+  const rest = phrase?.[2] ?? "";
+  const prefix = rest.replace(/[.,]/gu, "");
+  const parsed = query.alias;
+  const key = parsed?.conversion ?? (phrase?.[1] as keyof Slots | undefined);
+  const bases = new Set(parsed ? conversionBases(parsed, stripAcuteAccents(raw)) : []);
+  const claimed = parsed?.rafsi ? options.shortEvents?.(raw) : undefined;
+  return (entry: T, index: PreparedEntry) => {
+    let exact = false;
+    if (key && entry.conversions?.[key]) {
+      const spelling = entry.word.spelling;
+      exact = parsed?.rafsi
+        ? !!entry.event && !!claimed?.has(entry.event)
+        : bases.has(stripAcuteAccents(spelling)) || (!!phrase && index.spelling === rest);
+      if (
+        options.group !== "definitions" &&
+        (exact ||
+          (phrase &&
+            (index.spelling.startsWith(rest) ||
+              (!!prefix && index.spelling.replace(/[.,]/gu, "").startsWith(prefix)))))
+      ) {
+        limit.reserve(1, "search");
+        matches.push({
+          entry,
+          match: exact ? "headword" : "headword-prefix",
+          position: 0,
+          conversion: key,
+        });
+      }
+    }
+    if (options.group !== "lojban" && index.placeGlosses)
+      for (const [conversion, glosses] of index.placeGlosses) {
+        const match = glosses.includes(query.text)
+          ? "gloss"
+          : glosses.some((g) => g.startsWith(query.text))
+            ? "gloss-prefix"
+            : null;
+        if (!match) continue;
+        limit.reserve(1, "search");
+        matches.push({ entry, match, position: 0, conversion });
+      }
+    return exact;
+  };
+}
+
 export interface LexicalMatch<T> {
+  conversion?: keyof Slots;
   entry: T;
   match: MatchKind;
   /** The first query position, used only for component fallback. */
@@ -961,6 +1071,11 @@ export function selectMatches<T extends LexicalEntry>(
   const known = new Set<string>();
   const queryWords = prepared.headword.split(/\s+/u).map(knownSpelling);
   const querySpellings = new Set(queryWords);
+  const derived: LexicalMatch<T>[] = [];
+  const phrase = /^(se|te|ve|xe)\s+([.,]*\p{L}.*)$/u.exec(prepared.headword);
+  const convert = options.conversions
+    ? conversionMatcher(prepared, options, limit, derived, phrase)
+    : null;
   const wholeSpelling = knownSpelling(prepared.headword);
   let wholeKnown = false;
   if (!prepared.text) return { rows, segmentation, allLojban: false };
@@ -1014,6 +1129,14 @@ export function selectMatches<T extends LexicalEntry>(
     measured.entries++;
     limit.reserve(content, "search");
     if (!accept(entry)) continue;
+    if (
+      convert &&
+      (index.placeGlosses || prepared.alias || phrase) &&
+      entry.conversions &&
+      (!options.canConvert || options.canConvert(entry))
+    ) {
+      if (convert(entry, index)) wholeKnown = true;
+    }
     if (!options.knownWord || options.knownWord(entry)) {
       if (index.knownSpelling && querySpellings.has(index.knownSpelling))
         known.add(index.knownSpelling);
@@ -1083,6 +1206,7 @@ export function selectMatches<T extends LexicalEntry>(
     )
       rows.push({ entry, match: "component", position });
   }
+  for (const row of derived) rows.push(row);
   limit.check("search");
   return {
     rows,
