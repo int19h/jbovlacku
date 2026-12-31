@@ -561,7 +561,11 @@ for (const width of [390, 1280]) {
             `/api/v1/words/${f.words.cukta}`,
           async (route) => {
             reads++;
-            const response = await route.fetch();
+            const url = new URL(route.request().url());
+            expect(url.searchParams.get("spelling")).toBe(spelling);
+            // The wrapping case replaces only the display spelling of cukta.
+            if (order === "long") url.searchParams.set("spelling", "cukta");
+            const response = await route.fetch({ url: url.href });
             const json = await response.json();
             await hold;
             if (expired)

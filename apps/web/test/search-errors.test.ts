@@ -230,7 +230,7 @@ test("lujvo etymology hint covers all languages and Settings matches the guide",
   await page.route(`**/api/v1/words/${encodeURIComponent(built.wordId)}*`, async (route) => {
     const real = await (
       await route.fetch({
-        url: new URL(`/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`, page.url()).href,
+        url: new URL(`/api/v1/words/${encodeURIComponent(fixture().words.cukta)}?spelling=cukta`, page.url()).href,
       })
     ).json();
     const ids = [built.en.envelope.id, built.fr.envelope.id].sort();
@@ -239,6 +239,7 @@ test("lujvo etymology hint covers all languages and Settings matches the guide",
         ...real,
         word: { language: "jbo", spelling: "vlacku" },
         definitions: ids,
+        languages: { [built.en.envelope.id]: "en", [built.fr.envelope.id]: "fr" },
         rafsi: [],
         assignments: [],
         layers: [ids],
@@ -605,7 +606,7 @@ test("search hits cover all four combinations of text and rank in site and perso
 }) => {
   const f = fixture();
   const realWordRes = await page.request.get(
-    `/api/v1/words/${encodeURIComponent(f.words.cukta)}?inputs=1`,
+    `/api/v1/words/${encodeURIComponent(f.words.cukta)}?spelling=cukta&inputs=1`,
   );
   const realWord = await realWordRes.json();
   const cuktaEnv = await (
@@ -860,7 +861,7 @@ test("wizard first step marks retired definitions and does not count them as act
   await page.goto("/new/meaning?word=blanu");
   const typed = page.locator('div[aria-label="Typed word"]');
   await expect(typed).toContainText("Already exists: blanu (1 retired result).");
-  await expect(typed).not.toContainText("Only retired definitions");
+  await expect(typed).not.toContainText("All definitions written for this word are retired");
   await expect(typed.locator("li").first()).toContainText("Retired");
 
   // 2. Mix of 1 active and 1 retired in local package.
@@ -885,7 +886,7 @@ test("wizard first step marks retired definitions and does not count them as act
   await page.goto("/new/meaning?word=cukta");
   await typed.getByRole("button", { name: "Check this word on the server" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Check", exact: true }).click();
-  await expect(typed).toContainText("Only retired definitions exist: cukta (1 retired).");
+  await expect(typed).toContainText("All definitions written for this word are retired: cukta (1 retired).");
   await expect(typed.locator("li").first()).toContainText("Retired");
   conflict = true;
   await page.goto("/new/meaning?word=cukta");
@@ -1037,7 +1038,7 @@ test("retired search hits match word-page score wording in both views, in Simila
 }) => {
   const f = fixture();
   const realWord = await (
-    await page.request.get(`/api/v1/words/${encodeURIComponent(f.words.cukta)}?inputs=1`)
+    await page.request.get(`/api/v1/words/${encodeURIComponent(f.words.cukta)}?spelling=cukta&inputs=1`)
   ).json();
   const cuktaEnv = await (
     await page.request.get(`/api/v1/events/${encodeURIComponent(f.definitions.cukta1)}`)

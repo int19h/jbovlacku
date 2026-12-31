@@ -10,7 +10,7 @@ export type SearchResult = {
 };
 
 /** A results page shows at most this many hits of one search. */
-const SEARCH_HITS = 1000;
+export const SEARCH_HITS = 1000;
 /** Each hit and each definition ID that a hit names counts as one. */
 const TOTAL_SIZE = 20000;
 const sizeOf = (hits: SearchResult["hits"]) =>
