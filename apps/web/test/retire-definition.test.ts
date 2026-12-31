@@ -877,6 +877,7 @@ for (const place of ["word", "definition"] as const)
     await expect(action(entry, "Retire")).toBeVisible();
     const words = "**/api/v1/words/**";
     const old = await wordAnswer(page, spelling);
+    if (place === "word") Object.assign(old, { virtuals: [], virtual_statuses: [] });
     let state: "pending" | "unknown" | "inert" | "failed" = "pending";
     await page.route(words, (route) =>
       state === "failed" ? route.fulfill(REFUSE) : route.fulfill({ json: old }),

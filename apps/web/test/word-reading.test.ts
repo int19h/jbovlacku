@@ -112,12 +112,12 @@ async function serveWord(
     const real = await (
       await route.fetch({
         url: new URL(
-          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`,
+          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}?spelling=cukta`,
           page.url() || "http://127.0.0.1",
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: { ...real.languages, ...Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])) }, ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const url = decodeURIComponent(route.request().url());
@@ -269,7 +269,7 @@ test("the example reads the chosen language and claims, then the rest on All", a
     console.log(
       `word-reading counts language ${JSON.stringify({ ...counts })}`,
     );
-    expect(counts).toEqual({ word: 1, event: 29, body: 4 });
+    expect(counts).toEqual({ word: 1, event: 4, body: 4 });
     await expect(page.getByText("English one", { exact: true })).toBeVisible();
     await expect(page.getByText("English two", { exact: true })).toBeVisible();
     await expect(page.getByText("French 0", { exact: true })).toHaveCount(0);
@@ -495,7 +495,7 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
     expect(await articles.evaluateAll((rows) => rows.map((r) => r.dataset.key)))
       .toEqual([ids[1], ids[0], ids[2], ids[3], ids[4]]);
     await expect(page.getByText(
-      "Definitions with your judgments appear first, followed by event order.",
+      "Definitions with your judgments appear first, then the rest in a fixed order unrelated to quality.",
     )).toBeVisible();
   } finally {
     release();
@@ -1052,10 +1052,10 @@ test("a retried header matches the first read for the chosen language and for an
   await serveWord(page, records, wordPatch("brodatest", ids));
   await failHeaders(page, ids, held);
   await page.goto("/word/brodatest?lang=en");
-  await expect(page.getByText("Could not load this definition.")).toHaveCount(3);
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(2);
   held.on = false;
   const retries = page.getByRole("button", { name: "Retry reading" });
-  for (let n = 0; n < ids.length; n++) {
+  for (let n = 0; n < 2; n++) {
     const before = await retries.count();
     await retries.first().click();
     await expect(retries).toHaveCount(before - 1);
@@ -1155,6 +1155,7 @@ test("a late header of another language does not hold an author name", async ({
     [english.envelope.header.issuer, "Ada Ready"],
   ]);
   await nameAuthors(page, names);
+  let frenchReads = 0;
   let releaseFrench = () => {};
   const gate = new Promise<void>((resolve) => {
     releaseFrench = resolve;
@@ -1166,7 +1167,7 @@ test("a late header of another language does not hold an author name", async ({
   );
   await page.route("**/api/v1/events/**", async (route) => {
     const url = decodeURIComponent(route.request().url());
-    if (url.includes(french.envelope.id)) await gate;
+    if (url.includes(french.envelope.id)) { frenchReads++; await gate; }
     return route.fallback();
   });
   try {
@@ -1175,6 +1176,8 @@ test("a late header of another language does not hold an author name", async ({
     await expect(page.locator("article.definition .identity-link bdi")).toHaveText(
       "Ada Ready",
     );
+    expect(frenchReads).toBe(0);
+    await expect(page.locator("nav.tabs a", { hasText: "French" }).locator(".meta")).toHaveText("1");
     await expect(page.getByText("French later", { exact: true })).toHaveCount(0);
   } finally {
     releaseFrench();
@@ -2801,7 +2804,7 @@ for (const personal of [false,true]) {
     await expect(page.locator("h1")).toHaveText("se cukta");
     expect(new URL(page.url()).searchParams.get("base")).toBe(id);
     await expect(page.locator("article .score:not(.unavailable)")).toBeVisible();
-    await expect(page.locator("article button")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(1);
     const target = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!);
     await expect(page.locator("article.definition")).toHaveAttribute("data-key", target);
     await page.locator(".judgment-details summary").click();
@@ -2895,11 +2898,11 @@ test("exact conversion distinguishes failed, withheld and missing bodies and una
   }
 });
 
-test("a retired conversion shows its calculated score in both views", async ({ page }) => {
+test("a retired conversion shows its calculated score in both views", async ({ page, browserName }) => {
   const { startCore, Signatory, deliver } = await import("./retire-rig.ts");
   await startCore();
   const author = new Signatory();
-  const word = { language: "jbo" as const, spelling: "tavla" };
+  const word = { language: "jbo" as const, spelling: browserName === "chromium" ? "tavla" : "tavle" };
   const { wordId } = await import("../../../packages/core/src/index.ts");
   const base = author.sign({
     kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
@@ -2913,7 +2916,7 @@ test("a retired conversion shows its calculated score in both views", async ({ p
   const path = "/definition/" + id;
   await page.goto(path);
   await page.getByText("Place conversions", { exact: true }).click();
-  const url = (await page.getByRole("link", { name: "se tavla", exact: true }).getAttribute("href"))!;
+  const url = (await page.getByRole("link", { name: "se " + word.spelling, exact: true }).getAttribute("href"))!;
   const details = page.locator(".judgment-details");
   for (const personal of [false, true]) {
     if (personal) {
@@ -2921,9 +2924,9 @@ test("a retired conversion shows its calculated score in both views", async ({ p
       await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
       await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
     }
-    for (const target of [url, path]) {
+    for (const target of [url, path, "/conversion/" + word.spelling + "/se"]) {
       await page.goto(target);
-      if (target === url) await expect(page.locator("main")).toContainText("The base definition is retired.");
+      if (target !== path) await expect(page.locator("main")).toContainText("The base definition is retired.");
       await expect(page.locator("article .score").first()).toHaveText("0");
       await details.locator("summary").click();
       await expect(details).toContainText("Direct reviewers");
@@ -2972,6 +2975,175 @@ test("exact conversion stays readable without automatic spelling recognition", a
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
+for (const personal of [false, true]) {
+  test(`conversion group reads canonical spelling and alias, personal = ${personal}`, async ({ page }) => {
+    if (personal) {
+      await page.goto("/trust");
+      await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+      await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+    }
+    const counts = countReads(page);
+    await page.goto("/word/cukta?lang=en");
+    await settledWord(page);
+    const before = { ...counts };
+    await page.getByText("Place conversions", { exact: true }).click();
+    const links = page.locator('#place-conversions a[href="/conversion/cukta/se?lang=en"]');
+    await expect(links).toHaveCount(3);
+    expect(counts).toEqual(before);
+    await links.first().click();
+    const cards = page.locator("article.definition");
+    const books = cards.filter({ has: page.getByRole("group", { name: "Your judgment on se cukta" }) });
+    for (const path of ["", "/word/se%20cukta", "/word/selcku"]) {
+      // Another word can also claim cku. Read the exact layers for this alias.
+      const alias = path === "/word/selcku" ? page.waitForResponse("**/api/v1/words/**") : null;
+      if (path) await page.goto(path);
+      await expect(page.locator(".rafsi-line")).toHaveCount(path === "/word/selcku" ? 1 : 0);
+      await settledWord(page);
+      const order = alias && (await (await alias).json()).layers.flat();
+      await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(order?.length ?? 3);
+      if (order)
+        expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual(order);
+      else await expect(cards).toHaveCount(3);
+      await expect(books).toHaveCount(3);
+      await expect(page.locator("main")).not.toContainText("lists no definition");
+      await expect(books.first()).toContainText("Derived from cukta");
+      await expect(books.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
+      if (!path) {
+        await page.locator('a[href="/conversion/cukta/se?lang=all"]').click();
+        await expect(page).toHaveURL(/conversion\/cukta\/se\?lang=all/);
+      }
+    }
+    const id = await books.first().getAttribute("data-key");
+    await books.first().getByText("Permanent link").click();
+    await expect(page.locator("article.definition")).toHaveAttribute("data-key", id!);
+    await page.getByText("All definitions").click();
+    await expect(cards).toHaveCount(3);
+  });
+}
+
+test("conversion group retries missing base reads and keeps ordinary phrases plain", async ({ page }) => {
+  await page.route("**/api/v1/bodies/**", route => route.abort());
+  await page.goto("/word/se%20cukta");
+  await expect(page.getByText("Could not load this conversion.")).toHaveCount(3);
+  await page.unroute("**/api/v1/bodies/**");
+  await page.getByText("Retry reading").first().click();
+  await expect(page.locator("article.definition").first()).toBeVisible();
+  await page.goto("/word/mi%20klama");
+  await expect(page.locator("main")).toContainText("lists no definition");
+  await expect(page.locator("main")).not.toContainText("conversion");
+});
+
+test("conversion group uses combined layers, language counts and separate stored actions", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "selcku" };
+    return [make(75, 1, word, "en", {}), make(76, 2, word, "fr", {})];
+  });
+  await serveWord(page, records, {});
+  const ids = records.map((r: any) => r.envelope.id);
+  let order: string[] = [];
+  await page.route("**/api/v1/words/**", async route => {
+    const w = await (await route.fetch()).json();
+    const virtual = (w.virtuals ?? []).map((v: any) => v.id);
+    order = [virtual[0], ids[0], ...virtual.slice(1)];
+    await route.fulfill({ json: {
+      ...w, ...wordPatch("selcku", [...ids].sort()),
+      languages: { ...w.languages, [ids[0]]: "en", [ids[1]]: "fr" },
+      layers: [[order[0]], order.slice(1), [ids[1]]],
+      scores: [...w.scores, ...ids.map(zeroScore)],
+    } });
+  });
+  await page.goto("/word/selcku?lang=en");
+  await settledWord(page);
+  const cards = page.locator("article.definition");
+  await expect(cards.filter({ hasText: "Derived from cukta" })).toHaveCount(3);
+  expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual(order);
+  await expect(cards.nth(1)).toContainText("Written for selcku");
+  await expect(cards.nth(1).getByRole("link", { name: /This definition/ })).toBeVisible();
+  await expect(cards.first().getByRole("link", { name: /This definition/ })).toHaveCount(0);
+  const all = page.locator('a[href="/word/selcku?lang=all"]');
+  await expect(all).toContainText(String(order.length + 1));
+  await expect(page.locator('a[href="/word/selcku?lang=fr"]')).toContainText("1");
+  await all.click();
+  await expect(cards).toHaveCount(order.length + 1);
+  expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.key))).toEqual([...order, ids[1]]);
+});
+
+async function baseWithPlaces(spelling: string) {
+  const { Signatory } = await import("./retire-rig.ts");
+  const { wordId } = await import("../../../packages/core/src/index.ts");
+  const word = { language: "jbo" as const, spelling };
+  const writer = new Signatory();
+  const template = new Signatory().define(spelling, "Independent spelling.");
+  return writer.sign({
+    kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
+  }, {
+    ...(template.body as object), text: [[1, " contains ", 2, "."]],
+    frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] },
+  });
+}
+
+test("conversion group honors existing judgments on real mixed answers in both views", async ({ page, browserName }) => {
+  const { deliver, openInApp, signIn, Signatory, startCore } = await import("./retire-rig.ts");
+  const { wordId } = await import("../../../packages/core/src/index.ts");
+  await startCore();
+  // Each browser has a separate group. A vote on an alias also changes
+  // reviewer details for the same target on its exact page.
+  const base = browserName === "chromium" ? "pilno" : "nelci";
+  const spelling = "sel" + base;
+  const stored = new Signatory().define(spelling, "An independent definition.");
+  await deliver(page, stored, await baseWithPlaces(base), await baseWithPlaces(base));
+  const id = wordId({ language: "jbo", spelling });
+  const answer = await (await page.request.get(`/api/v1/words/${id}?spelling=${spelling}`)).json();
+  const layer = answer.layers.find((group: string[]) => group.filter(id => id.startsWith("jvv1:")).length > 1);
+  const target = layer.filter((id: string) => id.startsWith("jvv1:")).at(-1);
+  const virtual = answer.virtuals.find((ref: any) => ref.id === target).descriptor;
+  const reader = new Signatory();
+  await deliver(page, reader.sign({ kind: "judgment.set", target, virtual, value: "bless" }));
+  await signIn(page, reader, { myJudgmentsFirst: true });
+  for (const personal of [false, true]) {
+    if (personal) {
+      await openInApp(page, "/trust");
+      await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+      await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+    }
+    await openInApp(page, "/word/" + spelling);
+    await settledWord(page);
+    const cards = page.locator("article.definition");
+    await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(3);
+    await expect(page.locator('article[data-key^="jvv1:"]')).toHaveCount(2);
+    await expect(page.locator(`article[data-key="${stored.envelope.id}"]`)).toContainText("Written for " + spelling);
+    const first = page.locator('article[data-key^="jvv1:"]').first();
+    await expect(first).toHaveAttribute("data-key", target);
+    if (!personal) {
+      const request = page.waitForRequest(r => new URL(r.url()).searchParams.has("reviewers"));
+      await first.locator(".judgment-details summary").click();
+      const url = new URL((await request).url());
+      expect(url.searchParams.get("spelling")).toBe("se " + base);
+      expect(decodeURIComponent(url.pathname)).toBe("/api/v1/words/" + wordId({ language: "jbo", spelling: "se " + base }));
+    }
+  }
+});
+
+test("conversion group keeps the exact spelling of each verified base", async ({ page, browserName }) => {
+  const { deliver, startCore } = await import("./retire-rig.ts");
+  await startCore();
+  const spelling = browserName === "chromium" ? "Cukta" : "cukta.";
+  const record = await baseWithPlaces(spelling);
+  await deliver(page, record);
+  await page.goto(`/word/${spelling}#place-conversions`);
+  const path = `/conversion/${spelling}/se?lang=en`;
+  await page.locator(`#place-conversions a[href="${path}"]`).click();
+  await settledWord(page);
+  const card = page.locator("article.definition").filter({ hasText: "contains" });
+  await expect(card.getByRole("link", { name: spelling, exact: true })).toHaveAttribute(
+    "href", "/definition/" + encodeURIComponent(record.envelope.id),
+  );
+  await expect(card.getByText("se " + spelling, { exact: true })).toHaveAttribute("href", path);
+  await expect(page.locator('article a[href="/conversion/cukta/se?lang=en"]')).toHaveCount(3);
+  await expect(page.getByText(/This view lists no conversion/)).toHaveCount(0);
+});
+
 test("context belongs in details after numbered places and in an empty strip", async ({ page }) => {
   await page.goto("/");
   const records = await build(page, definitionRecord, make => [[], [{ index: 1 }]].map((places, i) =>
@@ -2988,6 +3160,18 @@ test("context belongs in details after numbered places and in an empty strip", a
     await card.getByText("Places in detail").click();
     await expect(card).toContainText("Frame: predicate, depends on context.");
   }
+});
+
+test("a language that contradicts a signed header gives a reason instead of a card", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, make => [
+    make(87, 1, { language: "jbo", spelling: "brodatest" }, "fr", { text: [["French only"]] }),
+  ]);
+  const id = records[0].envelope.id;
+  await serveWord(page, records, wordPatch("brodatest", [id], { languages: { [id]: "en" } }));
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText(/disagree about its language/)).toBeVisible();
+  await expect(page.getByText("French only")).toHaveCount(0);
 });
 
 test("exact conversion keeps a heading and keyboard focus across loading, unavailable states and retry", async ({ page }) => {
@@ -3087,6 +3271,10 @@ test("place conversions and converted cards isolate author glosses and text in b
   await page.getByText("Place conversions", { exact: true }).click();
   const convRow = page.locator(".word-head details .body p").first();
   await expect(convRow.locator("bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+  await page.goto("/word/klama?lang=en");
+  await settledWord(page);
+  await page.locator("#place-conversions summary").click();
+  await expect(page.locator("#place-conversions bdi[lang=ar]")).toHaveText([rtlGloss, senseText]);
 });
 
 test("the repeated-place note reads as running text on a phone", async ({ page }) => {

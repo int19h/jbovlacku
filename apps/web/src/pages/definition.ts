@@ -145,7 +145,7 @@ export async function definitionPage(
   head.append(el("h1", { lang: "jbo", text: spelling ?? "Definition" }));
   if (spelling)
     head.append(
-      link("All definitions", routes.word(spelling), { class: "small" }),
+      link("All definitions", routes.word(spelling, definition.body?.language), { class: "small" }),
     );
   // The lead line names the comparison only once it is on the page and
   // compares with a real parent of this revision.

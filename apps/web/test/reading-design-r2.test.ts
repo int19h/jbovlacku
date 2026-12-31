@@ -212,6 +212,7 @@ test("reading language lists show names and hide the test tag", async ({
           ...base,
           word: synthetic.word,
           definitions: ids,
+          languages: Object.fromEntries(ids.map((id: string, i: number) => [id, tags[i]])),
           rafsi: [],
           assignments: [],
           scores: [],

@@ -52,6 +52,8 @@ export type ConvertedContent = Pick<DefinitionBody,
 
 export interface DefinitionBlockOptions {
   converted?: {
+    descriptor: import("../../../../packages/core/src/browser.ts").VirtualDescriptor;
+    snapshot: string;
     content: ConvertedContent;
     id: string;
     word: string;
@@ -534,11 +536,19 @@ export function definitionBlock(
   // sentence to judge. Clear stays for a judgment of one's own, so taking back
   // stays possible even when the body cannot be read.
   if (!options.preview) {
+    const choice = definitionTarget(body, id);
+    if (converted) {
+      choice.name = converted.content.word.spelling;
+      choice.publicJudgment = () =>
+        `This judgment is public. “${choice.name}” is derived from the definition of “${record.body!.word.spelling}” by \u2068${author.node.textContent}\u2069.`;
+      choice.details = [];
+    }
     const target = {
       id,
       word: converted?.word ?? envelope.header.action.word as string,
       spelling: body?.word.spelling,
-      choice: definitionTarget(body, id),
+      converted,
+      choice,
     };
     const judgmentOptions = {
       score: options.score,
@@ -670,6 +680,7 @@ export function definitionBlock(
       article.append(disclosure("Base definition", () => [
         p("The browser computed this conversion. The base author did not sign the converted text.", "small"),
         p(`Conversion ${id}`, "small fingerprint"),
+        p(`Base definition ${envelope.id}`, "small fingerprint"),
         ...sourceDisclosureBody(envelope, record.body),
       ]));
       return article;

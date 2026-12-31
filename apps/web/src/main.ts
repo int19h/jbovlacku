@@ -239,6 +239,7 @@ async function start() {
   const pages: Record<string, Page> = {
     "": searchPage,
     search: searchPage,
+    conversion: wordPage,
     word: wordPage,
     words: wordPage,
     definition: definitionPage,
