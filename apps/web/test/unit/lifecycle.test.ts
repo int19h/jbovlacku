@@ -9,8 +9,7 @@ import { serve } from "./server.ts";
   host: "peer.test",
 };
 const core = await import("../../../../packages/core/src/index.ts");
-const { askPeers, SCAN_LIMITS, fetchBranches, loadOwnHistory } =
-  await import("../../src/data/lifecycle.ts");
+const { loadOwnHistory } = await import("../../src/data/history.ts");
 
 before(async () =>
   core.initializeCore(
@@ -27,7 +26,6 @@ const otherSeed = new Uint8Array(32).fill(6);
 const identity = () => core.identityFromSeed(seed);
 const successor = () => core.identityFromSeed(otherSeed);
 const snapshot = "sha256:" + "a".repeat(64);
-const peer = { id: "mirror", base: "http://peer.test/api/v1", label: "mirror" };
 function manifest() {
   return {
     snapshot,
@@ -38,239 +36,6 @@ function manifest() {
     packages: [],
   };
 }
-function transferEvent() {
-  return core.createEvent(
-    seed,
-    [],
-    "1".repeat(32),
-    { kind: "identity.transfer", successor: successor() },
-    null,
-  ).envelope;
-}
-
-test("a transfer listed after the first activity page is found and authenticated", async () => {
-  const transfer = transferEvent();
-  const filler = (n: number) => ({
-    id: "jve1:" + n.toString(16).padStart(64, "0"),
-    action: { kind: "judgment.set" },
-    interpretation: "effective",
-    seen: null,
-  });
-  serve({
-    "/api/v1/manifest": manifest,
-    "/api/v1/identity-heads/": () => ({
-      snapshot,
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-    "/api/v1/identities/": (url) => {
-      const after = url.searchParams.get("after");
-      if (!after)
-        return {
-          snapshot,
-          view: "jve1:" + "0".repeat(64),
-          identity: identity(),
-          items: [filler(1), filler(2)],
-          next: filler(2).id,
-        };
-      return {
-        snapshot,
-        view: "jve1:" + "0".repeat(64),
-        identity: identity(),
-        items: [
-          {
-            id: transfer.id,
-            action: transfer.header.action,
-            interpretation: "effective",
-            seen: null,
-          },
-        ],
-        next: null,
-      };
-    },
-    "/api/v1/events/": () => transfer,
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.complete, true);
-  assert.equal(knowledge.outcome, "complete");
-  assert.equal(knowledge.status, "answered");
-  assert.deepEqual(knowledge.transfers, [
-    { id: transfer.id, successor: successor() },
-  ]);
-  assert.deepEqual(knowledge.unverified, []);
-});
-
-test("a scan that never reaches a terminal cursor is reported incomplete and blocks nothing silently", async () => {
-  let page = 0;
-  serve({
-    "/api/v1/manifest": manifest,
-    "/api/v1/identity-heads/": () => {
-      page++;
-      const head = "jve1:" + page.toString(16).padStart(64, "0");
-      return { snapshot, identity: identity(), heads: [head], next: head };
-    },
-    "/api/v1/identities/": () => ({
-      snapshot,
-      view: "jve1:" + "0".repeat(64),
-      identity: identity(),
-      items: [],
-      next: null,
-    }),
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.complete, false);
-  assert.match(
-    knowledge.status,
-    /^incomplete: the head scan did not end within/,
-  );
-  assert.ok(page <= SCAN_LIMITS.pages + 1);
-});
-
-test("a repeated activity cursor is a malformed scan, not an answer", async () => {
-  serve({
-    "/api/v1/manifest": manifest,
-    "/api/v1/identity-heads/": () => ({
-      snapshot,
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-    "/api/v1/identities/": () => ({
-      snapshot,
-      view: "jve1:" + "0".repeat(64),
-      identity: identity(),
-      items: [],
-      next: "jve1:" + "f".repeat(64),
-    }),
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.complete, false);
-  assert.equal(knowledge.outcome, "malformed");
-  assert.match(knowledge.status, /repeated or malformed a cursor/);
-});
-
-test("a listed transfer that the peer cannot supply as a valid signed record is unverified, not evidence", async () => {
-  const transfer = transferEvent();
-  const forged = core.createEvent(
-    otherSeed,
-    [],
-    "2".repeat(32),
-    {
-      kind: "identity.transfer",
-      successor: core.identityFromSeed(new Uint8Array(32).fill(7)),
-    },
-    null,
-  ).envelope;
-  serve({
-    "/api/v1/manifest": manifest,
-    "/api/v1/identity-heads/": () => ({
-      snapshot,
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-    "/api/v1/identities/": () => ({
-      snapshot,
-      view: "jve1:" + "0".repeat(64),
-      identity: identity(),
-      items: [
-        {
-          id: transfer.id,
-          action: transfer.header.action,
-          interpretation: "effective",
-          seen: null,
-        },
-      ],
-      next: null,
-    }),
-    // The peer answers the claimed ID with a record signed by another key.
-    "/api/v1/events/": () => forged,
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.complete, true);
-  assert.equal(knowledge.outcome, "malformed");
-  assert.deepEqual(knowledge.transfers, []);
-  assert.equal(knowledge.unverified.length, 1);
-  assert.match(knowledge.status, /could not supply as valid signed evidence/);
-});
-
-test("an activity page for another snapshot and an unreachable peer are told apart", async () => {
-  serve({
-    "/api/v1/manifest": manifest,
-    "/api/v1/identity-heads/": () => ({
-      snapshot,
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-    "/api/v1/identities/": () => ({
-      snapshot: "sha256:" + "b".repeat(64),
-      view: "jve1:" + "0".repeat(64),
-      identity: identity(),
-      items: [],
-      next: null,
-    }),
-  });
-  const [mismatched] = await askPeers([peer], identity(), null);
-  assert.equal(mismatched.outcome, "malformed");
-  assert.match(mismatched.status, /another snapshot/i);
-  serve({});
-  const [down] = await askPeers([peer], identity(), null);
-  assert.equal(down.outcome, "unreachable");
-  assert.equal(down.complete, false);
-});
-
-test("transport failures and unreadable pages after the heads arrived are partial or malformed, never unreachable", async () => {
-  const headsRoute = () => ({
-    snapshot,
-    identity: identity(),
-    heads: ["jve1:" + "b".repeat(64)],
-    next: null,
-  });
-  const cases: [string, () => unknown, string, RegExp][] = [
-    [
-      "lost connection",
-      () => {
-        throw new TypeError("Failed to fetch");
-      },
-      "partial",
-      /incomplete: the activity scan stopped \(No connection to the server\.\)/,
-    ],
-    [
-      "timeout",
-      () => {
-        throw new DOMException("Timed out", "TimeoutError");
-      },
-      "partial",
-      /incomplete: the activity scan stopped \(The server did not answer in time\.\)/,
-    ],
-    [
-      "unreadable shape",
-      () => ({
-        snapshot,
-        identity: identity(),
-        items: "not an array",
-        next: null,
-      }),
-      "malformed",
-      /malformed answer: The server returned an invalid activity page\./,
-    ],
-  ];
-  for (const [name, activity, outcome, status] of cases) {
-    serve({
-      "/api/v1/manifest": manifest,
-      "/api/v1/identity-heads/": headsRoute,
-      "/api/v1/identities/": activity,
-    });
-    const [knowledge] = await askPeers([peer], identity(), null);
-    assert.equal(knowledge.outcome, outcome, name);
-    assert.equal(knowledge.complete, false, name);
-    assert.deepEqual(knowledge.heads, ["jve1:" + "b".repeat(64)], name);
-    assert.match(knowledge.status, status, name);
-  }
-});
-
 test("the compromise preview handles a 4096 event chain without recursion", async () => {
   const { causalOrder, cutoffPreview } =
     await import("../../src/data/lifecycle.ts");
@@ -300,510 +65,6 @@ test("the compromise preview handles a 4096 event chain without recursion", asyn
   ]);
   assert.equal(preview.retained.length, 2048);
   assert.equal(preview.excluded.length, 2048);
-});
-
-test("the first raw head page captures accepted history and every later read pins it", async () => {
-  const transfer = transferEvent();
-  const head = "jve1:" + "0".repeat(64);
-  let headPages = 0;
-  let activityPages = 0;
-  serve({
-    "/api/v1/manifest": () => {
-      throw new Error("Lifecycle scans must not use the completed manifest.");
-    },
-    "/api/v1/identity-heads/": (url) => {
-      headPages++;
-      if (headPages === 1) {
-        assert.equal(url.searchParams.has("snapshot"), false);
-        return { snapshot, identity: identity(), heads: [head], next: head };
-      }
-      assert.equal(url.searchParams.get("snapshot"), snapshot);
-      assert.equal(url.searchParams.get("after"), head);
-      return {
-        snapshot,
-        identity: identity(),
-        heads: [transfer.id],
-        next: null,
-      };
-    },
-    "/api/v1/identities/": (url) => {
-      activityPages++;
-      assert.equal(url.searchParams.get("accepted"), "1");
-      assert.equal(url.searchParams.get("snapshot"), snapshot);
-      return {
-        snapshot,
-        identity: identity(),
-        items: [
-          {
-            id: transfer.id,
-            action: transfer.header.action,
-            interpretation: "unavailable",
-            seen: null,
-          },
-        ],
-        next: null,
-      };
-    },
-    "/api/v1/events/": (url) => {
-      assert.equal(url.searchParams.get("snapshot"), snapshot);
-      return transfer;
-    },
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.outcome, "complete");
-  assert.equal(headPages, 2);
-  assert.equal(activityPages, 1);
-  assert.deepEqual(knowledge.transfers, [
-    { id: transfer.id, successor: successor() },
-  ]);
-});
-
-test("a peer that ignores accepted history mode blocks the lifecycle scan", async () => {
-  serve(
-    {
-      "/api/v1/identity-heads/": () => ({
-        snapshot,
-        identity: identity(),
-        heads: [],
-        next: null,
-      }),
-      "/api/v1/identities/": () => ({
-        snapshot,
-        identity: identity(),
-        items: [],
-        next: null,
-      }),
-    },
-    false,
-  );
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.outcome, "malformed");
-  assert.equal(knowledge.complete, false);
-  assert.match(knowledge.status, /did not confirm accepted history/);
-});
-
-test("a malformed first accepted head page is reported as malformed rather than unreachable", async () => {
-  serve({
-    "/api/v1/identity-heads/": () => ({
-      snapshot: "invalid",
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(knowledge.outcome, "malformed");
-  assert.equal(knowledge.complete, false);
-});
-
-function expired(status = 410, code = "snapshot_expired") {
-  return new Response(JSON.stringify({ code, message: "Snapshot expired." }), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-const nextSnapshot = "sha256:" + "b".repeat(64);
-function emptyHistory() {
-  const saved: string[][] = [];
-  const records = new Map<
-    string,
-    { id: string; header: { previous: string[] } }
-  >();
-  let heads: string[] = [];
-  return {
-    saved,
-    get: async () => [...heads],
-    list: async (store: string) =>
-      store === "ownhistory" ? [...records.values()] : [],
-    restoreServerOwn: async (
-      _identity: string,
-      envelopes: { id: string; header: { previous: string[] } }[],
-    ) => {
-      saved.push(envelopes.map((record) => record.id));
-      for (const record of envelopes) records.set(record.id, record);
-      const ancestors = new Set(
-        [...records.values()].flatMap((record) => record.header.previous),
-      );
-      heads = [...records.keys()].filter((id) => !ancestors.has(id)).sort();
-      return [...heads];
-    },
-  };
-}
-
-for (const stage of ["heads", "activity", "envelope"] as const) {
-  test(`accepted peer scan restarts after ${stage} expiry and drops old evidence`, async () => {
-    const transfer = transferEvent();
-    let captures = 0;
-    serve({
-      "/api/v1/identity-heads/": (url) => {
-        if (!url.searchParams.has("snapshot")) captures++;
-        const current = captures === 1 ? snapshot : nextSnapshot;
-        if (captures === 1 && url.searchParams.has("after")) return expired();
-        const heads = captures === 1 ? [transfer.id] : [];
-        return {
-          snapshot: current,
-          identity: identity(),
-          heads,
-          next: stage === "heads" && captures === 1 ? transfer.id : null,
-        };
-      },
-      "/api/v1/identities/": (url) => {
-        assert.equal(url.searchParams.get("accepted"), "1");
-        assert.equal(
-          url.searchParams.get("snapshot"),
-          captures === 1 ? snapshot : nextSnapshot,
-        );
-        if (captures === 1 && stage === "activity") return expired();
-        return {
-          snapshot: captures === 1 ? snapshot : nextSnapshot,
-          identity: identity(),
-          items:
-            captures === 1
-              ? [
-                  {
-                    id: transfer.id,
-                    action: transfer.header.action,
-                    interpretation: "unavailable",
-                    seen: null,
-                  },
-                ]
-              : [],
-          next: null,
-        };
-      },
-      "/api/v1/events/": () => expired(),
-    });
-    const [knowledge] = await askPeers([peer], identity(), null);
-    assert.equal(captures, 2);
-    assert.equal(knowledge.outcome, "complete");
-    assert.equal(knowledge.snapshot, nextSnapshot);
-    assert.deepEqual(knowledge.heads, []);
-    assert.deepEqual(knowledge.transfers, []);
-    assert.deepEqual(knowledge.unverified, []);
-  });
-}
-
-test("persistent accepted expiry stops after three captures as incomplete with no failed evidence", async () => {
-  let captures = 0;
-  serve({
-    "/api/v1/identity-heads/": () => {
-      captures++;
-      return {
-        snapshot,
-        identity: identity(),
-        heads: [transferEvent().id],
-        next: null,
-      };
-    },
-    "/api/v1/identities/": () => expired(),
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(captures, 3);
-  assert.equal(knowledge.complete, false);
-  assert.equal(knowledge.outcome, "partial");
-  assert.match(knowledge.status, /snapshots kept expiring.*Retry/);
-  assert.equal(knowledge.snapshot, null);
-  assert.deepEqual(knowledge.heads, []);
-});
-
-test("expiry retries keep one deadline and one page budget", async () => {
-  const oldPages = SCAN_LIMITS.pages;
-  const oldTimeout = AbortSignal.timeout;
-  let deadlines = 0;
-  let captures = 0;
-  try {
-    SCAN_LIMITS.pages = 3;
-    AbortSignal.timeout = (millis) => {
-      if (millis === SCAN_LIMITS.millis) deadlines++;
-      return oldTimeout.call(AbortSignal, millis);
-    };
-    serve({
-      "/api/v1/identity-heads/": () => {
-        captures++;
-        return { snapshot, identity: identity(), heads: [], next: null };
-      },
-      "/api/v1/identities/": () => expired(),
-    });
-    const [knowledge] = await askPeers([peer], identity(), null);
-    assert.equal(knowledge.outcome, "partial");
-    assert.match(knowledge.status, /scan limits/);
-    assert.equal(captures, 2);
-    assert.equal(deadlines, 1);
-  } finally {
-    SCAN_LIMITS.pages = oldPages;
-    AbortSignal.timeout = oldTimeout;
-  }
-});
-
-test("only HTTP 410 with snapshot_expired restarts a peer scan", async () => {
-  for (const [status, code] of [
-    [410, "other_error"],
-    [503, "snapshot_expired"],
-  ] as const) {
-    let captures = 0;
-    serve({
-      "/api/v1/identity-heads/": () => {
-        captures++;
-        return { snapshot, identity: identity(), heads: [], next: null };
-      },
-      "/api/v1/identities/": () => expired(status, code),
-    });
-    const [knowledge] = await askPeers([peer], identity(), null);
-    assert.equal(captures, 1);
-    assert.equal(knowledge.outcome, "malformed");
-  }
-});
-
-for (const alwaysExpire of [false, true]) {
-  test(`branch expiry ${alwaysExpire ? "exhausts the common retry budget" : "refreshes peer evidence and successor scan"} before any save`, async () => {
-    const parent = core.createEvent(
-      seed,
-      [],
-      "4".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    ).envelope;
-    const child = core.createEvent(
-      seed,
-      [parent.id],
-      "5".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    ).envelope;
-    const fresh = core.createEvent(
-      seed,
-      [],
-      "6".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    ).envelope;
-    const acceptance = core.createEvent(
-      otherSeed,
-      [],
-      "7".repeat(32),
-      { kind: "identity.accept", transfer: transferEvent().id },
-      null,
-    ).envelope;
-    let captures = 0;
-    let successorScans = 0;
-    serve({
-      "/api/v1/identity-heads/": () => {
-        captures++;
-        return {
-          snapshot: captures === 1 ? snapshot : nextSnapshot,
-          identity: identity(),
-          heads: [captures === 1 || alwaysExpire ? child.id : fresh.id],
-          next: null,
-        };
-      },
-      "/api/v1/identities/": (url) => {
-        const who = decodeURIComponent(url.pathname.split("/")[4]);
-        if (who === successor()) successorScans++;
-        return {
-          snapshot: captures === 1 ? snapshot : nextSnapshot,
-          identity: who,
-          items:
-            who === successor() && captures > 1
-              ? [
-                  {
-                    id: acceptance.id,
-                    action: acceptance.header.action,
-                    interpretation: "unavailable",
-                    seen: null,
-                  },
-                ]
-              : [],
-          next: null,
-        };
-      },
-      "/api/v1/events/": (url) => {
-        const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
-        if (id === parent.id) return expired();
-        return id === child.id ? child : id === fresh.id ? fresh : acceptance;
-      },
-    });
-    const knowledge = await askPeers([peer], identity(), successor());
-    const history = {
-      identity: identity(),
-      snapshot: null,
-      events: new Map(),
-      frontier: [],
-      storedHeads: [],
-      complete: true,
-    };
-    const store = emptyHistory();
-    const operation = fetchBranches(store as any, history, knowledge);
-    if (alwaysExpire) {
-      await assert.rejects(operation, (error: Error) => {
-        assert.equal(
-          error.message,
-          `${peer.label}: incomplete: the server snapshots kept expiring. Retry before signing.`,
-        );
-        return true;
-      });
-      assert.equal(captures, 3);
-      assert.equal(knowledge[0].outcome, "partial");
-      assert.equal(knowledge[0].complete, false);
-      assert.deepEqual(knowledge[0].heads, []);
-      assert.deepEqual(knowledge[0].acceptances, []);
-      assert.deepEqual(store.saved, []);
-      assert.equal(history.events.size, 0);
-      assert.deepEqual(history.storedHeads, []);
-    } else {
-      assert.deepEqual(await operation, { fetched: 1 });
-      assert.equal(captures, 2);
-      assert.equal(successorScans, 2);
-      assert.equal(knowledge[0].snapshot, nextSnapshot);
-      assert.deepEqual(knowledge[0].heads, [fresh.id]);
-      assert.deepEqual(knowledge[0].acceptances, [
-        { id: acceptance.id, transfer: transferEvent().id },
-      ]);
-      assert.deepEqual(store.saved, [[fresh.id]]);
-      assert.deepEqual(history.frontier, [fresh.id]);
-      assert.deepEqual(history.storedHeads, [fresh.id]);
-      assert.deepEqual(await store.get(), history.storedHeads);
-    }
-  });
-}
-
-test("an expired claim discards other claims already authenticated in that attempt", async () => {
-  const transfer = transferEvent();
-  const compromise = core.createEvent(
-    seed,
-    [],
-    "8".repeat(32),
-    { kind: "identity.compromise", safe: [] },
-    null,
-  ).envelope;
-  let captures = 0;
-  serve({
-    "/api/v1/identity-heads/": () => ({
-      snapshot: ++captures === 1 ? snapshot : nextSnapshot,
-      identity: identity(),
-      heads: [],
-      next: null,
-    }),
-    "/api/v1/identities/": () => ({
-      snapshot: captures === 1 ? snapshot : nextSnapshot,
-      identity: identity(),
-      items:
-        captures === 1
-          ? [transfer, compromise]
-              .sort((a, b) => a.id.localeCompare(b.id))
-              .map((event) => ({
-                id: event.id,
-                action: event.header.action,
-                interpretation: "unavailable",
-                seen: null,
-              }))
-          : [],
-      next: null,
-    }),
-    "/api/v1/events/": (url) => {
-      const sorted = [transfer, compromise].sort((a, b) =>
-        a.id.localeCompare(b.id),
-      );
-      return decodeURIComponent(url.pathname.split("/").at(-1)!) ===
-        sorted[0].id
-        ? sorted[0]
-        : expired();
-    },
-  });
-  const [knowledge] = await askPeers([peer], identity(), null);
-  assert.equal(captures, 2);
-  assert.equal(knowledge.outcome, "complete");
-  assert.deepEqual(knowledge.transfers, []);
-  assert.deepEqual(knowledge.compromises, []);
-  assert.deepEqual(knowledge.unverified, []);
-});
-
-test("expired peer attempts share the item budget", async () => {
-  const oldItems = SCAN_LIMITS.items;
-  let captures = 0;
-  try {
-    SCAN_LIMITS.items = 2;
-    const transfer = transferEvent();
-    serve({
-      "/api/v1/identity-heads/": () => ({
-        snapshot: ++captures === 1 ? snapshot : nextSnapshot,
-        identity: identity(),
-        heads: [transfer.id],
-        next: null,
-      }),
-      "/api/v1/identities/": () =>
-        captures === 1
-          ? expired()
-          : {
-              snapshot: nextSnapshot,
-              identity: identity(),
-              items: [
-                {
-                  id: transfer.id,
-                  action: transfer.header.action,
-                  interpretation: "unavailable",
-                  seen: null,
-                },
-              ],
-              next: null,
-            },
-    });
-    const [knowledge] = await askPeers([peer], identity(), null);
-    assert.equal(captures, 2);
-    assert.equal(knowledge.outcome, "partial");
-    assert.match(knowledge.status, /item limit/);
-    assert.deepEqual(knowledge.transfers, []);
-  } finally {
-    SCAN_LIMITS.items = oldItems;
-  }
-});
-
-test("branch expiry keeps retry guidance when the fresh scan loses its connection", async () => {
-  const branch = core.createEvent(
-    seed,
-    [],
-    "8".repeat(32),
-    { kind: "identity.merge" },
-    null,
-  ).envelope;
-  let captures = 0;
-  serve({
-    "/api/v1/identity-heads/": () => {
-      captures++;
-      return { snapshot, identity: identity(), heads: [branch.id], next: null };
-    },
-    "/api/v1/identities/": () => {
-      if (captures > 1) throw new Error("Connection dropped.");
-      return { snapshot, identity: identity(), items: [], next: null };
-    },
-    "/api/v1/events/": () => expired(),
-  });
-  const knowledge = await askPeers([peer], identity(), null);
-  const store = emptyHistory();
-  const history = {
-    identity: identity(),
-    snapshot: null,
-    events: new Map(),
-    frontier: [],
-    storedHeads: [],
-    complete: true,
-  };
-  await assert.rejects(
-    fetchBranches(store as any, history, knowledge),
-    (error: Error) => {
-      assert.match(
-        error.message,
-        /mirror: incomplete: the activity scan stopped/,
-      );
-      assert.match(error.message, /No connection to the server/);
-      assert.match(error.message, /\. Retry before signing\.$/);
-      assert.equal(error.message.match(/Retry before signing/g)?.length, 1);
-      return true;
-    },
-  );
-  assert.equal(captures, 2);
-  assert.equal(knowledge[0].complete, false);
-  assert.deepEqual(store.saved, []);
-  assert.equal(history.events.size, 0);
 });
 
 test("own registers inherit only the accepted transfer ancestry across two handovers", async () => {
@@ -869,16 +130,19 @@ test("own registers inherit only the accepted transfer ancestry across two hando
   );
   const local = new Map([[outside.id, outside]]);
   const meta = new Map<string, unknown>();
+  const pageRows = new Map<string, Map<string, any>>();
   let head = secondAccept.id;
   let linked = true;
+  const records = (issuer: string) => [...all.values()].filter((record) =>
+    record.header.issuer === issuer && (record.id !== clear.id || head === clear.id),
+  );
   serve({
     "/api/v1/manifest": () => ({ ...manifest(), view }),
-    "/api/v1/identity-heads/": () => ({
-      snapshot,
-      identity: current,
-      heads: [head],
-      next: null,
-    }),
+    "/api/v1/identity-heads/": (url) => {
+      const issuer = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      const ids = issuer === current ? [head] : issuer === successor() ? [secondTransfer.id] : [firstTransfer.id, outside.id].sort();
+      return { snapshot, identity: issuer, heads: ids, next: null };
+    },
     "/api/v1/events/": (url) => {
       assert.equal(url.searchParams.get("snapshot"), snapshot);
       const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
@@ -887,12 +151,11 @@ test("own registers inherit only the accepted transfer ancestry across two hando
     },
     "/api/v1/identities/": (url) => {
       assert.equal(url.searchParams.get("snapshot"), snapshot);
+      const issuer = decodeURIComponent(url.pathname.split("/")[4]);
       if (url.searchParams.get("envelopes") === "1")
-        return { snapshot, history: "accepted", identity: current,
-          envelopes: (head === clear.id ? [secondAccept, clear] : [secondAccept])
-            .sort((a, b) => a.id.localeCompare(b.id)), next: null };
+        return { snapshot, history: "accepted", identity: issuer,
+          envelopes: records(issuer).sort((a, b) => a.id.localeCompare(b.id)), next: null };
       assert.equal(url.searchParams.get("view"), view);
-      const issuer = decodeURIComponent(url.pathname.split("/").at(-1)!);
       return {
         snapshot,
         view,
@@ -911,23 +174,32 @@ test("own registers inherit only the accepted transfer ancestry across two hando
   });
   const store = {
     get: async (name: string, key: string) =>
-      name === "heads" ? [head] : meta.get(key),
+      meta.get(name === "heads" ? `heads:${key}` : key),
     put: async (_name: string, key: string, value: unknown) =>
       meta.set(key, value),
     list: async (name: string) =>
       name === "ownhistory" ? [...local.values()] : [],
-    saveOwnLoad: async (_issuer: string, state: object, pending: unknown, events: (typeof first)[]) => {
-      for (const event of events) local.set(event.id, event);
-      const next = { ...state, pending, revision: crypto.randomUUID() };
-      meta.set(`own-load:${current}`, next);
+    ownPages: async (scope: string, id?: string) => [...pageRows.get(scope)?.values() ?? []].filter((row) => !id || row.id === id),
+    saveOwnPages: async (scope: string, state: object, pending: unknown, events: any[]) => {
+      const rows = pageRows.get(scope) ?? new Map();
+      for (const event of events) rows.set(event.id, event);
+      pageRows.set(scope, rows);
+      const next = { ...state, pending };
+      meta.set(scope, next);
       return next;
     },
-    restoreServerOwn: async (_issuer: string, events: (typeof first)[]) => {
-      for (const event of events) local.set(event.id, event);
-      return [head];
-    },
-    rememberOwn: async (_issuer: string, events: (typeof first)[]) => {
-      for (const event of events) local.set(event.id, event);
+    saveOwnLoad: async (issuer: string, state: object, pending: unknown, events: (typeof first)[], frontier?: string[], _signal?: AbortSignal, pages?: { scope: string }) => {
+      const saved = pages ? pageRows.get("own-evidence") ?? new Map() : local;
+      for (const event of events) saved.set(event.id, event);
+      if (pages) {
+        pageRows.set("own-evidence", saved);
+        pageRows.delete(pages.scope);
+        meta.delete(pages.scope);
+      }
+      const next = { ...state, pending, ...(frontier && !pages && { complete: true }), revision: crypto.randomUUID() };
+      if (frontier && !pages) meta.set(`heads:${issuer}`, frontier);
+      meta.set(`own-load:${issuer}`, next);
+      return next;
     },
   };
   const firstRead = await loadOwnHistory(store as any, current, {

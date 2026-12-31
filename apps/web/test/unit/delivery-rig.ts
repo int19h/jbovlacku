@@ -365,6 +365,7 @@ export function rig(
   const records = new Map<string, OutboxItem>();
   const versions = new Map<string, number>();
   const heads = new Map<string, string[]>();
+  const loads = new Map<string, OwnLoad>();
   const history: Envelope[] = [];
   /** Each record as it was signed. The server knows it after a Discard too. */
   const signed = new Map<string, OutboxItem>();
@@ -709,7 +710,6 @@ export function rig(
       type: "read" | "list" | "history" | "commit",
       id?: string,
     ) => ({ tab: name, type, ...(id ? { id } : {}), open: true }) as const;
-    const loads = new Map<string, OwnLoad>();
     const store = {
       get: (table: string, id: string) =>
         table !== "outbox"
@@ -1152,6 +1152,7 @@ export function rig(
         const { envelope } = profile(77, [], "0");
         history.push(envelope);
         heads.set(identity, [envelope.id]);
+        loads.set(`own-load:${identity}`, { complete: true });
       }
       const session = {
         // The signer reads the outbox for the own history alone.
