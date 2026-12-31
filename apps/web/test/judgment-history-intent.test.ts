@@ -2323,3 +2323,92 @@ test("a late lookup stays with its read when another tab clears the judgment", a
     return [after.judgments.get(id).value, before.judgments.get(id).value];
   }, target)).toEqual(["clear", "bless"]);
 });
+
+test("a slow judgment refresh explains the wait and keeps focus", async ({ page }) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  const arrow = endorse(entry);
+  let reads = 0, release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await held;
+    await route.continue();
+  });
+  try {
+    await arrow.click();
+    await acceptFirstSignature(page, "Sign endorsement");
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(status(page)).not.toContainText("Updating your judgment…");
+    await expect(entry.locator('.score')).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(entry.getByText("Updating your judgment…")).toHaveCount(0);
+  await expect(arrow).toBeEnabled();
+  await expect(status(page)).not.toContainText("Updating your judgment…");
+});
+
+test("a reviewer count press survives the end of a judgment read", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 820 });
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const summary = details(entry);
+  let reads = 0, release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await held;
+    await route.continue();
+  });
+  try {
+    await endorse(entry).click();
+    await acceptFirstSignature(page, "Sign endorsement");
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await summary.scrollIntoViewIfNeeded();
+    const box = (await summary.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    release();
+    await expect(endorse(entry)).toBeEnabled();
+    await page.mouse.up();
+    await expect(summary.locator("..")).toHaveAttribute("open", "");
+  } finally {
+    release();
+  }
+});
+
+test("replacing a focused conflict link moves focus to the score", async ({ page }) => {
+  const target = fixture().definitions.cukta2;
+  const user = new Signatory();
+  await deliver(page, ...["bless", "curse"].map((value) =>
+    user.sign({ kind: "judgment.set", target, value }, null, [])));
+  await signIn(page, user);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  await expect(entry.locator(".own-judgment a")).toHaveCount(2);
+  await expect(entry.locator(".own-judgment a").nth(0)).toBeVisible();
+  await expect(entry.locator(".own-judgment a").nth(1)).toBeVisible();
+  let release!: () => void, releaseAfter!: () => void, reached!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const heldAfter = new Promise<void>((resolve) => { releaseAfter = resolve; });
+  const arrived = new Promise<void>((resolve) => { reached = resolve; });
+  let reads = 0;
+  await page.route(heads, async (route) => {
+    if (++reads === 1) { reached(); await held; } else await heldAfter;
+    await route.continue();
+  });
+  try {
+    await endorse(entry).press("Enter");
+    await arrived;
+    await page.keyboard.press("Tab");
+    await expect(entry.locator(".own-judgment a").first()).toBeFocused();
+    release();
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(entry.locator(".score")).toBeFocused();
+  } finally {
+    release();
+    releaseAfter();
+  }
+});
