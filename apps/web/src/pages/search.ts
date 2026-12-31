@@ -33,6 +33,7 @@ import {
   describe,
   append,
 } from "../lib/dom.ts";
+import { redraw } from "../lib/redraw.ts";
 import {
   listedLanguage,
   languageName,
@@ -1048,9 +1049,10 @@ function hitRow(
       selmaho.hidden = false;
     }
     if (preview.issuer) {
+      const line: Node[] = [];
       if (preview.attribution) {
         const author = preview.attribution.author;
-        meta.append(
+        line.push(
           author
             ? el("bdi", {
                 text: author,
@@ -1058,21 +1060,21 @@ function hitRow(
               })
             : text(`${preview.attribution.source} author unknown`),
         );
-        meta.append(
+        line.push(
           text(" · imported by "),
           identityLink(preview.issuer, null, { resolve: false }),
         );
         const date = sourceDate({
           legacy: { attribution: { dates: preview.attribution.dates } },
         } as never);
-        if (date) meta.append(text(` · ${date}`));
-      } else
-        meta.append(identityLink(preview.issuer, null, { resolve: false }));
+        if (date) line.push(text(` · ${date}`));
+      } else line.push(identityLink(preview.issuer, null, { resolve: false }));
       if (preview.notes)
-        meta.append(
+        line.push(
           text(" · "),
           link("notes", `${routes.definition(previewId)}#notes`),
         );
+      redraw(meta, line);
     }
   }
   const choice: ChoiceTarget = {
@@ -1181,26 +1183,14 @@ function hitRow(
         // lose the source author, date, and notes link, so a row whose
         // preview drew the line keeps it. A failed read never clears it.
         if (record.body || !preview?.issuer) {
-          // A reader may have focused a link of the preview line. The new
-          // line has links to the same places, so focus moves to the one
-          // with the same destination, without scrolling.
-          const focused =
-            document.activeElement instanceof HTMLAnchorElement &&
-            meta.contains(document.activeElement)
-              ? document.activeElement.getAttribute("href")
-              : null;
           const attributed = attribution(record.envelope, record.body);
-          meta.replaceChildren(attributed.node);
-          if (attributed.date) meta.append(text(` · ${attributed.date}`));
+          if (attributed.date) attributed.node.append(text(` · ${attributed.date}`));
           if (record.body?.notes.length)
-            meta.append(
+            attributed.node.append(
               text(" · "),
               link("notes", `${routes.definition(previewId)}#notes`),
             );
-          if (focused !== null)
-            [...meta.querySelectorAll("a")]
-              .find((anchor) => anchor.getAttribute("href") === focused)
-              ?.focus({ preventScroll: true });
+          redraw(meta, [...attributed.node.childNodes]);
         }
         if (
           preview?.selmaho === undefined &&

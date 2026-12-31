@@ -22,6 +22,7 @@ const {
   undoTrust,
   WORK_LIMIT,
 } = await import("../../src/data/history.ts");
+const { ownCheckVersion } = await import("../../src/data/store.ts");
 const { OwnState } = await import("../../src/app/context.ts");
 
 before(async () =>
@@ -154,8 +155,8 @@ function frontier(events: Envelope[], issuer: string) {
 }
 /** The parts of the browser store that the history read uses. */
 function browser(reader: Author, saved: Envelope[] = []) {
-  const outbox: Envelope[] = [...saved];
-  const fetched = new Map<string, Envelope>();
+  const outbox = saved.filter((row) => !("ownCheck" in row));
+  const fetched = new Map(saved.filter((row) => "ownCheck" in row).map((row) => [row.id, row]));
   const meta = new Map<string, unknown>();
   if (saved.length) meta.set(`own-load:${reader.identity}`, { complete: true });
   const pageRows = new Map<string, Map<string, any>>();
@@ -678,11 +679,51 @@ test("an identity page joins two keys of one person and saves only what a rule n
   assert.equal(server.count("identities/"), 0);
 });
 
+// Use the same headers as a verified local read without signing thousands of fixtures.
+function fillSaved(reader: Author, size: number) {
+  const base = reader.events.at(-1)!;
+  while (reader.events.length < size) {
+    const row = {
+      ...base, id: "jve1:" + reader.identity.slice(-32) + reader.events.length.toString(16).padStart(32, "0"),
+      header: { ...base.header, previous: [reader.events.at(-1)!.id] },
+      ownCheck: { version: ownCheckVersion, valid: true },
+    };
+    reader.events.push(row);
+  }
+}
+
+test("a signature must fit the entire group under the per-key limit", async () => {
+  const { Signer } = await import("../../src/app/actions.ts");
+  const reader = author(77);
+  reader.judge("bless");
+  fillSaved(reader, 16_383);
+  const local = browser(reader, reader.events);
+  const workingKey = await crypto.subtle.importKey("pkcs8",
+    Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 77)]),
+    "Ed25519", false, ["sign"]);
+  local.store.requireOwnRevision = async () => {};
+  local.store.queueGroup = async (rows: { transport: string }[]) => {
+    for (const row of rows) local.outbox.push(JSON.parse(row.transport).envelope);
+  };
+  const signer = new Signer({
+    backup: { identity: reader.identity }, workingKey, storageAvailable: true,
+    store: local.store, signingDisabled: async () => null, touch() {},
+  } as any, { holdAutomatic: () => ({ saved() {}, release() {} }) } as any, () => true);
+  const item = { action: { kind: "judgment.set", target, value: "clear" }, body: null };
+  await assert.rejects(signer.sign([item, item], []), /16384 events/);
+  (await signer.sign([item], [])).action.release();
+  await assert.rejects(signer.sign([item], []), /16384 events/);
+  assert.equal(local.outbox.length, 2);
+});
+
 /** An earlier key with `size` records before its transfer, and its successor. */
 function retiredKey(fill: number, size: number) {
   const old = author(fill);
   const current = author(fill + 1);
-  for (let i = 0; i < size; i++) old.judge(i % 2 ? "bless" : "clear");
+  if (size >= WORK_LIMIT) {
+    old.judge("bless");
+    fillSaved(old, size);
+  } else for (let i = 0; i < size; i++) old.judge(i % 2 ? "bless" : "clear");
   const transfer = old.sign({
     kind: "identity.transfer",
     successor: current.identity,
@@ -702,7 +743,9 @@ test("the work limit counts the records of each key on its own", async () => {
     server.events.push(event);
     return event;
   };
-  for (let i = 1; i < WORK_LIMIT; i++) add();
+  add();
+  fillSaved(current, WORK_LIMIT);
+  server.events.push(...current.events.slice(2));
   const local = browser(current, [...old.events, ...current.events]);
   const read = (offline: boolean, registers = true) =>
     loadOwnHistory(local.store, current.identity, { offline, registers });
@@ -717,7 +760,7 @@ test("the work limit counts the records of each key on its own", async () => {
   for (const registers of [true, false])
     await assert.rejects(
       read(true, registers),
-      /exceeds the browser work limit of 4096 events/,
+      /exceeds the browser work limit of 16384 events/,
     );
 });
 
@@ -861,4 +904,45 @@ test("one Undo press checks its row once, in proportion to the history", async (
     () => checks[0]({ ...history, complete: false }),
     /Nothing was signed/,
   );
+});
+
+test("late lookups match a separate walk from every valid judgment", async () => {
+  let seed = 72;
+  const pick = (n: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+  const reader = author(82);
+  const base = reader.judge("bless");
+  for (let round = 0; round < 40; round++) {
+    const events = new Map<string, Envelope>();
+    const invalidActions = new Set<string>();
+    const inherited = new Map([["16", "15"]]);
+    for (let i = 0; i < 32; i++) {
+      const id = String(i);
+      const start = i < 16 ? 0 : 16;
+      const previous = i === start ? [] : [...new Set([0, 1].map(() => String(start + pick(i - start))))];
+      const action = i === 16 ? { kind: "identity.accept", transfer: "15" }
+        : { kind: "judgment.set", target: String(pick(7)), value: ["bless", "curse", "clear"][pick(3)] };
+      if (i !== 16 && !pick(9)) invalidActions.add(id);
+      events.set(id, { ...base, id, header: { ...base.header, previous, action } });
+    }
+    const history = { events, invalidActions, inherited, identity: reader.identity,
+      frontier: [], storedHeads: [], complete: false, snapshot };
+    const result = deriveRegisters(history);
+    assert.equal(result.complete, false);
+    const follows = (id: string, ancestor: string): boolean =>
+      [...events.get(id)!.header.previous, inherited.get(id)].some(
+        (parent) => !!parent && (parent === ancestor || follows(parent, ancestor)),
+      );
+    for (let n = 0; n <= 7; n++) {
+      const id = String(n);
+      const writes = [...events.values()].filter((e) => !invalidActions.has(e.id) && e.header.action.target === id);
+      const heads = writes.filter((e) => !writes.some((other) => follows(other.id, e.id)));
+      const values = new Set(heads.map((e) => e.header.action.value));
+      const choice = result.judgments.get(id);
+      assert.deepEqual(choice, heads.length ? {
+        known: true, conflicted: values.size > 1, value: values.size > 1 ? null : heads[0].header.action.value,
+        events: heads.map((e) => e.id).sort(),
+      } : undefined);
+      assert.equal(result.judgments.get(id), choice);
+    }
+  }
 });

@@ -45,7 +45,15 @@ import {
  * It is a capacity limit of this browser client, and the message below states
  * it. A larger history needs a client without it.
  */
-export const WORK_LIMIT = 4096;
+export const WORK_LIMIT = 16_384;
+export function requireSigningRoom(history: OwnHistory, count = 1) {
+  if (history.events.size + count <= WORK_LIMIT) return;
+  let remaining = WORK_LIMIT - count;
+  for (const { header } of history.events.values())
+    if (header.issuer === history.identity) remaining--;
+  if (remaining < 0)
+    throw new Error(`Signing would exceed the browser work limit of ${WORK_LIMIT} events for this key. Nothing was signed.`);
+}
 const workLimit = () =>
   new Error(
     `Own history exceeds the browser work limit of ${WORK_LIMIT} events. Signing with this key is unavailable in this browser client. Export the outbox from Not delivered to keep your signed records. A larger history needs a future client without this limit.`,
@@ -432,6 +440,10 @@ async function readOwnHistory(
             const status = await getIdentity(retired, { ...request, snapshot: pin.snapshot, view: pin.view });
             if (!(status.successor === null || identityId(status.successor)) || typeof status.suspended !== "boolean")
               throw new Error("The server returned invalid continuity state.");
+            if (status.compromised) {
+              await timed(store.put("meta", rejected, true));
+              break;
+            }
             if (status.suspended) {
               if (saved !== "suspended") await timed(store.put("meta", key, [...links.set(root.id, "suspended")]));
               throw new Error(suspendedLink);
@@ -522,7 +534,7 @@ export interface OwnRegisters {
   /** True when a complete online read confirms that an absent judgment is absent. */
   complete: boolean;
   earlier?: boolean;
-  judgments: Map<string, RegisterState<JudgmentValue>>;
+  judgments: Pick<Map<string, RegisterState<JudgmentValue>>, "get" | "has">;
 }
 /** The valid own records of one kind, grouped by register. */
 function groupRecords(
@@ -571,13 +583,17 @@ export function deriveRegisters(
   history: OwnHistory,
   only?: string,
 ): OwnRegisters {
-  const judgments: OwnRegisters["judgments"] = new Map();
+  const judgments = new Map<string, RegisterState<JudgmentValue>>();
   if (history.pending) return { judgments, complete: false };
   const groups = groupRecords(history, "judgment.set", (action) =>
     String(action.target),
   );
-  for (const [target, records] of groups) {
-    if (only !== undefined && target !== only) continue;
+  const has = (id: string) => (only === undefined || id === only) && groups.has(id);
+  const get = (target: string) => {
+    if (!has(target)) return;
+    const saved = judgments.get(target);
+    if (saved) return saved;
+    const records = groups.get(target)!;
     const heads = registerHeads(history, records);
     const events = heads.map((head) => head.id);
     const [value, ...others] = new Set(
@@ -589,11 +605,12 @@ export function deriveRegisters(
         ? { known: true, value: null, conflicted: true, events }
         : { known: true, value, conflicted: false, events },
     );
-  }
+    return judgments.get(target);
+  };
   return {
     complete: history.complete && history.snapshot !== null,
     ...(history.currentComplete && !history.complete && { earlier: true }),
-    judgments,
+    judgments: { get, has },
   };
 }
 /**

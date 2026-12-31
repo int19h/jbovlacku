@@ -896,6 +896,17 @@ test("a held Refresh or Try again leaves a reader who typed", async ({ page }) =
   await expect(page.getByText("word20", { exact: true })).toBeVisible();
   await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
   await stayed(parked);
+
+  arm();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => waiting).toBe(true);
+  const signer = page.locator("article.hit a.identity-link").first();
+  await signer.focus();
+  const original = (await signer.elementHandle())!;
+  release();
+  await listReplaced(page);
+  await expect(signer).toBeFocused();
+  expect(await signer.evaluate((node, old) => node === old, original)).toBe(true);
 });
 
 test("focus and messages follow each recent-list case", async ({ page }) => {

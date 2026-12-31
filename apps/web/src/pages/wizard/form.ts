@@ -11,6 +11,7 @@ import { el, p, text, field, link, button } from "../../lib/dom.ts";
 import { navigate, type RenderContext, type Route } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import type { Draft } from "../../model/draft.ts";
+import { hasVisibleText } from "../../model/rich-values.ts";
 import { syncFormationSources } from "../../model/builders.ts";
 import {
   actionBar,
@@ -177,13 +178,16 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
     ),
   );
   main.append(section);
+  const canUse = () => hasVisibleText(draft.spelling);
+  const useLabel = () =>
+    canUse() ? `Use ${draft.spelling.trim()}` : "Use this form";
   const bar = actionBar(saver, {
     back: { label: "Back", href: "/new/type" },
     primary: {
-      label: `Use ${draft.spelling.trim() || "this form"}`,
-      disabled: !draft.spelling.trim(),
+      label: useLabel(),
+      disabled: !canUse(),
       action: async () => {
-        if (!draft.spelling.trim()) return;
+        if (!canUse()) return;
         useManualForm(draft);
         saver.touch();
         if (!(await saver.flush())) return;
@@ -194,8 +198,8 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
   const refresh = () => {
     const button = bar.querySelector<HTMLButtonElement>(".btn-primary");
     if (!button) return;
-    button.textContent = `Use ${draft.spelling.trim() || "this form"}`;
-    button.disabled = !draft.spelling.trim();
+    button.textContent = useLabel();
+    button.disabled = !canUse();
   };
   main.append(bar);
 }

@@ -2315,3 +2315,30 @@ for (const [first, second] of [
     ).toBe(stopped + conflict);
     expect(await pressed(entry)).toEqual(arrows);
   });
+
+test("a late lookup stays with its read when another tab clears the judgment", async ({ page, context }) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await endorseCukta(page, target);
+  const reading = await page.evaluateHandle(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { OwnState } = await import(String("/src/app/context.ts"));
+    const store = new LocalStore();
+    const { identity } = await store.get("keys", "selected");
+    const own = new OwnState(store, { identity, storageAvailable: true, subscribe() {} }, () => false);
+    return { own, before: await own.registers() };
+  });
+  const other = await context.newPage();
+  await unlockTab(other);
+  await openWord(other, "cukta");
+  const button = endorse(block(other, target));
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await button.click();
+  await expect(status(other)).toHaveText("Your judgment is cleared.");
+  await other.close();
+  expect(await reading.evaluate(async ({ own, before }, id) => {
+    own.invalidate();
+    const after = await own.registers();
+    return [after.judgments.get(id).value, before.judgments.get(id).value];
+  }, target)).toEqual(["clear", "bless"]);
+});

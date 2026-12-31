@@ -562,10 +562,9 @@ export function scoreDetails(
           const isReader = (identity: string) =>
             Boolean(self && actor(identity) === actor(self));
           const person = (identity: string, start = false) =>
-            identityLink(
-              identity,
-              identity === self ? (start ? "You" : "you") : undefined,
-            );
+            isReader(identity)
+              ? identityLink(identity, start ? "You" : "you", { reader: true })
+              : identityLink(identity);
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
@@ -573,7 +572,7 @@ export function scoreDetails(
               return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
             if (saved) savedShown = true;
-            return savedIdentityLink(identity, self ?? null, saved);
+            return savedIdentityLink(identity, null, saved);
           };
           for (const reviewer of reviewers) {
             const route: string[] = [];
@@ -623,7 +622,7 @@ export function scoreDetails(
                   {},
                   person(reviewer.identity, true),
                   text(
-                    reviewer.identity === self
+                    isReader(reviewer.identity)
                       ? reviewer.verdict === "bless"
                         ? " endorse"
                         : " oppose"
@@ -668,17 +667,6 @@ export function scoreDetails(
                 "meta",
               ),
             );
-          const you = app.session.identity;
-          const readerListed = Boolean(
-            you &&
-            reviewers.some((r) =>
-              options.personal
-                ? actor(r.identity) === actor(you)
-                : r.identity === you,
-            ),
-          );
-          if (you && detailed.reviewers_complete && !readerListed)
-            slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
               "The “trusted by” lists come from the trust rules that this calculation uses. They do not show which routes delivered weight, and route shares are not shown: the bounded calculation certifies totals, not per-route amounts. A reviewer with weight 0 still counts as a reviewer.",
