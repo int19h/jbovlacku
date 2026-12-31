@@ -352,7 +352,7 @@ In the start, the check of the selected view and the transfer of the compact rec
 
 Use a separate data directory for each test service. Do not point a disposable test at another service's database.
 A selected view and explicit import selection determine which imported publications appear.
-The [importer guide](../packages/importer/README.md) describes local signed proposals and their disposable key inputs.
+The [importer guide](../packages/importer/README.md) describes local signed proposals and their key inputs. Keep the seed for later imports.
 
 ### Initial Lensisku data
 

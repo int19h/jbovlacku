@@ -52,6 +52,10 @@
   background: var(--sunk);
   border-color: transparent;
 }
+.sunk .btn-quiet:hover,
+.place-strip .btn-quiet:hover {
+  background: var(--surface);
+}
 .btn-icon {
   width: 44px;
   padding: 0;
@@ -728,6 +732,7 @@ details.disclosure > .body {
   background: var(--sunk);
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 6px 20px;
   font-size: 14px;
   color: var(--ink2);
