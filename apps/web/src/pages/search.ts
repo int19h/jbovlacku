@@ -185,7 +185,7 @@ export async function searchPage(
   context.title(query ? `Search: ${query}` : "Search");
   main.className = "surface-search";
   main.append(
-    el("h1", { class: "sr", text: query ? `Search: ${query}` : "Search" }),
+    el("h1", { class: "sr", tabindex: "-1", text: query ? `Search: ${query}` : "Search" }),
   );
   const countLine = el("div", { class: "count-line" });
   const count = el("p", {
@@ -437,11 +437,15 @@ export async function searchPage(
   const pattern = isPatternQuery(query);
   const missingText = p("Missing a word for this?");
   const missingLink = link("Add it", `${routes.add}?meaning=${encodeURIComponent(query)}&lang=${encodeURIComponent(language)}`, { class: "btn" });
+  const hideMissing = (hidden: boolean) => {
+    if (hidden && document.activeElement === missingLink) main.querySelector<HTMLElement>("h1")?.focus();
+    missingText.hidden = missingLink.hidden = hidden;
+  };
   const updateMissing = () => {
     const unavailable = context.viewRefused?.() || (pattern ? [groups.lojban] : Object.values(groups)).some((group) => !group.loaded);
-    missingText.hidden = missingLink.hidden = Boolean(unavailable);
+    hideMissing(Boolean(unavailable));
   };
-  serverReadEvents.addEventListener("unoffered-view", () => { missingText.hidden = missingLink.hidden = true; }, { signal: context.signal });
+  serverReadEvents.addEventListener("unoffered-view", () => hideMissing(true), { signal: context.signal });
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
     "notice",

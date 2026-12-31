@@ -73,7 +73,9 @@ test('a late refused word read removes the Add it prompt', async ({ page }) => {
   });
   await page.goto('/search?q=goes&lang=en');
   await expect(page.getByRole('link', { name: 'Add it' })).toBeVisible();
+  await page.getByRole('link', { name: 'Add it' }).focus();
   release();
   await expect(page.getByRole('region', { name: 'View unavailable' })).toBeVisible();
+  await expect(page.locator('main h1')).toBeFocused();
   await expect(page.getByRole('link', { name: 'Add it' })).toHaveCount(0);
 });
