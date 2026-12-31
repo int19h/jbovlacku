@@ -1,5 +1,6 @@
 import { statusFixtures } from "./status-fixture.ts";
 import { test, expect, type Page, type Request } from "@playwright/test";
+import type { WordResponse } from "../src/model/types.ts";
 import {
   acceptFirstSignature,
   corePath,
@@ -2749,19 +2750,25 @@ for (const omitted of [false, true]) {
 }
 
 test("exact conversion keeps ordinary reads unchanged", async ({ page }) => {
-  const word = await (
-    await page.request.get(`/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`)
-  ).json();
-  for (const [path, expected] of [
-    ["/word/cukta?lang=en", word.definitions.length + word.rafsi.length],
-    ["/definition/" + fixture().definitions.cukta1, word.definitions.length],
-  ] as const) {
+  const words: WordResponse[] = [];
+  await page.route("**/api/v1/words/**", async (route) => {
+    const response = await route.fetch();
+    words.push(await response.json());
+    await route.fulfill({ response });
+  });
+  for (const path of ["/word/cukta?lang=en", "/definition/" + fixture().definitions.cukta1]) {
     const counts = countReads(page);
     await page.goto(path);
-    if (path.startsWith("/word")) await settledWord(page);
+    const wordPage = path.startsWith("/word");
+    if (wordPage) await settledWord(page);
     await expect(page.locator("article.definition").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
-    expect(counts).toEqual({ word: 1, event: expected, body: expected });
+    // Both pages read each definition once. Only the word page reads the claims.
+    const word = words.pop()!;
+    const records = word.definitions.length + (wordPage
+      ? word.assignments.reduce((total, pair) => total + pair.claims.length, 0)
+      : 0);
+    expect(counts).toEqual({ word: 1, event: records, body: records });
   }
 });
 

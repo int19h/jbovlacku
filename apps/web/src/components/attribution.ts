@@ -6,6 +6,7 @@ export { sourceDate } from "../lib/source-date.ts";
  */
 import { el, link, text } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { actsOn, awaitLinkText } from "../lib/redraw.ts";
 import type {
   DefinitionBody,
   Envelope,
@@ -123,20 +124,28 @@ export interface Attribution {
 export function identityLink(
   identity: string,
   name?: string | null,
-  options: { resolve?: boolean } = {},
+  options: { resolve?: boolean; reader?: boolean; keepName?: boolean } = {},
 ): HTMLAnchorElement {
-  const label = el("bdi", { text: name ?? shortIdentity(identity) });
+  const cached = name || keyChangePending()
+    ? null
+    : (profileCache.get(identity)?.response ?? null);
+  const short = shortIdentity(identity);
+  const label = el("bdi", { text: name || profileName(cached) || short });
   const anchor = link(label, `/identity/${encodeURIComponent(identity)}`);
   anchor.title = fingerprintText(identity);
-  anchor.className = "identity-link";
-  if (!name && options.resolve !== false)
-    void identityProfile(identity)
-      .then((response) => {
-        const known = profileName(response);
-        if (known && anchor.isConnected) label.textContent = known;
-      })
-      .catch(() => {});
-  return anchor;
+  anchor.className = options.reader ? "identity-link reader-you" : "identity-link";
+  if (options.reader) anchor.setAttribute("aria-label", "You, the current reader");
+  if (options.reader) anchor.ariaCurrent = "true";
+  if (!name && !cached && options.resolve !== false)
+    awaitLinkText(
+      anchor,
+      label,
+      identityProfile(identity).then(
+        () => profileName(profileCache.get(identity)?.response ?? null) ?? short,
+        () => short,
+      ),
+    );
+  return actsOn(anchor, anchor.href, !name && !cached && options.keepName);
 }
 interface LegacyShape {
   source?: string;
