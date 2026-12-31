@@ -2382,6 +2382,9 @@ test("replacing a focused conflict link moves focus to the score", async ({ page
   await signIn(page, user);
   await openWord(page, "cukta");
   const entry = block(page, target);
+  await expect(entry.locator(".own-judgment a")).toHaveCount(2);
+  await expect(entry.locator(".own-judgment a").nth(0)).toBeVisible();
+  await expect(entry.locator(".own-judgment a").nth(1)).toBeVisible();
   let release!: () => void, releaseAfter!: () => void, reached!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   const heldAfter = new Promise<void>((resolve) => { releaseAfter = resolve; });
