@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   createIdentity,
+  hideTab,
   PASSPHRASE,
   corePath,
   fingerprintText,
@@ -173,6 +174,7 @@ for (const action of ["create", "import"] as const) {
     await expect(
       other.getByLabel("New passphrase", { exact: true }),
     ).toBeVisible();
+    await hideTab(other); // Exercise the stale form before it sees the new key.
     const passphrase = "original two-tab passphrase";
     await page.getByLabel("New passphrase", { exact: true }).fill(passphrase);
     await page.getByLabel("Repeat passphrase").fill(passphrase);

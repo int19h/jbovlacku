@@ -1006,3 +1006,29 @@ test("other tabs keep an open trust panel and focus through private and signed c
   await expect(line).toBeVisible();
   await kept();
 });
+test("a key change during decryption explains why the judgment stopped", async ({ page }) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await press(page, "Lock");
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await page.getByRole("button", { name: "Endorse" }).first().click();
+  await page.evaluate(() => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    crypto.subtle.decrypt = async (...args) => {
+      Object.assign(window, { releaseUnlock: release });
+      await gate;
+      return decrypt(...args);
+    };
+  });
+  await unlockNow(page);
+  await page.waitForFunction(() => "releaseUnlock" in window);
+  const successor = await handOver(page);
+  const before = (await saved(page)).length;
+  await expect(page.locator("header")).toContainText(successor.slice(8, 12));
+  await page.evaluate(() => (window as any).releaseUnlock());
+  await expect(status(page)).toContainText("in another tab");
+  expect(await saved(page)).toHaveLength(before);
+});

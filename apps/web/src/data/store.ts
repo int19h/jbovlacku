@@ -1447,6 +1447,8 @@ export class LocalStore {
       };
     });
     if (restored) this.onOwnRediscovery?.(identity);
+    // A completed capture makes the missing records usable together.
+    if (frontier && !pages && state.pending) this.onSaved?.();
     return next;
   }
 

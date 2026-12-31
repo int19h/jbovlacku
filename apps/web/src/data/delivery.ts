@@ -437,6 +437,7 @@ export class DeliveryEngine {
   /** What the next microtask tells the listeners. */
   private news:
     | {
+        passive?: boolean;
         all?: OutboxItem[];
         unreadable?: boolean;
         rows: Map<string, OutboxItem | undefined>;
@@ -528,9 +529,9 @@ export class DeliveryEngine {
   }
   /** Sends what one synchronous block changed. */
   private tell() {
-    const { all, unreadable, rows } = this.news!;
+    const { all, unreadable, rows, passive } = this.news!;
     this.news = undefined;
-    this.arm();
+    if (!passive) this.arm();
     const news: DeliveryNews[] = [];
     if (all) news.push({ kind: "all", items: all });
     if (unreadable) news.push({ kind: "unreadable" });
@@ -646,10 +647,10 @@ export class DeliveryEngine {
       );
   }
   /** One full read at a time, for every caller. True when it worked. */
-  private readList(): Promise<boolean> {
-    return (this.reading ??= this.readNow());
+  private readList(passive = false): Promise<boolean> {
+    return (this.reading ??= this.readNow(passive));
   }
-  private async readNow(): Promise<boolean> {
+  private async readNow(passive: boolean): Promise<boolean> {
     // A list is as old as its start. So it never retires a result whose save
     // failed after that.
     const revision = this.pendingRevision;
@@ -662,6 +663,8 @@ export class DeliveryEngine {
       this.news!.unreadable = true;
       return false;
     } finally {
+      // A hint from another tab updates the display but leaves both timers alone.
+      if (passive) this.news!.passive = true;
       this.reading = undefined;
     }
   }
@@ -940,13 +943,13 @@ export class DeliveryEngine {
   async invalidate() {
     if (await this.refreshList()) void this.deliverDue();
   }
-  async refreshList() {
+  async refreshList(passive = false) {
     if (this.reading)
       this.following ??= this.reading.then(() => {
         this.following = undefined;
-        return this.readList();
+        return this.readList(passive);
       });
-    return this.following ?? this.readList();
+    return this.following ?? this.readList(passive);
   }
   /**
    * Starts an action that saves new records first. Its turns exist before a

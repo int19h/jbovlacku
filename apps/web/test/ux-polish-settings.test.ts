@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect, type Page } from "@playwright/test";
-import { createIdentity, fixture, openWord, settledWord } from "./helpers.ts";
+import { acceptFirstSignature, createIdentity, fixture, openWord, settledWord } from "./helpers.ts";
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -685,10 +685,37 @@ test("Settings shows a theme that another tab saved while the page loaded", asyn
   await other.close();
 });
 
+test("a key learned from another tab puts its judgment first on opening the word", async ({ page, context }) => {
+  await settings(page);
+  await page.getByLabel("Show my judgments first on word pages").check();
+  const other = await context.newPage();
+  await createIdentity(other);
+  await expect(page.locator('header a[href="/identity"]')).toContainText("key locked");
+  // Without ranking layers, every definition starts in the same group.
+  await context.route("**/api/v1/words/**", async (route) => {
+    const word = await (await route.fetch()).json();
+    await route.fulfill({ json: {
+      ...word, ranking_failure: "resource_unavailable", calculation: null, scores: [], layers: [],
+      unavailable_scores: [...word.definitions, ...word.assignments.map((a: { id: string }) => a.id)].sort(),
+    } });
+  });
+  await openWord(other, "cukta");
+  await settledWord(other);
+  const second = other.locator("article.definition").nth(1);
+  const id = await second.getAttribute("data-key");
+  await second.getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(other, "Sign endorsement");
+  await expect(toast(other)).toContainText("Your endorsement is published.");
+  await openWord(page, "cukta");
+  await settledWord(page);
+  await expect(page.locator("article.definition").first()).toHaveAttribute("data-key", id!);
+});
+
 test("the word page does not deny a key that another tab saved", async ({
   page,
   context,
 }) => {
+  await page.addInitScript(() => { Object.defineProperty(window, "BroadcastChannel", { value: undefined }); });
   await settings(page);
   await page
     .getByRole("checkbox", { name: "Show my judgments first on word pages" })

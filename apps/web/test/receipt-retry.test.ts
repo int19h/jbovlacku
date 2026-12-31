@@ -1203,7 +1203,7 @@ test("both files of the outbox hold a record that another window signed", async 
   const [first, second, third] = (await readOutbox(page))
     .sort((a, b) => a.signedAt - b.signedAt)
     .map(({ transport }) => transport);
-  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("listitem")).toHaveCount(2);
   const lines = async (name?: string) =>
     (await savedFile(other, name)).trimEnd().split("\n").sort();
   expect(await lines()).toEqual([second, third].sort());
@@ -1217,7 +1217,7 @@ test("both files of the outbox hold a record that another window signed", async 
       throw new DOMException("Test outbox read failure.", "UnknownError");
     };
   });
-  expect(await lines()).toEqual([second]);
+  expect(await lines()).toEqual([second, third].sort());
 });
 
 test("a handover whose results cannot be saved yet shows them on every page", async ({

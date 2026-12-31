@@ -116,7 +116,7 @@ function unavailable(title: string, message: string): Page {
   };
 }
 /** Other tabs send hints. Only a read of the shared store can change this page. */
-function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number) {
+function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number, coreReady: Promise<boolean>) {
   if (!session.storageAvailable) return () => {};
   let keyNotice: HTMLElement | undefined;
   let overlay = store.overlay().then((value) => JSON.stringify(value), () => null);
@@ -141,8 +141,9 @@ function watchTabs({ store, session, delivery, own, shell }: App, currentPage: (
     }
     const next = JSON.stringify(await store.overlay());
     const changed = (await overlay) !== next;
+    await own.checkSaved(changed);
     overlay = Promise.resolve(next);
-    await Promise.all([delivery.refreshList(), own.checkSaved(changed)]);
+    if (await coreReady) await delivery.refreshList(true);
   };
   // One read after a burst. A hint during the read gets one more turn.
   let timer: ReturnType<typeof setTimeout>;
@@ -327,7 +328,7 @@ async function start() {
     trustPage,
   ]);
   let revision = 0;
-  const clearKeyNotice = watchTabs(app, () => revision);
+  const clearKeyNotice = watchTabs(app, () => revision, coreReady);
   let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
