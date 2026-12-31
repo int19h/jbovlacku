@@ -9,7 +9,7 @@ import { serve } from "./server.ts";
   host: "peer.test",
 };
 const core = await import("../../../../packages/core/src/index.ts");
-const { loadOwnHistory } = await import("../../src/data/history.ts");
+const { loadOwnHistory, WORK_LIMIT } = await import("../../src/data/history.ts");
 
 before(async () =>
   core.initializeCore(
@@ -36,17 +36,18 @@ function manifest() {
     packages: [],
   };
 }
-test("the compromise preview handles a 4096 event chain without recursion", async () => {
+test("the compromise preview handles a chain at the work limit without recursion", async () => {
   const { causalOrder, cutoffPreview } =
     await import("../../src/data/lifecycle.ts");
   const events = new Map();
+  const issuer = identity();
   let previous: string[] = [];
-  for (let n = 4096; n > 0; n--) {
+  for (let n = WORK_LIMIT; n > 0; n--) {
     const id = "jve1:" + n.toString(16).padStart(64, "0");
     events.set(id, {
       id,
       header: {
-        issuer: identity(),
+        issuer,
         previous,
         action: { kind: "judgment.set" },
       },
@@ -54,17 +55,17 @@ test("the compromise preview handles a 4096 event chain without recursion", asyn
     previous = [id];
   }
   const history = {
-    identity: identity(),
+    identity: issuer,
     events,
     frontier: previous,
     complete: true,
   } as any;
-  assert.equal(causalOrder(history).order.length, 4096);
+  assert.equal(causalOrder(history).order.length, WORK_LIMIT);
   const preview = cutoffPreview(history, [
-    "jve1:" + (2049).toString(16).padStart(64, "0"),
+    "jve1:" + (WORK_LIMIT / 2 + 1).toString(16).padStart(64, "0"),
   ]);
-  assert.equal(preview.retained.length, 2048);
-  assert.equal(preview.excluded.length, 2048);
+  assert.equal(preview.retained.length, WORK_LIMIT / 2);
+  assert.equal(preview.excluded.length, WORK_LIMIT / 2);
 });
 
 test("own registers inherit only the accepted transfer ancestry across two handovers", async () => {

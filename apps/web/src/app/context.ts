@@ -130,12 +130,15 @@ export class OwnState {
     const first = new Promise<OwnHistory | null>((done) => { resolve = done; });
     const controller = new AbortController();
     const read: OwnRead = { controller, history: first, finished: first, onePage: false };
+    let published = false;
     const publish = (history: OwnHistory | null) => {
-      const previous = read.history;
+      if (!published) {
+        published = true;
+        return resolve(history);
+      }
       read.history = Promise.resolve(history);
       read.registers = undefined;
-      resolve(history);
-      if (this.cache === read && previous !== first)
+      if (this.cache === read)
         this.invalidate({}, read);
     };
     const load = (offline: boolean) =>
