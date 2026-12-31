@@ -126,7 +126,8 @@ export async function trustPage(
     redraw(rules, nodes);
   };
   const readAgain = () => {
-    if (shown && shown.history.identity !== app.session.identity) clear(rules);
+    if (shown && shown.history.identity !== app.session.identity)
+      clear(rules, rules.querySelectorAll(".public-rule, button"));
     read = app.own.trust({ ask: true });
     void draw();
   };
@@ -249,7 +250,7 @@ async function ruleLists(
     const state = row.conflicted
       ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`
       : "";
-    const node = actsOn(el("div", { class: "row" }), [
+    const node = actsOn(el("div", { class: "row public-rule" }), [
       "public",
       row.person,
       scopeKey(row.scope),

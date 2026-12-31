@@ -5,6 +5,7 @@ import {
   corePath,
   createIdentity,
   fingerprintText,
+  hold,
   fixture,
   PASSPHRASE,
   settledWord,
@@ -785,8 +786,17 @@ test("a kept private link on Trust gains and loses the spoken reader badge", asy
     await new LocalStore().put("keys", "selected", backup);
   }, second);
   // A signing action reads the key saved in the other tab before it signs.
+  const pending = await hold(page, "**/api/v1/identity-heads/**");
   await page.getByRole("button", { name: "Make public", exact: true }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: "Trust", exact: true }).click();
+  try {
+    await pending.seen;
+    await expect(page.getByRole("button", { name: "Make public", exact: true })).toHaveCount(0);
+    expect(await firstNode.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await secondNode.evaluate((node) => node.isConnected)).toBe(true);
+  } finally {
+    pending.release();
+  }
   await expect(firstLink).toHaveText(/^First name \(/);
   await expect(secondLink).toHaveText("you");
   await expect.soft(firstLink).toHaveAccessibleName(/^First name \(/, { timeout: 500 });

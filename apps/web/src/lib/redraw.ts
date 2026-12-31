@@ -162,13 +162,13 @@ export function redraw(
   drawn();
 }
 /**
- * Empties `parent` at once, also while a pointer is down. It is for controls
+ * Removes nodes at once, also while a pointer is down. It is for controls
  * that must not stay available. A control below can then lose its press.
  */
-export function clear(parent: Element) {
+export function clear(parent: Element, nodes: Iterable<ChildNode> = [...parent.childNodes]) {
   waiting.delete(parent);
   if (press) press.drawn = true;
-  parent.replaceChildren();
+  for (const node of nodes) node.remove();
 }
 /** Whether a control in `parent` is kept when `nodes` are drawn. */
 function stays(control: Element, parent: Element, nodes: Node[]): boolean {
