@@ -511,3 +511,10 @@ export async function openNextVersion(page: Page) {
     (window as any).nextStore = next;
   });
 }
+
+/** Wait until the page status has its message before pressing its button. */
+export async function clickPageStatus(page: Page, name: string) {
+  const notice = page.getByRole("region", { name: "Page status" });
+  await expect(notice.locator("p")).not.toBeEmpty();
+  await notice.getByRole("button", { name, exact: true }).click();
+}

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { fixture } from "./helpers.ts";
+import { clickPageStatus, fixture } from "./helpers.ts";
 import {
   action as cardAction,
   card as definitionCard,
@@ -60,7 +60,7 @@ for (const pageType of ["word", "definition"] as const) {
       await page.screenshot({ path: testInfo.outputPath("old-page-390.png") });
     const address = page.url();
     await page.unroute(/\/api\/v1\/words\/.*[?&]reviewers=1(?:&|$)/);
-    await action(page).click();
+    await clickPageStatus(page, "Update this page");
     await expect(action(page)).toHaveCount(0);
     await expect(card).toBeInViewport();
     await expect(details).toHaveJSProperty("open", true);
@@ -107,7 +107,7 @@ test("profile update asks before dropping a changed name", async ({ page }) => {
     page.getByRole("list", { name: "Recent activity" }).locator("li"),
   ).toHaveCount(1);
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await page.getByRole("button", { name: "Keep editing" }).click();
   await expect(name).toHaveValue("Unsaved name");
 });
@@ -183,7 +183,7 @@ for (const failure of ["expired", "busy", "advanced"] as const) {
         );
         return route.fulfill({ response, json: data });
       });
-      await action(page).click();
+      await clickPageStatus(page, "Update this page");
       if (failure === "expired") {
         await expect(rows).toHaveCount(40);
         await expect(
@@ -223,11 +223,11 @@ test("Trust keeps its view field when the pinned view has expired", async ({
   const view = page.getByRole("textbox", { name: "Signed view event ID" });
   await view.fill("A view I have not saved");
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await page.getByRole("button", { name: "Keep editing" }).click();
   await expect(view).toHaveValue("A view I have not saved");
   await page.unroute(`**/api/v1/events/${encodeURIComponent(id)}?*`);
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await page.getByRole("button", { name: "Leave without saving" }).click();
   await expect(action(page)).toHaveCount(0);
   await expect(view).toHaveValue("");
@@ -330,7 +330,7 @@ test("restoring search and activity holds pagination and respects a scroll", asy
       await route.fallback();
     });
     if (!person) await rows.nth(24).locator(".hw").focus();
-    await action(page).click();
+    await clickPageStatus(page, "Update this page");
     await expect.poll(() => reads).toBe(1);
     await expect(rows).toHaveCount(20);
     try {
@@ -392,7 +392,7 @@ test("retire and Refresh status read the current dictionary after an update", as
   await expireBodyOnce(page, id);
   await openInApp(page, path);
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   const first = definitionCard(page, id);
   await expect(cardAction(first, "Retire")).toBeVisible();
@@ -416,7 +416,7 @@ test("retire and Refresh status read the current dictionary after an update", as
   await expireBodyOnce(page, second.envelope.id);
   await openInApp(page, `/word/${secondWord}?lang=en`);
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   const secondCard = definitionCard(page, second.envelope.id);
   await expect(cardAction(secondCard, "Retire")).toBeVisible();
@@ -437,7 +437,7 @@ test("reloading an updated page loads writes made after the update", async ({
   await expireBodyOnce(page, id);
   await page.goto(`${path}?lang=en`);
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   await expect(page.getByText("First meaning before update.")).toBeVisible();
   await deliver(
@@ -461,7 +461,7 @@ test("Retry reading after a 503 on an updated page reads the moved-on dictionary
     (route) => refuse(route, 503, "resource_unavailable"),
     { times: 1 },
   );
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   const retry = page.getByRole("button", {
     name: "Retry reading",
     exact: true,
@@ -491,7 +491,7 @@ test("Back and Forward keep an updated snapshot and offer one update if it expir
     page,
     new Signatory().define(spelling, "Meaning in updated snapshot."),
   );
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   await expect(page.getByText("Meaning in updated snapshot.")).toBeVisible();
   await deliver(
@@ -516,7 +516,7 @@ test("Back and Forward keep an updated snapshot and offer one update if it expir
   );
   await page.goBack();
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   await expect(page.getByText("Meaning after update.")).toBeVisible();
 });
@@ -547,7 +547,7 @@ test("updating a word whose definitions are all excluded clears old height and a
   );
   await details.locator("summary").click();
   await expect(action(page)).toHaveCount(1, { timeout: 4000 });
-  await action(page).click();
+  await clickPageStatus(page, "Update this page");
   await expect(action(page)).toHaveCount(0);
   await expect(page.locator(".definition-list")).toHaveAttribute(
     "data-headers",

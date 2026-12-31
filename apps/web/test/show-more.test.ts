@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fixture } from "./helpers.ts";
+import { clickPageStatus, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 
 const SNAPSHOT = `sha256:${"a".repeat(64)}`;
@@ -141,7 +141,7 @@ for (const [name, key] of [
     }
     expired = true;
     await more.click();
-    await page.getByRole("button", { name: "Update this page", exact: true }).click();
+    await clickPageStatus(page, "Update this page");
     const message = host.getByText(/The update was interrupted/);
     await expect(message).toBeVisible();
     await expect(rows).toHaveCount(20);
