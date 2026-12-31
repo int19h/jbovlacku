@@ -22,6 +22,7 @@ async function outboxActions(page: Page) {
         group: item.group,
         order: item.order,
         state: item.peers.self.state,
+        label: item.label,
         transport: JSON.parse(item.transport),
       }));
   });
@@ -509,6 +510,7 @@ test("the full editor preserves every structured field and supports manual headw
     "rafsi.publish",
     "judgment.set",
   ]);
+  expect(actions[3].label.subject).toBe("bod for brodi");
   expect(new Set(actions.map((a: any) => a.group)).size).toBe(1);
   expect(actions.every((a: any) => a.state === "accepted")).toBe(true);
   const body = actions[0].transport.body;
@@ -843,6 +845,7 @@ test("a standalone rafsi claim shows competing words, signs the claim with its p
   expect(actions[1].transport.envelope.header.action.target).toBe(
     actions[0].transport.envelope.header.action.assignment,
   );
+  expect(actions[1].label.subject).toBe("cku for vlacku");
   await expect(
     page.getByRole("link", { name: "cku", exact: true }).first(),
   ).toBeVisible();
@@ -855,6 +858,9 @@ test("a standalone rafsi claim shows competing words, signs the claim with its p
   await expect(
     page.getByRole("region", { name: "cku for vlacku" }),
   ).toBeVisible();
+  await page.goto("/outbox");
+  await page.getByText(/^Retained records \(/).click();
+  await expect(page.locator("[data-outbox-record]").filter({ hasText: "cku for vlacku endorsement" })).toBeVisible();
 });
 
 test("the wizard fits a 360 pixel screen and keeps every control reachable", async ({
@@ -3521,3 +3527,96 @@ for (const outcome of ["failure", "acceptance"] as const) {
     }
   });
 }
+
+test("a saved pair endorsement has a readable label in delivery views", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Add a word" }).click();
+  await page.getByRole("link", { name: "Skip to the full editor" }).click();
+  await expect(page).toHaveTitle("Full editor · jbovlacku");
+  await page.getByLabel("Headword").fill("brodi");
+  await page.getByLabel("Type", { exact: true }).selectOption("cmavo");
+  await page.getByLabel("selma'o 1", { exact: true }).fill("BAI");
+  await setRichNodes(page.getByRole("textbox", { name: "Definition text" }), [
+    [
+      1,
+      " is the operand ",
+      2,
+      " of ",
+      { word: { language: "jbo", spelling: "brodi" }, label: "brodi" },
+      ".",
+    ],
+  ]);
+  await page.getByRole("button", { name: "+ Add a place" }).click();
+  await page.getByRole("button", { name: "+ Add a place" }).click();
+  await page.getByLabel("Number of places").selectOption("context");
+  await typeRichText(
+    page.getByLabel("Description for place 1", { exact: true }),
+    "the agent",
+  );
+  await page.getByLabel("Kind of thing for place 1").selectOption("custom");
+  await page
+    .getByLabel("Tags for alternative 1")
+    .fill("agent\nhttps://example.invalid/tags/custom");
+  await page.getByLabel("Abstractor for alternative 1").fill("ka");
+  await page.getByRole("button", { name: "Approve the numbering" }).click();
+  await page.getByLabel("Add a gloss", { exact: true }).fill("gloss (sense)");
+  await page.getByLabel("Add a gloss", { exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Add a default for place 1" }).click();
+  await page.getByLabel("Default value 1 for place 1").fill("li pa");
+  await typeRichText(
+    page.getByLabel("Condition 1 for place 1", { exact: true }),
+    "when unspecified",
+  );
+  await page
+    .getByRole("button", { name: "Add a constraint between places" })
+    .click();
+  await typeRichText(
+    page.getByLabel("Constraint 1 between places", { exact: true }),
+    "① differs from ②",
+  );
+  await typeRichText(
+    page.getByRole("textbox", { name: "Notes" }),
+    "A note mentioning ①.",
+  );
+  await page.getByRole("button", { name: "Add an example" }).click();
+  await page.getByLabel("Example 1", { exact: true }).fill("mi brodi do");
+  await typeRichText(
+    page.getByLabel("Translation of example 1", { exact: true }),
+    "I brodi you",
+  );
+  await typeRichText(
+    page.getByRole("textbox", { name: "Etymology" }),
+    "Made up for a test.",
+  );
+  await page.getByRole("button", { name: "Add a source" }).click();
+  await page.getByLabel("Source 1 label").fill("Test source");
+  await page.getByLabel("Source 1 link").fill("https://example.invalid/source");
+  await page.getByRole("button", { name: "Add an operand" }).click();
+  await page.getByLabel("Operand 1 ID").fill("bridi");
+  await page.getByLabel("Operand 1 category").fill("bridi");
+  await page.getByLabel("Operand 1 maximum").fill("");
+  await page.getByLabel("Label 1", { exact: true }).fill("experimental");
+  await page.getByRole("button", { name: "Add a label" }).click();
+  await page.getByLabel("Label 2", { exact: true }).fill("test");
+  await page.getByRole("button", { name: "Add a rafsi claim" }).click();
+  await page.getByLabel("Rafsi 1", { exact: true }).fill("bod");
+  await typeRichText(
+    page.getByLabel("Rationale for rafsi 1", { exact: true }),
+    "Test claim.",
+  );
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(
+    page.getByText(
+      "4 signed records: the definition, your endorsement, 1 rafsi claim, and their pair endorsements.",
+    ),
+  ).toBeVisible();
+  await page.route("**/api/v1/events", route => route.request().method() === "POST" ? route.fulfill({ status: 503, json: { code: "busy", message: "Busy.", event: null, field: null } }) : route.continue());
+  await page.locator("aside").getByRole("button", { name: "Publish" }).click();
+  await acceptFirstSignature(page);
+  const saved = page.getByRole("region", { name: "Saved publication" });
+  await expect(saved).toContainText("endorsement bod for brodi");
+  await page.goto("/outbox");
+  await expect(page.getByRole("list", { name: "Unfinished records" })).toContainText("bod for brodi endorsement");
+});

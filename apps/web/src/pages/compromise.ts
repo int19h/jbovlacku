@@ -47,6 +47,7 @@ import {
 import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
+  labelIndex,
   type KeyBackup,
   type OutboxItem,
 } from "../data/store.ts";
@@ -228,6 +229,7 @@ export async function compromisePage(
   let retainedCount = 0;
   let lastPreview: { retained: string[]; excluded: string[] } | null = null;
   let transportIndex: Map<string, Transport> | null = null;
+  let labels = new Map<string, string>();
   let indexedFor = "";
   const loadedText = new Map<string, string>();
   let rowMarks: { id: string; mark: HTMLElement }[] = [];
@@ -245,7 +247,9 @@ export async function compromisePage(
   const localTransports = async (identity: string) => {
     if (transportIndex && indexedFor === identity) return transportIndex;
     const index = new Map<string, Transport>();
-    for (const item of await app.store.list<OutboxItem>("outbox")) {
+    const items = await app.store.list<OutboxItem>("outbox");
+    labels = labelIndex(items);
+    for (const item of items) {
       if (item.identity !== identity) continue;
       try {
         index.set(item.id, JSON.parse(item.transport) as Transport);
@@ -357,6 +361,7 @@ export async function compromisePage(
             : ""),
         note: noteOf(transport.body, kind),
       };
+      if (target.startsWith("jvr1:") && labels.get(envelope.id) !== target) row.subject = labels.get(envelope.id) ?? row.subject;
       if (target.startsWith("jve1:")) row.subject = words.get(target) ?? "";
       else if (described.subject.startsWith("ed25519:"))
         row.subject = compact(described.subject);
