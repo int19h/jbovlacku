@@ -611,6 +611,8 @@ test("W4: alias word combines stored and virtual candidates, and virtual judgmen
   );
 
   const before = await convertedWord(service, "terbajra");
+  const search = await read(await service.fetch(request("/search?q=terbajra&language=en")));
+  assert.equal(search.hits[0].definition_count, before.definitions.length + before.virtuals.length);
   assert.deepEqual(before.definitions, [stored]);
   assert.deepEqual(
     before.virtuals.map((v: any) => v.id),

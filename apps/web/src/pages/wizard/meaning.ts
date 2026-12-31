@@ -310,7 +310,7 @@ export async function meaningPage(
       const label = category ? (retired.size === 1 ? "retired result" : "retired results") : "retired";
       const counts = retired.size ? ` (${active ? `${active} active, ` : ""}${retired.size} ${label})` : "";
       typedStatus.append(el("p", { class: "small" },
-        text(retired.size && retired.size === serverTotal ? "Only retired definitions exist: " : "Already exists: "),
+        text(retired.size && retired.size === serverTotal ? "All definitions written for this word are retired: " : "Already exists: "),
         link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
@@ -481,7 +481,7 @@ export async function meaningPage(
       if (!result.definitions.length) {
         typedStatus.append(
           p(
-            `The server lists no definition of this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
+            `The server lists no definition written for this word in this view, snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
             "meta",
           ),
         );
@@ -490,7 +490,7 @@ export async function meaningPage(
       const retiredIds = new Set(result.statuses.filter((s) => s.state === "deprecated").map((s) => s.event));
       const definitionList = showExisting(
         [],
-        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
+        `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions written for this word in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
         retiredIds,
         result.statuses.filter((s) => s.state === "active").length,
         result.definitions.length,

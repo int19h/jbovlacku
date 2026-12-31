@@ -35,6 +35,8 @@ import {
   type PublicationStatus,
   type ActivityResponse,
   type Capabilities,
+  type ConversionReference,
+  type ConversionStatus,
   type DefinitionBody,
   type IdentityResponse,
   type Envelope,
@@ -1000,14 +1002,11 @@ function checkScore(score: unknown, invalid: () => Error) {
   }
 }
 
-interface ExactConversion {
+interface ExactConversion extends ConversionReference {
   status_version: number;
   snapshot: string;
   view: string;
-  id: string;
-  descriptor: VirtualDescriptor;
-  base_body: string;
-  status: { eligibility: "eligible" | "inactive" | "unavailable"; reasons: string[] };
+  status: ConversionStatus;
   calculation: WordResponse["calculation"];
   score: WordResponse["scores"][number] | null;
   ranking_failure?: "resource_unavailable";
@@ -1549,7 +1548,8 @@ const KEY_CHANGES = new Set([
 ]);
 /**
  * A transfer, an acceptance or a compromise notice changes what the server
- * says about many words and keys. So every open tab drops all answers that it
+ * says about many words and keys. A conversion vote can affect several spellings.
+ * So every open tab drops all answers that it
  * keeps for a short time, when the home server accepts such a record of this
  * browser and again when the server shows it in its view.
  */
@@ -1569,8 +1569,8 @@ let changesPending = 0;
 /** While it is true, a saved answer can be older than the server's view. */
 export const keyChangePending = () => changesPending > 0;
 /** Call after `rememberAcceptedReceipt` for each accepted record. */
-export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
-  if (!KEY_CHANGES.has(kind) || !localPeer(peer)) return;
+export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer, virtual = false) {
+  if ((!virtual && !KEY_CHANGES.has(kind)) || !localPeer(peer)) return;
   const forget = () => {
     forgetHere();
     tabs?.postMessage(null);

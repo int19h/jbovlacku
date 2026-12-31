@@ -192,7 +192,9 @@ The app provides these addressable routes:
 | Route                       | Surface                                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/search?q=...&lang=en`     | Search results and filters.                                                                                                                |
-| `/word/<word-id>?lang=en`   | All definitions and rafsi claims for a word.                                                                                               |
+| `/word/<word-id>?lang=en` | Stored definitions and rafsi claims, without spelling expansion. |
+| `/word/<encoded-spelling>` | Stored definitions and any conversions recognized for this spelling. |
+| `/conversion/<base>/<conversion>` | The word page for a spelling such as `se klama`. |
 | `/virtual-definition/<virtual-id>?base=E&conversion=te&rule=place-conversion-v1` | One exact virtual target and its verifiable base descriptor. |
 | `/definition/<event-id>`    | One immutable definition revision.                                                                                                         |
 | `/rafsi/<encoded-spelling>` | Assignments and conflicts for a rafsi.                                                                                                     |
@@ -474,7 +476,7 @@ The order on the page is the order of the whole word, limited to the chosen lang
 A failed definition stays in its place. That place says “Could not load this definition.” It also shows a short record id, the reason, and “Retry reading”. A failed claim stays in its pair and says “Could not load this claim.” with the same parts. Retry uses the same path as the first read. A definition retry reads the header first. When the signed language matches the page, that retry reads the body. If the body is missing from the snapshot, retry reads the whole word again. If the snapshot has expired, the retry uses the page update below.
 If the word answer fails, the page says “Could not load this word.” and the reason, and it offers “Retry reading”. It does not offer to add a definition. A successful word with no definitions still offers that link. A word that the server is still preparing keeps its own “Refresh the word” action.
 A loaded card shows its kind. The page does not show a word-wide kind line, or a line about composition, until every definition body on the word is valid. “See also” uses only the texts on the page. Its heading stays “See also”.
-The All count is the number of definitions on the word. A language count stays hidden until every definition header has arrived. The count includes a definition whose body failed. If every header arrives and none use the chosen language, the page changes to All and reads the remaining texts.
+The word answer lists the language of each definition and conversion base by signed event ID. Tabs count these immediately, including failed reads. If none match the requested language, the page opens All. A disagreement with the signed header shows a reason in place of the card.
 After the page knows the rafsi and the word spelling, it offers a vote on that pair. A pair that the page cannot name has no vote.
 A text that arrives later does not rebuild a card that is already shown. The reader keeps focus, a selection and an open disclosure. A press in the scored part of the page holds the next layout change until the press ends. After the header of a revision arrives, an open History gains a link to that revision.
 
@@ -533,10 +535,10 @@ A text link labeled “notes” opens existing notes.
 A lexical row shows the definition with the strongest match for its word in that group.
 At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
 If the word has several definitions, a separate line links the count to its word page from the first draw.
-Online, each result carries the count from its search snapshot. It is the same as All on the word page, including other languages, retired definitions, and definitions that did not match.
-A failed word read leaves the count in place. The local count names the definitions in the download.
+Online, each result carries the count from its search snapshot. It is the same as All on the word page, including place conversions, other languages, retired definitions, and definitions that did not match.
+A failed word read leaves the count in place. The local count names the definitions in the download. Local rows make no ranking request and have no “See first” link.
 An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
-If another definition is alone in the first layer, “See first” links to it on the count line. A tie or unavailable order gives no link.
+If another definition is alone in the first layer, “See first” links to it on the count line. For a conversion it opens the exact conversion of the base revision. A tie or unavailable order gives no link.
 The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
@@ -615,7 +617,7 @@ A word page shows one language at a time. The reader changes language with the t
 Ranking selects a presentation layer, not one universal meaning. The UI does not call a lower-ranked sense false because another sense exists.
 The full definition block shows notes, etymology, glosses, places, examples, sources, parent revisions, and history.
 Reading language lists show names instead of raw tags, including Lojban, Klingon, Tok Pisin, and Guaspi. The lists omit the test tag unless it is the active language.
-Language tabs show a count after every definition header has arrived. Until then each count stays hidden. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
+Language tabs show counts from the word answer. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
 A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs.
@@ -677,7 +679,7 @@ The base link opens that revision. A newer definition has a separate conversion 
 The site score comes from the exact endpoint. For personal ranking and site reviewer details the browser requests
 the canonical word with its spelling at the same snapshot and view. It takes only the exact virtual target.
 A spelling outside automatic recognition can still have an exact page without a personal score or reviewer list.
-Ordinary word pages and signed definition pages still use plain word reads.
+Word pages send the spelling when the address gives one. Word ID links and signed definition pages use plain reads.
 The HTTP cache distinguishes spellings. The personal ranker separates plain reads from reads with spelling,
 including unfinished work, completed scores and timeouts.
 
@@ -687,7 +689,16 @@ For active candidates, the format's [comparison across contexts](format.md#bound
 The virtual keeps its canonical converted context. A stored alias definition keeps its own word context, with no third calculation or transferred score.
 
 The server recognizes conversion spellings on word requests with `spelling`.
-The browser shows conversions individually on the exact page only.
+Both `/conversion/klama/se` and `/word/se%20klama` ask for `se klama`. The alias `/word/selkla` asks for `selkla`.
+Each page uses the layers for its own spelling in the chosen view. Language counts and “My judgments first” include both kinds of definition.
+Unranked targets follow in ID order. A failed base read has its own retry in the list.
+A mixed page marks stored definitions with “Written for”. A converted card links to the canonical word, the signed base and the permanent exact page.
+Converted cards are read-only. Editing, revision history, examples and claims stay with the stored records.
+
+The word page builds “Place conversions” on request from the verified definitions in the selected language.
+The links include glosses of the new first place and lead to the combined word page.
+For spellings outside automatic recognition the links open the exact revision instead.
+The fragment `#place-conversions` opens the list. Neither opening it nor changing its contents requires a separate read.
 
 Conversion-shaped lujvo start with `sel`, `ter`, `vel`, or `xel` under the chosen morphology profile.
 Analysis must recover the first rafsi and the complete base with its joins. Removing three letters is insufficient.
@@ -706,8 +717,9 @@ Automatic spelling recognition is separate from the core's deterministic frame t
 
 “Derived from” links to the base revision. Its author and any importer appear separately from the score.
 “Base definition” explains that the author did not sign the converted text.
-The exact page is read-only. A missing or withheld body, a conflict and a failed read each have a distinct explanation.
-The page keeps the link to the signed revision and shows no computed content or score in those cases.
+The exact page and the word card offer the same public judgment on this conversion of this revision.
+A missing or withheld body, a conflict and a failed read each have a distinct explanation.
+The page keeps the link to the signed revision and shows no computed content, score or judgment controls in those cases.
 A retired base stays readable. Its judgments are inactive. Both views show the calculated score and details when available.
 If the server cannot serve the view, the page shows the cause and offers “Try again”.
 
@@ -790,7 +802,9 @@ The editor never copies a pure permutation into a separate stored definition mer
 Accessible headings identify the virtual, converted spelling, and base in Latin text under every orthography.
 The place table exposes the full mapping, such as “Converted place 1, base place 3”, without hover.
 Inline markers announce converted place numbers and link to converted rows. Their numeric tokens establish their identity.
-Judgment controls expose the exact virtual target and ordinary pressed, conflicted, pending, and unavailable states.
+Judgment controls name the converted word and keep the ordinary pressed, conflicted, pending and unavailable states.
+The unlock and first signature prompts say the judgment is public. They name the converted word, base word and base author above the definition text.
+“Base definition” on the exact page shows the conversion and base record identifiers.
 A newer-base notice links to the newer target without moving keyboard focus or changing a pending judgment.
 Conversion selection uses the noninterrupting status region and preserves browser Back.
 All mappings, candidate states, source links, review details, and edit actions remain reachable at 360 CSS pixels and under zoom.

@@ -1,4 +1,5 @@
 /** Local IndexedDB storage. */
+import { judgmentSubject } from "../app/word-link.ts";
 import { utf8, verifyEnvelope } from "../../../../packages/core/src/browser.ts";
 import {
   ownGraph,
@@ -1497,7 +1498,8 @@ export function describeTransport(transport: Transport): OutboxLabel {
         subject: spelling ?? String(action.word),
         href: `/definition/${encodeURIComponent(id)}`,
       };
-    case "judgment.set":
+    case "judgment.set": {
+      const { subject, href } = judgmentSubject(action);
       return {
         action:
           action.value === "bless"
@@ -1505,11 +1507,9 @@ export function describeTransport(transport: Transport): OutboxLabel {
             : action.value === "curse"
               ? "opposition"
               : "cleared judgment",
-        subject: String(action.target),
-        href: String(action.target).startsWith("jve1:")
-          ? `/definition/${encodeURIComponent(String(action.target))}`
-          : `/rafsi-pair/${encodeURIComponent(String(action.target))}`,
+        subject, href,
       };
+    }
     case "trust.set":
       return {
         action:
@@ -1592,12 +1592,17 @@ export function resolvedLabel(
   item: OutboxItem,
   source: OutboxItem[] | Map<string, string>,
 ): OutboxLabel {
-  if (!item.label.subject.startsWith("jve1:")) return item.label;
+  if (!item.label.subject.startsWith("jve1:") && !item.label.href.startsWith("/virtual-definition/") &&
+      !item.label.href.startsWith("/rafsi-pair/jvv1")) return item.label;
   try {
     const action = (JSON.parse(item.transport) as Transport).envelope.header
       .action as unknown as Record<string, unknown>;
     const target = typeof action.target === "string" ? action.target : null;
     if (!target) return item.label;
+    if (action.kind === "judgment.set" && target.startsWith("jvv1:")) {
+      const { href, subject } = judgmentSubject(action);
+      return { ...item.label, href, subject: item.label.subject.startsWith("jvv1:") ? subject : item.label.subject };
+    }
     const subject =
       source instanceof Map
         ? source.get(target)

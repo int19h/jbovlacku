@@ -392,12 +392,12 @@ async function serveWord(
     const real = await (
       await route.fetch({
         url: new URL(
-          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`,
+          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}?spelling=cukta`,
           page.url(),
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])), ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const record = records.find((r) =>
