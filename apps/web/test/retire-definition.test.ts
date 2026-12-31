@@ -329,6 +329,10 @@ test("A4: an open page still gets its own answer about the key while others writ
   await identity.seen;
   const search = page.locator("input.search-input");
   await search.fill("typed text");
+  // Let Firefox scroll the caret into view before the reader scrolls away.
+  await search.evaluate(() => new Promise<void>((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done())),
+  ));
   await page.evaluate(() => window.scrollTo(0, 120));
   const place = () =>
     page.evaluate(() => ({

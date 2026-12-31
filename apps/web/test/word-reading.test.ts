@@ -168,16 +168,21 @@ test("the spelling appears at once and the reading status waits one second", asy
     await gate;
     await route.continue();
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   try {
     await page.goto("/word/cukta?lang=en");
     const heading = page.getByRole("heading", { name: "cukta", level: 1 });
     await expect(heading).toBeVisible();
-    await expect(page.getByText("Reading definitions…")).toBeHidden();
-    await page.waitForTimeout(1100);
-    await expect(page.getByText("Reading definitions…")).toBeVisible();
+    const message = page.getByText("Reading definitions…");
+    await expect(message).toBeHidden();
+    await page.clock.runFor(900);
+    await expect(message).toBeHidden();
+    await page.clock.runFor(100);
+    await expect(message).toBeVisible();
     release();
     await expect(page.locator("article.definition").first()).toBeVisible();
-    await expect(page.getByText("Reading definitions…")).toHaveCount(0);
+    await expect(message).toHaveCount(0);
   } finally {
     release();
   }
@@ -1913,15 +1918,19 @@ test("slow headers show one reading message", async ({ page }) => {
     await headersHeld;
     return route.fallback();
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   try {
     await page.goto("/word/holdtest?lang=en");
-    await expect(page.getByRole("heading", { name: "holdtest", level: 1 })).toBeVisible();
-    await expect(page.getByText("Reading definitions…")).toBeHidden();
-    await page.waitForTimeout(400);
+    await expect(
+      page.locator('.definition-list[data-headers="pending"]'),
+    ).toBeAttached();
     const message = page.getByText("Reading definitions…");
+    await expect(message).toBeHidden();
+    await page.clock.runFor(150);
     await expect(message).toBeVisible();
     await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
-    await page.waitForTimeout(1600);
+    await page.clock.runFor(1600);
     await expect(message).toBeVisible();
     await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
     releaseHeaders();
@@ -2763,12 +2772,11 @@ test("exact conversion keeps ordinary reads unchanged", async ({ page }) => {
     if (wordPage) await settledWord(page);
     await expect(page.locator("article.definition").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
-    // The word page reads each claim. The definition page reads its first
-    // header and body before it reads the definitions at the word snapshot.
+    // Both pages read each definition once. Only the word page reads the claims.
     const word = words.pop()!;
     const records = word.definitions.length + (wordPage
       ? word.assignments.reduce((total, pair) => total + pair.claims.length, 0)
-      : 1);
+      : 0);
     expect(counts).toEqual({ word: 1, event: records, body: records });
   }
 });

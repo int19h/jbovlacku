@@ -164,12 +164,38 @@ export async function settledPerson(page: Page) {
     page.locator('ol[aria-label="Recent activity"] + p > *').first(),
   ).toBeAttached();
 }
+/** Opens the Trust page from the footer after the current page finishes drawing. */
+export async function openTrust(page: Page) {
+  const path = new URL(page.url()).pathname;
+  if (path === "/about")
+    await expect(
+      page.getByRole("heading", { name: "Source and notices", exact: true }),
+    ).toBeVisible();
+  else if (path.startsWith("/word/")) await settledWord(page);
+  else if (
+    path.startsWith("/identity/") &&
+    path !== "/identity/transfer" &&
+    path !== "/identity/compromise"
+  )
+    await settledPerson(page);
+  else if (path === "/identity")
+    await expect(
+      page
+        .getByText("This site supplies the code", { exact: false })
+        .or(page.getByRole("form", { name: "Create a key" })),
+    ).toBeVisible();
+  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Site view", exact: true }),
+  ).toBeVisible();
+}
 /** Navigates inside the app, keeping the in-memory key, by using the header search. */
 export async function openWord(page: Page, spelling: string) {
   await page.getByLabel("Search words and meanings").fill(spelling);
   await page.getByLabel("Search words and meanings").press("Enter");
-  await page
-    .getByRole("region", { name: "Search results" })
+  const results = page.getByRole("region", { name: "Search results" });
+  await expect(results).toHaveAttribute("aria-busy", "false");
+  await results
     .getByRole("link", { name: spelling, exact: true })
     .first()
     .click();
@@ -484,4 +510,11 @@ export async function openNextVersion(page: Page) {
     await next.database;
     (window as any).nextStore = next;
   });
+}
+
+/** Wait until the page status has its message before pressing its button. */
+export async function clickPageStatus(page: Page, name: string) {
+  const notice = page.getByRole("region", { name: "Page status" });
+  await expect(notice.locator("p")).not.toBeEmpty();
+  await notice.getByRole("button", { name, exact: true }).click();
 }

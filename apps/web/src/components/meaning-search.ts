@@ -31,7 +31,6 @@ import {
   type SearchHit,
 } from "../model/types.ts";
 import { wordId } from "../../../../packages/core/src/browser.ts";
-import { appendReadRetry } from "./readretry.ts";
 
 import {
   meaningSearchDataScope as dataScope,
@@ -442,9 +441,12 @@ export async function meaningSearchGroup(
           setStatus("", line);
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);
-        appendReadRetry(recovery, error, context, app.announce);
-        if (!context.viewRefused?.())
-          recovery.append(button("Try meaning search again", () => void run(true)));
+        if (!context.viewRefused?.()) {
+          const temporary = error instanceof RequestError && error.status === 503;
+          recovery.append(
+            button(temporary ? "Retry reading" : "Try meaning search again", () => void run(true)),
+          );
+        }
         provenance.before(recovery);
       } finally {
         if (live()) {
@@ -561,7 +563,7 @@ export async function meaningSearchGroup(
       if (focus) accept.focus();
     };
     if (allowed() && !savingOff && consentVersion === 0) {
-      if (context.restoringHistory && history.state?.dictionaryMeaning === null)
+      if ((context.restoringHistory || context.readRetryAttempt) && history.state?.dictionaryMeaning === null)
         body.append(button("Try meaning search again", () => void run(true), onePress));
       else await run();
     }
