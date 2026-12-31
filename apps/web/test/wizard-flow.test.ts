@@ -633,21 +633,21 @@ test("manual root reviews stay private without a formation method claim", async 
   page,
 }) => {
   await createIdentity(page);
-  await seed(page, { spelling: " cukta " });
+  await seed(page, { spelling: " sidbo ", competitors: ["sidbo"] });
   await open(page, "/new/publish");
   const publish = page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true });
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
-  ).toContainText("identical conflict with cukta");
+  ).toContainText("identical conflict with sidbo");
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
   ).not.toContainText("since the recorded run");
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with sidbo/,
     )
     .check();
   await expect(publish).toBeEnabled();
@@ -656,7 +656,7 @@ test("manual root reviews stay private without a formation method claim", async 
   );
   await expect.poll(async () => (await stored(page)).formation).toBeNull();
   await page
-    .getByLabel(/I publish cukta although the local package shows/)
+    .getByLabel(/I publish sidbo although the local package shows/)
     .uncheck();
   await expect(publish).toBeDisabled();
   await expect
@@ -665,13 +665,13 @@ test("manual root reviews stay private without a formation method claim", async 
   expect((await stored(page)).formation).toBeNull();
   expect((await stored(page)).evidenceForm).toBeNull();
   await page
-    .getByLabel(/I publish cukta although the local package shows/)
+    .getByLabel(/I publish sidbo although the local package shows/)
     .check();
   await open(page, "/new/places");
   await open(page, "/new/publish");
   await expect(
     page.getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with sidbo/,
     ),
   ).toBeChecked();
   await expect
@@ -680,7 +680,7 @@ test("manual root reviews stay private without a formation method claim", async 
   await page.reload();
   await expect(
     page.getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with sidbo/,
     ),
   ).toBeChecked();
   await publish.click();
@@ -688,7 +688,7 @@ test("manual root reviews stay private without a formation method claim", async 
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
   await acceptFirstSignature(page);
-  await expect(page).toHaveURL(/\/word\/cukta/);
+  await expect(page).toHaveURL(/\/word\/sidbo/);
   const body = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const items = await new LocalStore().list("outbox");
