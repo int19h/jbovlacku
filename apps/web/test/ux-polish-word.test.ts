@@ -1491,7 +1491,7 @@ test("a lujvo whose etymology text gives the composition points to it", async ({
   await page.goto("/word/jbobautest?lang=en");
   const line = page.locator(".composition-line");
   await expect(line).toHaveText(
-    "No structured composition is recorded for this lujvo. See Etymology in its definitions.",
+    "No structured composition is recorded for this lujvo. At least one definition has etymology information. Check all languages.",
   );
   await page.getByText("Etymology", { exact: true }).click();
   await expect(
