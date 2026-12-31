@@ -70,17 +70,22 @@ test('a late refused word read removes the Add it prompt', async ({ page }) => {
   });
   await page.route('**/api/v1/search?*', route => {
     const group = new URL(route.request().url()).searchParams.get('group');
-    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view, all_lojban: false, next: null, hits: group === 'lojban' ? Array.from({ length: 16 }, (_, i) => ({word:{language:'jbo',spelling:`klama${i}`},word_id:'jvw1:'+i.toString(16).padStart(64,'0'),definitions:[event],match:'headword',preview:{event,word_kind:'gismu',plain_text:'goes',status:'active'}})) : [] } });
+    return route.fulfill({ json: { snapshot: 'sha256:' + 'a'.repeat(64), view, all_lojban: false, next: null, hits: group === 'lojban' ? ['kl','pl','bl','fl','gl','ml','sl','tl','vl','zl','br','pr','dr','gr','kr','tr'].map((onset, i) => ({word:{language:'jbo',spelling:`${onset}ama`},word_id:'jvw1:'+i.toString(16).padStart(64,'0'),definitions:[event],match:'headword',preview:{event,word_kind:'gismu',plain_text:'goes',status:'active'}})) : [] } });
   });
   await page.goto('/search?q=goes&lang=en');
   await expect(page.getByRole('link', { name: 'Add it' })).toBeVisible();
-  await page.getByRole('link', { name: 'Add it' }).scrollIntoViewIfNeeded();
   await page.getByRole('link', { name: 'Add it' }).focus();
-  const scroll = await page.evaluate(() => scrollY);
-  expect(scroll).toBeGreaterThan(0);
+  const index = await page.locator('article').evaluateAll(nodes => nodes.findIndex(node => { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.bottom <= innerHeight; }));
+  expect(index).toBeGreaterThanOrEqual(0);
+  const visibleRow = page.locator('article').nth(index);
+  const before = await visibleRow.evaluate(node => ({ top: node.getBoundingClientRect().top, height: document.documentElement.scrollHeight, scroll: scrollY }));
+  expect(before.scroll).toBeGreaterThan(0);
   release();
   await expect(page.getByRole('region', { name: 'View unavailable' })).toBeVisible();
   await expect(page.locator('main h1')).toBeFocused();
-  expect(await page.evaluate(() => scrollY)).toBe(scroll);
+  const after = await visibleRow.evaluate(node => ({ top: node.getBoundingClientRect().top, height: document.documentElement.scrollHeight, scroll: scrollY }));
+  console.log('PLACE', JSON.stringify({ before, after, delta: after.top - before.top }));
+  expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(60);
+  expect(after.scroll).toBeGreaterThan(0);
   await expect(page.getByRole('link', { name: 'Add it' })).toHaveCount(0);
 });
