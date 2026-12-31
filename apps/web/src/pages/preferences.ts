@@ -284,7 +284,6 @@ async function preferencesBody(context: RenderContext, app: App) {
         },
       );
       const input = choice.querySelector("input")!;
-      choice.setAttribute(Object.keys(onePress)[0], "");
       track(() => {
         if (saving) return;
         const value = session.preferences.useAiAssistance !== false;
@@ -298,7 +297,7 @@ async function preferencesBody(context: RenderContext, app: App) {
       input.addEventListener("click", (event) => {
         if (saving) event.preventDefault();
       });
-      main.append(choice, saved);
+      main.append(el("div", onePress, choice), saved);
     } else main.append(p("Not available on this server.", "small"));
   } catch (error) {
     // A server that did not answer has not said that it lacks assistance.
