@@ -235,13 +235,16 @@ test("the breakdown follows both root routes to one reviewer, and a privately bl
     has: page.getByRole("link", { name: short(f.identities.curator) }),
   });
   // Both roots heed the curator. The route cell names both and says that several routes contribute.
-  await expect(curatorRow).toContainText("trusted by 2 identities, including");
   await expect(
     curatorRow.getByRole("link", { name: short(f.identities.rootA) }),
   ).toBeVisible();
   await expect(
     curatorRow.getByRole("link", { name: short(f.identities.rootB) }),
   ).toBeVisible();
+  // Other tests can also publish trust in this curator on the shared server.
+  const route = curatorRow.getByRole("cell").nth(1);
+  const count = await route.getByRole("link").count();
+  await expect(route).toContainText(`trusted by ${count} identities, including`);
   await expect(curatorRow).toContainText("several routes contribute");
   await expect(curatorRow).toContainText("endorses");
   // Each root link leads to that root's identity page.
