@@ -50,6 +50,14 @@ export interface Fixture {
 export function fixture(): Fixture {
   return JSON.parse(readFileSync(process.env.JVC_FIXTURE_FILE!, "utf8"));
 }
+/** Add a view to the loopback fixture's explicit comparison list. */
+export async function offerFixtureView(view: string) {
+  const response = await fetch(
+    `http://127.0.0.1:${process.env.JVC_READY_PORT}/test-views/${view}`,
+    { method: "POST" },
+  );
+  expect(response.status).toBe(204);
+}
 export const PASSPHRASE = "test passphrase with spaces";
 const guardedWebKitContexts = new WeakSet<BrowserContext>();
 /**
