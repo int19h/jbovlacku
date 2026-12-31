@@ -422,7 +422,6 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
     const rowsBefore = storedRows();
     const publicationMaps = () => [
       [...(service as any).snapshotPositions],
-      [...(service as any).snapshotRevisions],
     ];
     for (const fail of ["metadata write", "commit"] as const) {
       const keptBefore = (service as any).keptAdmission;
@@ -484,8 +483,6 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
     assert.equal(afterLost.snapshot, buildReferenceSnapshot(afterLost).snapshot);
     for (const [id] of (service as any).snapshotPositions)
       assert.ok(afterLost.snapshots.includes(id), `unpublished position ${id}`);
-    for (const [id] of (service as any).snapshotRevisions)
-      assert.ok(afterLost.snapshots.includes(id), `unpublished revision ${id}`);
 
     // 7b. Error thrown AFTER SQLite COMMIT inside applyAdmission leaves committed state consistent and next write exact
     await service.flushMaterialization();

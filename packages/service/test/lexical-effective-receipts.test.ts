@@ -667,6 +667,7 @@ test("package receipt filtering preserves imported entries and alternate-view se
       ],
     },
   );
+  service.options.servedViews = [alternate.envelope.id];
   await admit(view, alternate, imported);
   const current = await snapshot();
 

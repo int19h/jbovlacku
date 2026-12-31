@@ -221,7 +221,8 @@ export function readRankingBaseAnswer(
   return answer.base as RankingBaseData;
 }
 
-function classifyBaseFailure(error: unknown): RankerError {
+function classifyBaseFailure(error: unknown): RankerError | RequestError {
+  if (error instanceof RequestError && error.unofferedView) return error;
   if (error instanceof RankerError) return error;
   if (error instanceof RankingBaseShapeError)
     return new RankerError(

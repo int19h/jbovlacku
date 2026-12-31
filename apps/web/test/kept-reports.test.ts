@@ -92,8 +92,8 @@ async function previewReport(page: Page) {
   await expect(preview(page)).toContainText("Spam flooding");
 }
 async function previewClaim(page: Page) {
-  await openInApp(page, "/claim/cukta");
-  await page.getByLabel("Rafsi spelling").fill("cuk");
+  await openInApp(page, "/claim/tadni");
+  await page.getByLabel("Rafsi spelling").fill("tad");
   const rationale = page.getByRole("textbox", { name: "Rationale" });
   await rationale.click();
   await rationale.pressSequentially("Short and free.");
@@ -120,12 +120,12 @@ const kinds = {
     place: (page: Page) => page.locator("main"),
     reason: status,
     async kept(page: Page) {
-      await expect(page.getByLabel("Rafsi spelling")).toHaveValue("cuk");
+      await expect(page.getByLabel("Rafsi spelling")).toHaveValue("tad");
       await expect(page.getByRole("textbox", { name: "Rationale" })).toHaveText(
         "Short and free.",
       );
     },
-    names: () => "Claiming cuk for cukta and endorsing that pair",
+    names: () => "Claiming tad for tadni and endorsing that pair",
     records: 2,
   },
 } as const;

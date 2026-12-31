@@ -616,6 +616,7 @@ test("the public shun preview says that the signed view did not load and why, on
     const response = await route.fetch();
     const body = await response.json();
     delete body.view;
+    delete body.served_views;
     delete body.packages_available;
     await route.fulfill({ response, json: body });
   });
@@ -701,6 +702,7 @@ test("the public shun preview says that the signed view did not load and why, on
     const response = await route.fetch();
     const body = await response.json();
     body.view = future.id;
+    body.served_views = [future.id];
     await route.fulfill({ response, json: body });
   });
   await page.route(

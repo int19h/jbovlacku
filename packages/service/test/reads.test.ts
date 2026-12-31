@@ -1157,6 +1157,7 @@ test("word status references the pinned account evidence once", async () => {
       account_witnesses: [witness],
     },
   );
+  service.options.servedViews = [view.envelope.id];
   const selection = await service.fetch(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
@@ -1221,6 +1222,7 @@ test("account control marks present and absent unclaimed rows", async () => {
   const { service } = await fixture();
   const { buildFixture } = await import("../../../apps/web/test/seed.ts");
   const imported = await buildFixture("http://localhost");
+  service.options.servedViews = [imported.view.envelope.id];
   const selection = await service.fetch(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
@@ -1545,6 +1547,7 @@ test("the ranking base route reports each failure with its code", async () => {
     (await service.fetch(request("/events", { ...bare, body: null }))).ok,
   );
   const hex = "0".repeat(64);
+  service.options.servedViews = [bare.envelope.id, "jve1:" + hex];
   for (const [query, status, code] of [
     ["view=jve1:1", 400, "identifier"],
     ["snapshot=sha256:1", 400, "identifier"],

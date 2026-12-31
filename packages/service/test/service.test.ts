@@ -1429,6 +1429,8 @@ test("view preflight rejects invented, wrong-kind, absent, and invalid views wit
   const service: any = new DictionaryService(counted, coordinator, {
     ...options,
     selectedView: views[0].envelope.id,
+    servedViews: [...views, absent, invalid, plain].map((record) => record.envelope.id)
+      .concat("jve1:" + "f".repeat(64)),
   });
   const admitted = await service.admitMany(
     [...views, absent, invalid, plain].map((entry) =>
@@ -1519,6 +1521,7 @@ test("alternate views evict older configured snapshots while preserving the late
   const service: any = new DictionaryService(objects, coordinator, {
     ...options,
     selectedView: configured.envelope.id,
+    servedViews: [alternate.envelope.id],
   });
   await service.admitMany(
     [configured, alternate].map((entry) => utf8(JSON.stringify(entry))),
@@ -1648,6 +1651,7 @@ test("a signed view selects its calculation profile, and the bounds view keeps i
   const { service } = await instance(64);
   const { events, view, fixture, selection } =
     await buildFixture("http://localhost");
+  service.options.servedViews = Object.values(fixture.views);
   const selectionResponse = await service.fetch(
     new Request("http://localhost/api/v1/import-selections", {
       method: "POST",
@@ -1782,6 +1786,7 @@ test("signed float views admit without enabling ranking jobs", async () => {
   const row = rows.find(
     (row: { name: string }) => row.name === "f64-contract-0",
   );
+  service.options.servedViews = [JSON.parse(row.envelope).id];
   const admitted = await service.fetch(
     request("/events", {
       envelope: JSON.parse(row.envelope),
