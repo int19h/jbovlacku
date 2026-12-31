@@ -11,13 +11,18 @@ import { SourceRowError, excludedType, text, tokens, unresolved, type SqlReport 
 export const DETAIL_EXTRACTION = "lensisku-detail-fidelity-v1";
 const api = `${LENSISKU_ORIGIN}/api/jbovlaste`;
 const list = `${api}/definitions/list`;
+export const languageCatalog = `${LENSISKU_ORIGIN}/api/language/languages`;
 
-interface ResponseFile {
+export interface ResponseFile {
   url: string;
   retrieved_at: string;
   sha256: string;
   file: string;
   status: number;
+}
+export interface CaptureRequests {
+  get(name: string, url: string, check?: (bytes: Uint8Array) => unknown): Promise<ResponseFile | undefined>;
+  planned(ids: number[]): void;
 }
 export interface DetailManifest {
   source: string;
@@ -76,12 +81,33 @@ export interface DetailRow {
   url: string;
 }
 
+const decode = (bytes: Uint8Array): any =>
+  encodeOriginal(parseSourceJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+
+export function catalogTags(bytes: Uint8Array) {
+  const tags = new Map<number, string>();
+  for (const language of decode(bytes)) {
+    const tag = typeof language.tag === "string" ? language.tag.toLowerCase() : "";
+    if (isLanguageTag(tag)) tags.set(sourceNumber(language.id), tag);
+  }
+  if (tags.get(1) !== "jbo") throw new Error("The catalog does not identify the Lojban source language.");
+  return tags;
+}
+
+function listPage(bytes: Uint8Array, index: number) {
+  const answer = decode(bytes);
+  if (sourceNumber(answer.page) !== index + 1 || !Array.isArray(answer.definitions))
+    throw new Error("The captured page is incomplete.");
+  return { definitions: answer.definitions, count: sourceNumber(answer.total, false), size: sourceNumber(answer.per_page) };
+}
+
 export async function stageDetails(
   manifest: DetailManifest,
   manifestPath: string,
-  archive: string,
-  journal: DatabaseSync,
+  archive: string | undefined,
+  journal: DatabaseSync | undefined,
   report: SqlReport,
+  capture?: CaptureRequests,
 ) {
   const read = async (response: ResponseFile) => {
     if (!Number.isFinite(Date.parse(response.retrieved_at)))
@@ -89,21 +115,14 @@ export async function stageDetails(
     const bytes = await readFile(join(dirname(manifestPath), response.file));
     if (contentHash(bytes) !== response.sha256)
       throw new Error("The response file does not match the capture digest.");
-    await immutableFile(join(archive, `${response.sha256.slice(7)}.json`), bytes);
+    if (archive) await immutableFile(join(archive, `${response.sha256.slice(7)}.json`), bytes);
     return bytes;
   };
-  const decode = (bytes: Uint8Array): any =>
-    encodeOriginal(parseSourceJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   const failed = (id: number, reason: string) =>
     unresolved(report, id, `definition/${id}`, reason);
-  if (manifest.catalog.url !== `${LENSISKU_ORIGIN}/api/language/languages` || manifest.catalog.status !== 200)
+  if (manifest.catalog.url !== languageCatalog || manifest.catalog.status !== 200)
     throw new Error("The capture needs a successful pinned Lensisku language catalog.");
-  const tags = new Map<number, string>();
-  for (const language of decode(await read(manifest.catalog))) {
-    const tag = typeof language.tag === "string" ? language.tag.toLowerCase() : "";
-    if (isLanguageTag(tag)) tags.set(sourceNumber(language.id), tag);
-  }
-  if (tags.get(1) !== "jbo") throw new Error("The catalog does not identify the Lojban source language.");
+  const tags = catalogTags(await read(manifest.catalog));
   const describe = (row: Record<string, any>) => {
     const tag = tags.get(sourceNumber(row.langid));
     if (!tag) throw new SourceRowError("The source language is unknown.");
@@ -118,12 +137,16 @@ export async function stageDetails(
   const conflicts = new Set<number>();
   const words = new Map<number, Set<number>>();
   let total: number | undefined, size = 100, scanned = 0;
-  for (const [index, page] of manifest.pages.entries()) {
+  for (let index = 0; capture || index < manifest.pages.length; index++) {
     const expected = new URL(list);
     expected.search = new URLSearchParams({
       source_langid: "1", sort_by: "created_at", sort_order: "asc",
       per_page: String(size), page: String(index + 1),
     }).toString();
+    const page = capture
+      ? (await capture.get(`page-${index + 1}`, expected.href, (bytes) => listPage(bytes, index)))!
+      : manifest.pages[index];
+    if (capture) manifest.pages.push(page);
     const actual = new URL(page.url);
     if (index === 0 && !actual.searchParams.has("page")) actual.searchParams.set("page", "1");
     actual.searchParams.sort();
@@ -133,23 +156,19 @@ export async function stageDetails(
       unresolved(report, null, page.url, "The list scan stopped at a missing or failed page.");
       break;
     }
-    let answer, count;
+    let definitions, count;
     try {
-      answer = decode(bytes);
-      count = sourceNumber(answer.total, false);
-      size = sourceNumber(answer.per_page);
-      if (sourceNumber(answer.page) !== index + 1 || !Array.isArray(answer.definitions))
-        throw new Error("The captured page is incomplete.");
+      ({ definitions, count, size } = listPage(bytes, index));
     } catch {
       unresolved(report, null, page.url, "The list scan has a page gap.");
       break;
     }
     if ((total !== undefined && count !== total) ||
-        answer.definitions.length !== Math.min(size, Math.max(0, count - scanned)))
+        definitions.length !== Math.min(size, Math.max(0, count - scanned)))
       unresolved(report, null, page.url, "The list has a short page or a changing total. Repeat the scan before adoption.");
     total = count;
-    scanned += answer.definitions.length;
-    for (const row of answer.definitions) {
+    scanned += definitions.length;
+    for (const row of definitions) {
       let id: number | undefined;
       try {
         id = sourceNumber(row.definitionid);
@@ -174,27 +193,29 @@ export async function stageDetails(
         else unresolved(report, null, page.url, String(error));
       }
     }
+    if (capture && (index + 1) * size >= count) break;
   }
   report.source_rows = scanned;
   if (total === undefined || scanned < total)
     unresolved(report, null, list, "The list scan ended before its reported total.");
   for (const id of conflicts) {
+    rows.delete(id);
     report.conflicts.push(id);
     failed(id, "The list has incomplete or conflicting comparison fields.");
   }
 
   const answers = new Map(manifest.details.map((answer) => [answer.id, answer]));
-  const previous = journal.prepare("SELECT d.details FROM observations o JOIN observation_details d USING(run,record) WHERE o.record=? ORDER BY run DESC LIMIT 1");
-  const pending = journal.prepare("SELECT 1 FROM pending_details WHERE record=?");
-  const oldOfficial = journal.prepare("SELECT tokens FROM official_words WHERE word=?");
+  const previous = journal?.prepare("SELECT d.details FROM observations o JOIN observation_details d USING(run,record) WHERE o.record=? ORDER BY run DESC LIMIT 1");
+  const pending = journal?.prepare("SELECT 1 FROM pending_details WHERE record=?");
+  const oldOfficial = journal?.prepare("SELECT tokens FROM official_words WHERE word=?");
   const forced = new Set(manifest.refresh_ids);
   const accepted = new Map<number, DetailRow>();
   const attempted = new Set<number>();
   const detail = async (id: number) => {
-    if (attempted.has(id)) return;
+    if (attempted.has(id) || !rows.has(id)) return;
     attempted.add(id);
-    if (conflicts.has(id)) return;
-    const answer = answers.get(id);
+    const answer = capture ? await capture.get(`definition-${id}`, `${api}/definition/${id}`) : answers.get(id);
+    if (capture && answer) manifest.details.push({ ...answer, id });
     answers.delete(id);
     try {
       if (!answer) throw new Error("No detail was captured for this candidate.");
@@ -224,16 +245,17 @@ export async function stageDetails(
       failed(id, error instanceof Error ? error.message : String(error));
     }
   };
-  for (const [id, summary] of rows) {
-    const observation = previous.get(id)?.details;
+  const candidates = [...rows].filter(([id, summary]) => {
+    const observation = previous?.get(id)?.details;
     const before = observation && JSON.parse(String(observation)).source_values?.summary;
-    if (forced.has(id) || pending.get(id) || !before || canonical(before) !== canonical(summary))
-      await detail(id);
-  }
+    return forced.has(id) || pending?.get(id) || !before || canonical(before) !== canonical(summary);
+  }).map(([id]) => id);
+  capture?.planned(candidates);
+  for (const id of candidates) await detail(id);
   for (const id of forced) if (!seen.has(id)) failed(id, "The requested definition is absent from the list.");
   for (const [word, ids] of words) {
     const sets = new Set([...ids].flatMap((id) => accepted.has(id) ? [canonical(accepted.get(id)!.official)] : []));
-    if (![...sets].some((set) => set !== oldOfficial.get(word)?.tokens)) continue;
+    if (![...sets].some((set) => set !== oldOfficial?.get(word)?.tokens)) continue;
     for (const id of ids) await detail(id);
     if ([...ids].every((id) => accepted.has(id)) &&
         new Set([...ids].map((id) => canonical(accepted.get(id)!.official))).size === 1) continue;
@@ -241,6 +263,6 @@ export async function stageDetails(
       if (accepted.delete(id)) failed(id, "The word's official rafsi evidence is incomplete or conflicting.");
   }
   for (const response of answers.values()) await read(response);
-  const unchanged = [...rows.keys()].filter((id) => !attempted.has(id) && !conflicts.has(id)).length;
+  const unchanged = rows.size - attempted.size;
   return { accepted, seen, outside, unchanged };
 }

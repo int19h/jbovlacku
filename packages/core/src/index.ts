@@ -25,10 +25,10 @@ import init, * as wasm from "../generated/jvc_runtime.js";
 import { encodeEvaluationRequest } from "./evaluation-request.ts";
 const encoder = new TextEncoder();
 export const utf8 = (value: string) => encoder.encode(value);
-let ready: Promise<unknown> | undefined;
+let ready: ReturnType<typeof init> | undefined;
 export function initializeCore(
   module?: WebAssembly.Module | BufferSource,
-): Promise<unknown> {
+) {
   ready ??= module ? init({ module_or_path: module }) : init();
   return ready!;
 }

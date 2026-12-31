@@ -2,6 +2,7 @@ import {
   abortable,
   AssistanceError,
   isObject,
+  reportedCost,
   EMBEDDING_MODEL,
   isEmbeddingRoute,
   EMBEDDING_QUOTE_TOKENS,
@@ -320,12 +321,7 @@ export async function requestEmbedding(
     usage = {
       inputTokens: count(rawUsage?.prompt_tokens),
       totalTokens: count(rawUsage?.total_tokens),
-      costUsd:
-        typeof rawUsage?.cost === "number" &&
-        Number.isFinite(rawUsage.cost) &&
-        rawUsage.cost >= 0
-          ? rawUsage.cost
-          : null,
+      costUsd: reportedCost(rawUsage),
     };
     await callbacks.cost(usage);
     signal.throwIfAborted();

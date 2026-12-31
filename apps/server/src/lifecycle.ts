@@ -29,6 +29,7 @@ import { BROWSER_HEADERS } from "./security.ts";
 export type ServerLifecycleState = "starting" | "ready" | "stopping";
 
 export interface LifecycleService {
+  service?: { stopAssistance(): Promise<void> };
   fetch(request: Request, network?: string): Promise<Response>;
 }
 
@@ -460,12 +461,12 @@ export function createLifecycleServer<
   const stopAccepting = (): Promise<void> => {
     currentState = "stopping";
     return (stopAcceptingPromise ??= (async () => {
-      if (!server.listening) return;
-      const closed = new Promise<void>((resolveClose) =>
-        server.close(() => resolveClose()),
-      );
+      const assistanceStopped = readyService?.service?.stopAssistance();
+      const closed = server.listening
+        ? new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+        : undefined;
       server.closeIdleConnections?.();
-      await closed;
+      await Promise.all([closed, assistanceStopped]);
     })());
   };
 

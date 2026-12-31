@@ -12,6 +12,7 @@ import {
 import {
   getReceipt,
   transientReceiptFailure,
+  retryAtOf, retryWait,
   forgetMaterializedReceipt,
   MaterializationPendingError,
   receiptBindingMatches,
@@ -680,6 +681,7 @@ export class DeliveryEngine {
     } = {},
   ): Promise<boolean> {
     const controller = new AbortController();
+    const deadline = Date.now() + 15000;
     const signal = AbortSignal.any([
       controller.signal,
       AbortSignal.timeout(15000),
@@ -843,10 +845,7 @@ export class DeliveryEngine {
               signal.throwIfAborted();
               if (!variantError) break;
               if (!transientReceiptFailure(variantError)) break;
-              await abortable(
-                new Promise<void>((resolve) => setTimeout(resolve, 200)),
-                signal,
-              );
+              await retryWait(retryAtOf(variantError) ?? 0, deadline, signal);
             }
             signal.throwIfAborted();
             if (classified.state !== "accepted") {
@@ -868,6 +867,8 @@ export class DeliveryEngine {
                 continue;
               }
               rememberAcceptedReceipt(receipt, target);
+              const at = retryAtOf(error) ?? 0;
+              if (at > Date.now()) await retryWait(at, deadline, signal);
               current = true;
               continue;
             }
@@ -894,6 +895,7 @@ export class DeliveryEngine {
         { signal },
         {
           signal,
+          deadline,
           receipts: new Set([...keys.values()].map(({ receipt }) => receipt)),
           completed: (accepted) => terminal(accepted),
           unconfirmable: (accepted) => terminal(accepted, true),
@@ -906,7 +908,7 @@ export class DeliveryEngine {
       return await abortable(restore(), signal);
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (signal.aborted || transientReceiptFailure(error))
+      if (error instanceof MaterializationPendingError || signal.aborted || transientReceiptFailure(error))
         throw new MaterializationPendingError();
       return current;
     } finally {
