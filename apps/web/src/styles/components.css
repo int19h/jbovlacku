@@ -52,6 +52,10 @@
   background: var(--sunk);
   border-color: transparent;
 }
+.sunk .btn-quiet:hover,
+.place-strip .btn-quiet:hover {
+  background: var(--surface);
+}
 .btn-icon {
   width: 44px;
   padding: 0;
@@ -282,8 +286,9 @@ main.surface-search {
   max-width: 40rem;
   padding: 18px 20px 56px;
 }
-.recent-pagination {
-  min-block-size: var(--recent-pagination-height, 0px);
+.end-line,
+.pagination-end {
+  min-block-size: var(--pagination-height, 0px);
 }
 main.surface-word,
 main.surface-outbox {
@@ -302,20 +307,19 @@ main.surface-publish {
 }
 .status {
   position: fixed;
-  inset-inline: 16px;
+  inset-inline: 0;
+  top: 8px;
   margin-inline: auto;
-  width: fit-content;
-  bottom: calc(16px + var(--notice-inset, 0px));
-  max-width: min(40rem, calc(100vw - 32px));
-  max-height: calc(100vh - 32px - var(--notice-inset, 0px));
-  max-height: calc(100dvh - 32px - var(--notice-inset, 0px));
-  overflow-y: auto;
+  width: max-content;
+  max-width: min(40rem, calc(100% - 24px));
+  pointer-events: none;
   background: var(--surface);
   border: 1px solid var(--ink3);
   border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 14px;
-  z-index: 10;
+  padding: 8px 10px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  z-index: 6;
 }
 /* The page gets this height at its end, so the notices cover no entry there. */
 .shell-notices {
@@ -362,7 +366,6 @@ main.surface-publish {
 }
 .status:empty {
   opacity: 0;
-  pointer-events: none;
 }
 .notice {
   padding: 12px 14px;
@@ -727,6 +730,7 @@ details.disclosure > .body {
   background: var(--sunk);
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 6px 20px;
   font-size: 14px;
   color: var(--ink2);
@@ -780,6 +784,13 @@ details.disclosure > .body {
 }
 .after-definitions span {
   color: var(--ink2);
+}
+.place-detail > p {
+  padding: 8px 10px;
+}
+.place-detail td:first-child .meta {
+  min-width: 58px;
+  white-space: normal;
 }
 .places-table th:first-child,
 .places-table td:first-child {
@@ -1335,6 +1346,9 @@ dialog.sheet h2 {
 ) {
   display: block;
 }
+:where(a:first-child:not([class]), a.hw, a.identity-link:first-child:not(.reader-you)) {
+  justify-content: flex-start;
+}
 /* A saved name and its fingerprint are two boxes. The fingerprint moves to the
    next line in one piece. A link with one part looks like any other link. */
 a.saved-name:has(> span) {
@@ -1344,6 +1358,20 @@ a.saved-name:has(> span) {
 }
 a.saved-name > span {
   white-space: nowrap;
+}
+/* The reader's own entry in reviewer and trust lists. */
+a.reader-you {
+  font-weight: 700;
+  text-decoration: none;
+}
+a.reader-you > bdi {
+  padding: 0 0.45em;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+a.reader-you:hover > bdi {
+  text-decoration: underline;
 }
 /* Only source-marked sentence links use the inline exception in ui-design.md.
    Explicit action classes keep the default target inside the same sentence. */

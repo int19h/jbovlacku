@@ -4,6 +4,7 @@
  * Missing history blocks a confident preview. An empty frontier disables all
  * old-key authority and needs explicit approval.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   el,
   p,
@@ -33,20 +34,20 @@ import {
 import type { App } from "../app/context.ts";
 import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
-import type { OwnHistory } from "../data/history.ts";
+import { requireSigningRoom, type OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
-  askPeers,
-  fetchBranches,
+  readLifecycleHistory,
   cutoffPreview,
   LifecycleConflictError,
   outboxItem,
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, lifecycleProgress, pauseControls, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
+  labelIndex,
   type KeyBackup,
   type OutboxItem,
 } from "../data/store.ts";
@@ -204,19 +205,17 @@ export async function compromisePage(
   });
   historyBox.append(historyTitle);
   const listBox = el("div", { class: "stack", "aria-live": "polite" });
+  const checkHistory = lifecycleProgress(context.signal, historyBox);
   historyBox.append(listBox);
   main.append(historyBox);
   const previewBox = el("section", { "aria-labelledby": "h-preview" });
   const previewTitle = el("h2", {
     id: "h-preview",
     class: "section",
-    text: "Preview",
   });
-  previewBox.append(previewTitle);
   const previewBody = el("div", { class: "stack", "aria-live": "polite" });
-  previewBox.append(previewBody);
-  main.append(previewBox);
-  const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
+  previewBox.append(previewTitle, previewBody);
+  const actionBox = el("div", { ...onePress, class: "actions", style: "margin-top:16px" });
   main.append(actionBox);
   let history: OwnHistory | null = null;
   /** The heads stored in this browser when the preview was made. The write compares them again. */
@@ -230,6 +229,7 @@ export async function compromisePage(
   let retainedCount = 0;
   let lastPreview: { retained: string[]; excluded: string[] } | null = null;
   let transportIndex: Map<string, Transport> | null = null;
+  let labels = new Map<string, string>();
   let indexedFor = "";
   const loadedText = new Map<string, string>();
   let rowMarks: { id: string; mark: HTMLElement }[] = [];
@@ -247,7 +247,9 @@ export async function compromisePage(
   const localTransports = async (identity: string) => {
     if (transportIndex && indexedFor === identity) return transportIndex;
     const index = new Map<string, Transport>();
-    for (const item of await app.store.list<OutboxItem>("outbox")) {
+    const items = await app.store.list<OutboxItem>("outbox");
+    labels = labelIndex(items);
+    for (const item of items) {
       if (item.identity !== identity) continue;
       try {
         index.set(item.id, JSON.parse(item.transport) as Transport);
@@ -276,7 +278,7 @@ export async function compromisePage(
       listBox.append(
         p(failure, "notice"),
         button(
-          "Try again",
+          "Retry",
           async () => {
             await load();
             focusIfBody(listBox, actionBox, keyField.input);
@@ -295,7 +297,8 @@ export async function compromisePage(
       );
       return;
     }
-    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"));
+    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"),
+      p("Other records of this key may be missing from this list.", "small"));
     const index = await localTransports(identity);
     if (generation !== loadGeneration || !context.live() || !history) return;
     const words = new Map<string, string>();
@@ -307,13 +310,15 @@ export async function compromisePage(
       if (plain) localPlain.set(id, plain);
     }
     const { order } = causalOrder(history);
-    if (!order.length)
+    if (!order.length) {
+      if (!history.complete) return;
       listBox.append(
         p(
           "This key has no known records. An empty frontier is the only choice.",
           "small",
         ),
       );
+    }
     const ul = el("ul", {
       class: "small",
       style:
@@ -356,6 +361,7 @@ export async function compromisePage(
             : ""),
         note: noteOf(transport.body, kind),
       };
+      if (target.startsWith("jvr1:") && labels.get(envelope.id) !== target) row.subject = labels.get(envelope.id) ?? row.subject;
       if (target.startsWith("jve1:")) row.subject = words.get(target) ?? "";
       else if (described.subject.startsWith("ed25519:"))
         row.subject = compact(described.subject);
@@ -393,7 +399,7 @@ export async function compromisePage(
         renderPreview();
       });
       boxes.push(input);
-      const mark = el("span", { text: "Excluded" });
+      const mark = el("span", { text: history.complete ? "Excluded" : "" });
       const subjectNode = el("bdi", { text: row.subject });
       const restNode = el("span");
       const paintName = () => {
@@ -503,7 +509,7 @@ export async function compromisePage(
           { style: "overflow-wrap:anywhere" },
           el(
             "label",
-            { class: "check", for: input.id },
+            { ...onePress, class: "check", for: input.id },
             input,
             el(
               "span",
@@ -533,8 +539,9 @@ export async function compromisePage(
     paintMarks();
   };
   const renderPreview = () => {
+    if (!history?.complete || failure) return resetPreview();
+    actionBox.before(previewBox);
     previewBody.replaceChildren();
-    if (!history || failure) return;
     const preview = cutoffPreview(history, [...safe]);
     lastPreview = preview;
     retainedCount = preview.retained.length;
@@ -554,13 +561,6 @@ export async function compromisePage(
         "small",
       ),
     );
-    if (!history.complete)
-      previewBody.append(
-        p(
-          "Missing records are not listed. A server that also lacks them keeps the notice pending, and no record of this key counts there until they arrive.",
-          "warn",
-        ),
-      );
     if (retainedCount === 0)
       previewBody.append(
         p(
@@ -572,7 +572,7 @@ export async function compromisePage(
   };
   const renderActions = () => {
     actionBox.replaceChildren();
-    if (!history || failure) return;
+    if (!history?.complete || failure) return;
     const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
       if (noticeApproval.frozen()) return;
       apply(value);
@@ -608,8 +608,6 @@ export async function compromisePage(
     });
     signButton = sign;
     sign.disabled = !(noticeApproval.holds(noticeFacts()) && noticeApproval.idle());
-    if (!history.complete)
-      sign.title = MISSING_HISTORY;
     actionBox.append(
       approvals,
       el(
@@ -620,31 +618,16 @@ export async function compromisePage(
       ),
     );
   };
-  const gather = async (identity: string) => {
+  const gather = (identity: string) => checkHistory(async (signal, progress) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const current = await app.own.load(identity, {
-      offline,
-      probe: identity !== app.session.identity,
-      signal: context.signal,
-    });
-    if (!current.complete)
-      throw new Error(
-        MISSING_HISTORY,
-      );
-    if (!offline) {
-      const knowledge = await askPeers(peers, identity, null, context.signal);
-      for (const peer of knowledge)
-        if (
-          peer.outcome !== "complete" ||
-          !peer.complete ||
-          peer.unverified.length
-        )
-          throw new Error(
-            `${peer.peer.label}: ${peer.status}. A compromise notice needs a complete scan of every configured peer.`,
-          );
-      await fetchBranches(app.store, current, knowledge, context.signal);
-    }
+    const { history: current, knowledge, stopped } = await readLifecycleHistory(
+      app.store, identity, offline ? [] : peers, !offline, signal, progress,
+    );
+    const failed = stopped ?? knowledge.find((peer) => peer.outcome !== "complete");
+    if (failed)
+      throw new Error(`${failed.peer.label}: ${failed.status}. A compromise notice needs a complete scan of every configured peer.`);
+    if (!current.complete && !offline) throw new Error(MISSING_HISTORY);
     const heads = current.storedHeads;
     return {
       history: current,
@@ -658,11 +641,11 @@ export async function compromisePage(
         frontier: current.frontier,
       }),
     };
-  };
+  });
   const resetPreview = () => {
     lastPreview = null;
     retainedCount = 0;
-    previewTitle.textContent = "Preview";
+    previewBox.remove();
     previewBody.replaceChildren();
     actionBox.replaceChildren();
   };
@@ -675,7 +658,6 @@ export async function compromisePage(
     approveEmpty = false;
     noticeApproval.cancel();
     historyTitle.hidden = true;
-    previewBox.hidden = true;
     actionBox.hidden = true;
     signButton = null;
     resetPreview();
@@ -698,7 +680,6 @@ export async function compromisePage(
     }
     formClosed = false;
     historyTitle.hidden = false;
-    previewBox.hidden = false;
     actionBox.hidden = false;
     if (indexedFor !== identity) {
       transportIndex = null;
@@ -756,6 +737,7 @@ export async function compromisePage(
     new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
+        ...onePress,
         class: "sheet",
         "aria-labelledby": "retired-unlock-title",
       });
@@ -832,7 +814,7 @@ export async function compromisePage(
       recipients: JSON.stringify(configuredPeers(app).recipients),
     };
     if (sign) sign.textContent = "Checking the known history…";
-    let signing = false;
+    let resume: (() => void) | undefined;
     let navigated = false;
     let returnFocus = false;
     const showHistory = async (fresh: {
@@ -906,6 +888,7 @@ export async function compromisePage(
         return;
       }
       const same =
+        fresh.history.complete &&
         fresh.digest === copy.digest &&
         [...fresh.heads].sort().join(" ") === copy.heads.join(" ") &&
         keyField.input.value === copy.identity &&
@@ -942,6 +925,7 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
+      requireSigningRoom(fresh.history);
       await app.store.requireOwnRevision(copy.identity, fresh.history.revision);
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
         if (context.live() && noticeApproval.owns(attempt)) {
@@ -950,14 +934,8 @@ export async function compromisePage(
         }
         return;
       }
-      signing = true;
+      resume = pauseControls(main);
       if (sign) sign.textContent = "Signing…";
-      for (const node of main.querySelectorAll("input, button, select")) {
-        if (node === sign) continue;
-        if (node === document.activeElement && sign)
-          sign.focus({ preventScroll: true });
-        (node as HTMLInputElement).disabled = true;
-      }
       const recipients = JSON.parse(copy.recipients) as ReturnType<
         typeof configuredPeers
       >["recipients"];
@@ -978,7 +956,7 @@ export async function compromisePage(
       );
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!signing) {
+      if (!resume) {
         if (noticeApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -989,18 +967,17 @@ export async function compromisePage(
       noticeApproval.end(attempt);
       if (!context.live() || navigated || formClosed || !noticeApproval.idle())
         return;
-      if (signing || !sign?.isConnected) {
+      if (resume) {
+        resume();
+        acknowledge = approveEmpty = false;
+      }
+      if (resume || !sign?.isConnected) {
         renderActions();
-        focusIfBody(listBox, actionBox, keyField.input);
+        focusIfBody(actionBox, listBox, keyField.input);
       } else {
         sign.textContent = "Sign the notice";
         sign.disabled = !noticeApproval.holds(noticeFacts());
-        if (
-          returnFocus &&
-          !sign.disabled &&
-          document.activeElement === document.body
-        )
-          sign.focus({ preventScroll: true });
+        if (returnFocus && !sign.disabled) focusIfBody(sign);
       }
     }
   };

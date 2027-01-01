@@ -285,3 +285,27 @@ test("a malformed preview list takes the documented fallback", async ({
   // The row reads the rafsi from the word's claims, as an older response does.
   await expect(cukta.locator(".rafsi")).toHaveText(seededRafsi);
 });
+
+test("quiet actions and place notes align on sunk backgrounds", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const fixture = document.createElement("div");
+    fixture.id = "leftovers-fixture";
+    fixture.innerHTML = `<div class="sunk"><button class="btn btn-quiet">Change</button></div>
+      <div class="place-strip"><span><span>1</span><bdi>book</bdi></span><a class="tail" href="#">Add descriptions</a></div>`;
+    document.body.append(fixture);
+  });
+  const button = page.locator("#leftovers-fixture button");
+  await button.hover();
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    const colors = await button.evaluate((node) => [getComputedStyle(node).backgroundColor, getComputedStyle(node.parentElement!).backgroundColor]);
+    expect(colors[0]).not.toBe(colors[1]);
+  }
+  const boxes = await page.locator("#leftovers-fixture .place-strip > *").evaluateAll((nodes) => nodes.map((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().top;
+  }));
+  expect(Math.abs(boxes[0] - boxes[1])).toBeLessThanOrEqual(2);
+});

@@ -1,5 +1,5 @@
 import type { ReadingManifest } from "../model/types.ts";
-import { wordLink } from "./word-link.ts";
+import { wordLink, virtualLink } from "./word-link.ts";
 /**
  * Client routing. Every route preserves browser history. Query changes while
  * typing use replace-state and a stable navigation state when selected.
@@ -31,6 +31,7 @@ export interface RenderContext {
   signal: AbortSignal;
   /** The numbered read retry for this render, or zero for an ordinary visit. */
   readRetryAttempt?: number;
+  viewRefused?: () => boolean;
   /** Back or Forward restores saved result context without repeating inference. */
   restoringHistory?: boolean;
   /** This render reads the same page again after a start of the server. */
@@ -264,6 +265,7 @@ export const routes = {
   },
   word: wordLink,
   definition: (id: string) => `/definition/${encodeURIComponent(id)}`,
+  virtualDefinition: virtualLink,
   rafsi: (spelling: string) => `/rafsi/${encodeURIComponent(spelling)}`,
   identity: (key: string) => `/identity/${encodeURIComponent(key)}`,
   localIdentity: "/identity",

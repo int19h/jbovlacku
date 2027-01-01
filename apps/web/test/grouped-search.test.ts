@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { clickPageStatus, corePath, fixture } from "./helpers.ts";
 import { meaningService } from "./meaning-fixture.ts";
 import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
@@ -673,12 +673,11 @@ test("first lexical failure does not hide the other group", async ({
     });
   });
   await page.goto("/search?q=book&lang=en");
-  await expect(group(page, "Lojban words")).toContainText(
-    "Synthetic word failure.",
-  );
-  await expect(group(page, "Definitions")).toContainText(
-    "Synthetic definition failure.",
-  );
+  const results = page.getByRole("region", { name: "Search results", exact: true });
+  await expect(results).toContainText("Results are unavailable.");
+  await expect(results).toContainText("Synthetic word failure.");
+  await expect(results).toContainText("Synthetic definition failure.");
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(1);
 });
 
 test("second lexical group shows loading and only one count announcement per action", async ({
@@ -788,7 +787,9 @@ for (const empty of [false, true])
     await page.keyboard.press("Enter");
     if (empty) {
       await expect(more).toHaveCount(0);
-      await expect(definitions.locator(".count")).toBeFocused();
+      await expect(
+        definitions.locator(".end-line").getByText("No more results."),
+      ).toBeFocused();
       await expect(definitions.locator(".count")).toHaveText("· 1");
       await expect(definitions.locator(".count")).toHaveAccessibleName(
         "1 definition result.",
@@ -2656,7 +2657,7 @@ test("an allowed meaning search keeps its first rows on late expiry", async ({ p
   const update = page.getByRole("button", { name: "Update this page", exact: true });
   await expect(update).toHaveCount(1, { timeout: 4000 });
   state.failIndices = [];
-  await update.click();
+  await clickPageStatus(page, "Update this page");
   await expect(meaning.locator("article")).toHaveCount(25);
   expect(state.calls).toHaveLength(2);
 });
@@ -2688,7 +2689,7 @@ for (const interrupted of [false, true]) {
         await gate;
         await route.fallback();
       }, { times: 1 });
-    await page.getByRole("button", { name: "Update this page" }).click();
+    await clickPageStatus(page, "Update this page");
     if (interrupted) await expect.poll(() => held).toBe(true);
     else await expect(meaning).toContainText("Synthetic meaning failure.");
     await page.getByRole("link", { name: "Settings", exact: true }).click();
@@ -2725,7 +2726,7 @@ test("updating a meaning read keeps the downloaded result depth", async ({ page 
     await route.fallback();
   }, { times: 1 });
   try {
-    await page.getByRole("button", { name: "Update this page" }).click();
+    await clickPageStatus(page, "Update this page");
     await expect(words.locator("article")).toHaveCount(40);
     await expect(word).toBeFocused();
   } finally {

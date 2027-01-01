@@ -1,3 +1,4 @@
+import { conversionLinks } from "./virtual-definition.ts";
 import { hasExactNotice, importRightsMessage, importsWithNotice } from "../model/import-rights.ts";
 import { interpretDefinition } from "../../../../packages/core/src/browser.ts";
 import { sameValue } from "../model/comparison.ts";
@@ -9,14 +10,12 @@ import {
 /** One immutable definition revision, with its receipt and an optional comparison. */
 import { el, p, link, text, describe } from "../lib/dom.ts";
 import {
-  navigate,
   routes,
   type RenderContext,
   type Route,
 } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
-  forgetWord,
   getPreferredView,
   getReceipt,
   getWord,
@@ -32,8 +31,8 @@ import {
   type WordResponse,
 } from "../model/types.ts";
 import {
+  applyPersonalScore,
   definitionBlock,
-  updateDefinitionScore,
 } from "../components/definition.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { cutoffOf, definitionExclusion, receiptLines } from "../components/cutoff.ts";
@@ -41,6 +40,7 @@ import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
   personalScoresNote,
+  retryWordScores,
   viewScores,
   wantsRankingInputs,
   RANKING_OMITTED,
@@ -145,7 +145,7 @@ export async function definitionPage(
   head.append(el("h1", { lang: "jbo", text: spelling ?? "Definition" }));
   if (spelling)
     head.append(
-      link("All definitions", routes.word(spelling), { class: "small" }),
+      link("All definitions", routes.word(spelling, definition.body?.language), { class: "small" }),
     );
   // The lead line names the comparison only once it is on the page and
   // compares with a real parent of this revision.
@@ -154,6 +154,7 @@ export async function definitionPage(
     "meta",
   );
   main.append(head, lead);
+  if (definition.body) conversionLinks(head, id, definition.body);
   let word: WordResponse | null = null;
   let wordError: unknown = null;
   const wordKey = definition.envelope.header.action.word as string;
@@ -168,11 +169,7 @@ export async function definitionPage(
     wordError = error;
   }
   if (!context.live()) return;
-  const retryScores = async () => {
-    if ((await context.allowRedraw?.()) === false || !context.live()) return;
-    forgetWord(wordKey);
-    navigate(location.href, { replace: true });
-  };
+  const retryScores = retryWordScores(context, () => wordKey);
   const noRank = definitionExclusion(word, id);
   const status = word?.statuses.find((s) => s.event === id)?.state;
   const viewPromise =
@@ -185,7 +182,7 @@ export async function definitionPage(
   const siblings: LoadedRecord<DefinitionBody>[] = [];
   if (word)
     await Promise.all(
-      word.definitions.filter((sibling) => !parents.includes(sibling)).map(async (sibling) => {
+      word.definitions.filter((sibling) => sibling !== id && !parents.includes(sibling)).map(async (sibling) => {
         try {
           siblings.push(await loadDefinition(sibling, word!.snapshot));
         } catch {}
@@ -256,24 +253,9 @@ export async function definitionPage(
     scoresNote.scheduleNotReady();
     void viewPromise!.then((settled) => {
       if (!context.live() || !block.isConnected) return;
-      const score = settled.scores.find((s) => s.target === id) ?? null;
-      const unavailable =
-        settled.calculation === null ||
-        settled.unavailable_scores.includes(id) ||
-        !score;
-      live.reason = settled.reason ?? undefined;
-      updateDefinitionScore(block, {
-        score,
-        unavailable,
-        calculation: settled.calculation,
+      applyPersonalScore(block, id, settled, scoresNote, (r) => {
+        live.reason = r;
       });
-      if (settled.reason !== null) {
-        scoresNote.showUnavailable(settled.reason, settled.retry);
-      } else {
-        scoresNote.settle(
-          block.querySelector(".judgment .score:not(.unavailable)") !== null,
-        );
-      }
     });
   }
   if (noRank && !cutoffOf(word, id))
@@ -304,23 +286,50 @@ export async function definitionPage(
   const receipt = showReceipt();
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
-    try {
-      const parent = await loadDefinition(compareTo, word?.snapshot ?? context.update?.manifest.snapshot);
-      if (!context.live()) return;
-      const isParent = parents.includes(compareTo);
-      main.append(comparison(parent, definition, isParent));
-      // The lead names only the outcome that the page shows below it.
-      if (isParent)
-        lead.textContent +=
-          parent.body && definition.body
-            ? " The comparison with the parent revision is below."
-            : " One of the two bodies is unavailable, so the comparison with the parent revision below cannot show changed fields.";
-    } catch (error) {
-      if (context.live())
-        main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
+    if (compareTo === id)
+      main.append(comparisonSection("Compare revisions", p("You selected this revision itself.", "small")));
+    else {
+      try {
+        const other = await loadRecord(compareTo, word?.snapshot ?? context.update?.manifest.snapshot);
+        if (!context.live()) return;
+        const otherKind = other.envelope.header.action.kind;
+        if (otherKind !== "definition.publish")
+          main.append(
+            comparisonSection(
+              "Compare revisions",
+              p(
+                otherKind === "judgment.set"
+                  ? "The selected record is a judgment (judgment.set). Only definitions can be compared."
+                  : `The selected record has type ${otherKind}. Only definitions can be compared.`,
+                "notice",
+              ),
+            ),
+          );
+        else {
+          const isParent = parents.includes(compareTo);
+          main.append(comparison(other as LoadedRecord<DefinitionBody>, definition, isParent));
+          // The lead names only the outcome that the page shows below it.
+          if (isParent)
+            lead.textContent +=
+              other.body && definition.body
+                ? " The comparison with the parent revision is below."
+                : " One of the two bodies is unavailable, so the comparison with the parent revision below cannot show changed fields.";
+        }
+      } catch (error) {
+        if (context.live())
+          main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
+      }
     }
   }
   await receipt;
+}
+function comparisonSection(heading: string, ...body: HTMLElement[]): HTMLElement {
+  return el(
+    "section",
+    { "aria-labelledby": "cmp-h", style: "margin-top:24px" },
+    el("h2", { id: "cmp-h", class: "section", text: heading }),
+    ...body,
+  );
 }
 /** Side-by-side comparison of two revisions' changed fields. */
 export function comparison(
@@ -328,20 +337,10 @@ export function comparison(
   child: LoadedRecord<DefinitionBody>,
   isParent = true,
 ): HTMLElement {
-  const section = el("section", {
-    "aria-labelledby": "cmp-h",
-    style: "margin-top:24px",
-  });
-  section.append(
-    el("h2", {
-      id: "cmp-h",
-      class: "section",
-      // A link can name any revision. Only a real parent is called one.
-      text: isParent
-        ? "Compare with the parent revision"
-        : "Compare with another revision",
-    }),
-  );
+  const relation = isParent
+    ? { heading: "Compare with the parent revision", label: "Parent", phrase: "in the parent" }
+    : { heading: "Compare with another revision", label: "Compared revision", phrase: "in the compared revision" };
+  const section = comparisonSection(relation.heading);
   const a = parent.body;
   const b = child.body;
   if (!a || !b) {
@@ -444,14 +443,14 @@ export function comparison(
     if (field === "legacy") {
       row.append(
         p(
-          `Import evidence is ${before === null ? "absent" : "present"} in the parent and ${after === null ? "absent" : "present"} in this revision.${before !== null && after !== null ? " The evidence changed." : ""}`,
+          `Import evidence is ${before === null ? "absent" : "present"} ${relation.phrase} and ${after === null ? "absent" : "present"} in this revision.${before !== null && after !== null ? " The evidence changed." : ""}`,
         ),
-        exactValues(before, after),
+        exactValues(before, after, relation.label),
       );
       fields.append(row);
       continue;
     }
-    row.append(changedValues(before, after, field));
+    row.append(changedValues(before, after, field, relation.label));
     fields.append(row);
   }
   section.append(fields);
@@ -459,7 +458,7 @@ export function comparison(
     el(
       "p",
       { class: "meta" },
-      text("Parent "),
+      text(`${relation.label} `),
       link(parent.envelope.id, routes.definition(parent.envelope.id), {
         class: "fingerprint touch-link",
       }),

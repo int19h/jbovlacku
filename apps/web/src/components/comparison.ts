@@ -1,5 +1,6 @@
 /** Readable field values for revision comparisons. Exact values stay optional. */
 import { el, p, button } from "../lib/dom.ts";
+import { expandFocus } from "../app/focus.ts";
 import { renderRichText, visibleJson, visibleText } from "../model/richtext.ts";
 import { sameValue, changedItems } from "../model/comparison.ts";
 import { kindLabel } from "../model/types.ts";
@@ -143,12 +144,14 @@ export function changedValues(
   before: unknown,
   after: unknown,
   field: string,
+  leftLabel: string,
 ): HTMLElement {
   const container = el("div");
   const items = changes(before, after, field);
   let shown = 0;
-  const more = button("", () => appendBatch(true), { class: "btn btn-quiet" });
-  const appendBatch = (focus = false) => {
+  const more = button("", (event) => appendBatch(event.currentTarget), { class: "btn btn-quiet" });
+  const appendBatch = (control?: EventTarget | null) => {
+    const moveFocus = control ? expandFocus(control, more) : null;
     more.remove();
     let first: HTMLElement | undefined;
     for (const item of items.slice(shown, shown + 50)) {
@@ -159,7 +162,7 @@ export function changedValues(
       const pair = el(
         "div",
         { class: "comparison-pair", tabindex: "-1" },
-        el("div", {}, el("h4", { text: "Parent" }), oldValue),
+        el("div", {}, el("h4", { text: leftLabel }), oldValue),
         el("div", {}, el("h4", { text: "This revision" }), newValue),
       );
       first ??= pair;
@@ -171,25 +174,29 @@ export function changedValues(
             "meta",
           ),
         );
-      container.append(exactValues(item.before, item.after));
+      container.append(exactValues(item.before, item.after, leftLabel));
     }
     shown = Math.min(shown + 50, items.length);
     if (shown < items.length) {
       more.textContent = `${items.length - shown} more changes. Show the next 50`;
       container.append(more);
     }
-    if (focus) first?.focus();
+    moveFocus?.(first ?? null);
   };
   appendBatch();
   return container;
 }
 
-export function exactValues(before: unknown, after: unknown): HTMLElement {
+export function exactValues(
+  before: unknown,
+  after: unknown,
+  leftLabel: string,
+): HTMLElement {
   return el(
     "details",
     { class: "comparison-exact" },
     el("summary", { text: "Show exact values" }),
-    el("h4", { text: "Parent" }),
+    el("h4", { text: leftLabel }),
     el("pre", {
       class: "json",
       text: before === undefined ? "Not present" : visibleJson(before),

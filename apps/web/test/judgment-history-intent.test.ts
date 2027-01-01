@@ -7,12 +7,13 @@ import {
   createIdentity,
   finger,
   fixture,
+  hideTab,
   hold,
+  openTrust,
   openWord,
   PASSPHRASE,
   press,
   presses,
-  settledPerson,
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
@@ -64,14 +65,6 @@ const lastAction = async (page: Page) =>
 const savedHere = /signed and saved here|Signed and saved here/;
 const unknown = "Your judgment is unknown here";
 const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
-const openTrust = async (page: Page) => {
-  if (await page.locator('ol[aria-label="Recent activity"]').count())
-    await settledPerson(page);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "Site view", exact: true }),
-  ).toBeVisible();
-};
 /** The row that links to a key on the Trust page. */
 const trustRow = (page: Page, key: string) =>
   page
@@ -235,6 +228,8 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
     await openInApp(page, path);
     const old = endorse(entry(page));
     await expect(old).toHaveAttribute("aria-pressed", "false");
+    // Keep the old choice on screen until the press checks it.
+    await hideTab(page);
     const other = await context.newPage();
     try {
       await unlockTab(other);
@@ -691,7 +686,7 @@ test("an accepted handover carries public trust and Undo clears its inherited he
   await createIdentity(page);
   await publicTrust(page, subject);
   const accept = await handover(page, signed);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeVisible();
   await undo.click();
@@ -803,6 +798,8 @@ test("Undo refuses a stale public trust row when its subject changed keys", asyn
     await expect(undo).toHaveCount(1);
 
     const accepted = await handover(subjectPage, subjectPosts);
+    // Keep the old choice on screen until the press checks it.
+    await hideTab(page);
     const other = await context.newPage();
     try {
       await unlockTab(other);
@@ -994,7 +991,7 @@ test("Undo of a conflict between two keys of one person clears each key", async 
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup: backup as any,
@@ -1184,18 +1181,32 @@ test("a public trust rule shows on the Trust page while its upload is open", asy
 });
 
 test("a history that is not read completely never counts as the whole saved history", async ({
-  page,
+  page: origin, browser,
 }) => {
   const subject = trustSubject();
-  await createIdentity(page);
-  const signed = posts(page);
-  await publicTrust(page, subject);
-  // The manifest names the snapshot before the acceptance until the release.
+  await createIdentity(origin);
+  const signed = posts(origin);
+  await publicTrust(origin, subject);
+  // Only the browser that made the handover knows it before evaluation.
   const manifest = "**/api/v1/manifest";
-  const before = await (await page.request.get("/api/v1/manifest")).json();
+  const before = await (await origin.request.get("/api/v1/manifest")).json();
   const old = (route: Route) => route.fulfill({ json: before });
+  await origin.route(manifest, old);
+  await handover(origin, signed);
+  await openTrust(origin);
+  await expect(undo(trustRow(origin, subject))).toHaveCount(1);
+  const backup = await origin.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    return new LocalStore().get("keys", "selected");
+  });
+  const page = await browser.newPage();
+  await page.goto("/about");
+  await page.evaluate(async (backup) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().installIdentity(backup, "restore");
+  }, backup);
   await page.route(manifest, old);
-  await handover(page, signed);
+  await page.reload();
   const partial = page.getByText(
     "Your history was not read completely. Some of your public choices can be missing from this list.",
   );
@@ -1216,6 +1227,7 @@ test("a history that is not read completely never counts as the whole saved hist
   await expect(undo(trustRow(page, subject))).toHaveCount(1);
   await expect(partial).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("saved in this browser");
+  await page.close();
 });
 
 test("the number of trusted people adds no request to an identity page or to a later Trust page", async ({
@@ -1314,7 +1326,7 @@ test("an open identity page replaces a public choice while its upload is open", 
   await expect(choices).toHaveText(
     "Your choices: Trusted publicly for all judgments. ",
   );
-  const trust = page.getByRole("button", { name: "Trust their judgments" });
+  const ignore = page.getByRole("button", { name: "Ignore their judgments" });
 
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -1324,7 +1336,7 @@ test("an open identity page replaces a public choice while its upload is open", 
   });
   const ignored = "Your choices: Ignored publicly for all judgments. ";
   try {
-    await page.getByRole("button", { name: "Ignore their judgments" }).click();
+    await ignore.click();
     const panel = page.getByRole("region", { name: /^Ignore\b/ });
     await panel.getByRole("radio", { name: /Publicly/ }).check();
     await panel.getByRole("button", { name: "Ignore", exact: true }).click();
@@ -1339,7 +1351,8 @@ test("an open identity page replaces a public choice while its upload is open", 
   }
   const signed = /^Signed\. Others can build on it\./;
   await expect(status(page)).toHaveText(signed);
-  await expect(trust).toBeFocused();
+  await expect(ignore).toBeFocused();
+  await expect(ignore).toHaveAttribute("aria-expanded", "false");
   await expect(choices).toHaveText(ignored);
 });
 
@@ -2283,3 +2296,119 @@ for (const [first, second] of [
     ).toBe(stopped + conflict);
     expect(await pressed(entry)).toEqual(arrows);
   });
+
+test("a late lookup stays with its read when another tab clears the judgment", async ({ page, context }) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await endorseCukta(page, target);
+  const reading = await page.evaluateHandle(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { OwnState } = await import(String("/src/app/context.ts"));
+    const store = new LocalStore();
+    const { identity } = await store.get("keys", "selected");
+    const own = new OwnState(store, { identity, storageAvailable: true, subscribe() {} }, () => false);
+    return { own, before: await own.registers() };
+  });
+  const other = await context.newPage();
+  await unlockTab(other);
+  await openWord(other, "cukta");
+  const button = endorse(block(other, target));
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await button.click();
+  await expect(status(other)).toHaveText("Your judgment is cleared.");
+  await other.close();
+  expect(await reading.evaluate(async ({ own, before }, id) => {
+    own.invalidate();
+    const after = await own.registers();
+    return [after.judgments.get(id).value, before.judgments.get(id).value];
+  }, target)).toEqual(["clear", "bless"]);
+});
+
+test("a slow judgment refresh explains the wait and keeps focus", async ({ page }) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  const arrow = endorse(entry);
+  let reads = 0, release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await held;
+    await route.continue();
+  });
+  try {
+    await arrow.click();
+    await acceptFirstSignature(page, "Sign endorsement");
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(status(page)).not.toContainText("Updating your judgment…");
+    await expect(entry.locator('.score')).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(entry.getByText("Updating your judgment…")).toHaveCount(0);
+  await expect(arrow).toBeEnabled();
+  await expect(status(page)).not.toContainText("Updating your judgment…");
+});
+
+test("a reviewer count press survives the end of a judgment read", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 820 });
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const summary = details(entry);
+  let reads = 0, release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(heads, async (route) => {
+    if (++reads > 1) await held;
+    await route.continue();
+  });
+  try {
+    await endorse(entry).click();
+    await acceptFirstSignature(page, "Sign endorsement");
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await summary.scrollIntoViewIfNeeded();
+    const box = (await summary.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    release();
+    await expect(endorse(entry)).toBeEnabled();
+    await page.mouse.up();
+    await expect(summary.locator("..")).toHaveAttribute("open", "");
+  } finally {
+    release();
+  }
+});
+
+test("replacing a focused conflict link moves focus to the score", async ({ page }) => {
+  const target = fixture().definitions.cukta2;
+  const user = new Signatory();
+  await deliver(page, ...["bless", "curse"].map((value) =>
+    user.sign({ kind: "judgment.set", target, value }, null, [])));
+  await signIn(page, user);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  await expect(entry.locator(".own-judgment a")).toHaveCount(2);
+  await expect(entry.locator(".own-judgment a").nth(0)).toBeVisible();
+  await expect(entry.locator(".own-judgment a").nth(1)).toBeVisible();
+  let release!: () => void, releaseAfter!: () => void, reached!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const heldAfter = new Promise<void>((resolve) => { releaseAfter = resolve; });
+  const arrived = new Promise<void>((resolve) => { reached = resolve; });
+  let reads = 0;
+  await page.route(heads, async (route) => {
+    if (++reads === 1) { reached(); await held; } else await heldAfter;
+    await route.continue();
+  });
+  try {
+    await endorse(entry).press("Enter");
+    await arrived;
+    await page.keyboard.press("Tab");
+    await expect(entry.locator(".own-judgment a").first()).toBeFocused();
+    release();
+    await expect(entry.getByText("Updating your judgment…")).toBeVisible();
+    await expect(entry.locator(".score")).toBeFocused();
+  } finally {
+    release();
+    releaseAfter();
+  }
+});

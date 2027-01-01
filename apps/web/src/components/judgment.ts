@@ -2,6 +2,7 @@
  * The judgment control: Endorse arrow, net score, Oppose arrow, and a
  * keyboard-accessible breakdown. Pressed state reflects known own judgments only.
  */
+import { onePress } from "../lib/double-press.ts";
 import { el, icon, button, p, describe, text } from "../lib/dom.ts";
 import {
   fractionText,
@@ -23,10 +24,12 @@ import {
   unknownRegister,
   type RegisterState,
 } from "../data/history.ts";
-import type { OutboxItem } from "../data/store.ts";
+import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
-import { getEnvelope, getWord } from "../data/api.ts";
+import { convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
+import type { DefinitionBlockOptions, ConvertedContent } from "./definition.ts";
+import { getEnvelope, getWord, loadDefinition } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { savedIdentityLink, savedNames } from "./saved-name.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
@@ -39,7 +42,8 @@ import {
 } from "./choice-description.ts";
 
 export interface JudgmentTarget {
-  /** Definition event ID or rafsi pair ID. */
+  converted?: DefinitionBlockOptions["converted"];
+  /** Definition, place conversion or rafsi pair ID. */
   id: string;
   /** Word ID for cache refresh. */
   word: string | null;
@@ -49,6 +53,7 @@ export interface JudgmentTarget {
   spelling?: string;
 }
 export interface JudgmentOptions {
+  conversionSpelling?: string;
   score: ScoreRecord | null | undefined;
   /** Unavailable means the server could not compute the score. */
   unavailable: boolean;
@@ -101,6 +106,24 @@ type JudgmentChoice =
   | { arrow: "bless" | "curse"; value: JudgmentValue }
   | { value: JudgmentValue; events: string[] };
 
+/** A verified base at the original snapshot can outlive the card and its page. */
+async function verifyConversion(
+  target: JudgmentTarget,
+  { descriptor, snapshot }: NonNullable<JudgmentTarget["converted"]>,
+) {
+  try {
+    const base = await loadDefinition(descriptor.base, snapshot);
+    if (base.body && base.envelope.header.action.kind === "definition.publish" &&
+        virtualDefinitionId(descriptor) === target.id) {
+      const content = convertDefinition<ConvertedContent>(base.body, descriptor.conversion);
+      if (content.word.spelling === target.spelling) return;
+    }
+  } catch {
+    // An unreadable base and a conversion the core rejects both stop signing.
+  }
+  throw new Error("We could not verify this conversion. Nothing was signed.");
+}
+
 /** Checks the choice against the history used for the signature. */
 async function signJudgment(
   app: App,
@@ -112,6 +135,8 @@ async function signJudgment(
   const identity = app.session.identity;
   const canUseChoice = () =>
     !busy.has(target.id) && (!identity || identity === app.session.identity);
+  const { converted } = target;
+  const virtual = converted?.descriptor;
   const desc = judgmentChoice(target.choice, choice.value);
   await app.session.requireUnlocked(desc, async () => {
     if (
@@ -125,10 +150,11 @@ async function signJudgment(
     try {
       const result = await app.signer.publish([
         {
-          action: { kind: "judgment.set", target: target.id, value },
+          action: { kind: "judgment.set", target: target.id, value, ...(virtual && { virtual }) },
           body: null,
-          label: target.spelling ? { subject: target.spelling } : undefined,
-          checkHistory(history) {
+          label: target.spelling ? { subject: virtual ? `${target.spelling} (place conversion)` : target.spelling } : undefined,
+          async checkHistory(history) {
+            if (converted) await verifyConversion(target, converted);
             if (!history.complete)
               throw new Error(
                 "Your judgment is unknown here. Nothing was signed.",
@@ -195,9 +221,11 @@ export function judgmentControl(
     style: "display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap",
   });
   const group = el("div", {
+    ...onePress,
     class: "judgment",
     role: "group",
-    "aria-label": "Your judgment",
+    "aria-label": target.converted ? `Your judgment on ${target.spelling}` : "Your judgment",
+    "aria-description": target.choice.publicJudgment?.(),
   });
   const endorse = el(
     "button",
@@ -209,7 +237,7 @@ export function judgmentControl(
     { type: "button", "aria-label": "Oppose" },
     icon("down", "", options.large ? 22 : 20),
   );
-  const score = el("span", { role: "img" });
+  const score = el("span", { role: "img", tabindex: "-1" });
   const paint = (current: JudgmentOptions) => {
     const headline = scoreHeadline(current.unavailable ? null : current.score);
     score.className = `score${headline.unavailable ? " unavailable" : ""}`;
@@ -233,7 +261,7 @@ export function judgmentControl(
         "Score unavailable in the personal view",
       );
     }
-    if (!current.noRank && current.status === "deprecated") {
+    if (!headline.unavailable && current.status === "deprecated") {
       score.title = "Retired. Its judgments do not count toward its score.";
       score.setAttribute(
         "aria-label",
@@ -250,8 +278,10 @@ export function judgmentControl(
   // Disabled also while storage is unavailable, and while a judgment action
   // for this target is in flight anywhere on the page.
   const syncDisabled = () => {
-    endorse.disabled = oppose.disabled =
-      outdated || !app.session.storageAvailable || busy.has(target.id);
+    const active = document.activeElement;
+    const disabled = outdated || !app.session.storageAvailable || busy.has(target.id);
+    if (disabled && (active === endorse || active === oppose)) score.focus({ preventScroll: true });
+    endorse.disabled = oppose.disabled = disabled;
   };
   syncDisabled();
   if (!app.session.storageAvailable) {
@@ -262,6 +292,7 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const delivery = el("span");
   const ownNote = el("span");
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
   wrapper.append(
     group,
     el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote),
@@ -298,7 +329,7 @@ export function judgmentControl(
       endorse.setAttribute("aria-pressed", String(state.value === "bless"));
       oppose.setAttribute("aria-pressed", String(state.value === "curse"));
     }
-    redraw(ownNote, note);
+    redraw(ownNote, note, undefined, undefined, score);
   };
   let reads = 0;
   let released = false;
@@ -306,6 +337,10 @@ export function judgmentControl(
     const read = ++reads;
     if (judged?.has(target.id)) {
       outdated = true;
+      clearTimeout(waitTimer);
+      waitTimer = setTimeout(() => {
+        redraw(ownNote, [text("Updating your judgment…")], undefined, undefined, score);
+      }, 1000);
       syncDisabled();
     }
     const identity = app.session.identity;
@@ -320,9 +355,10 @@ export function judgmentControl(
           : undefined;
       if (current()) paintOwn(state, branches);
     } catch (error) {
-      if (current()) redraw(ownNote, [text(describe(error))]);
+      if (current()) redraw(ownNote, [text(describe(error))], undefined, undefined, score);
     }
     if (current()) {
+      clearTimeout(waitTimer);
       outdated = false;
       syncDisabled();
     }
@@ -334,6 +370,7 @@ export function judgmentControl(
     wrapper,
     () => {
       released = true;
+      clearTimeout(waitTimer);
       unsubscribe();
       unfollow();
       busyListeners.delete(syncDisabled);
@@ -418,7 +455,7 @@ export function scoreDetails(
     const score = current();
     body.replaceChildren();
     if (refocus) summary.focus({ preventScroll: true });
-    if (!options.noRank && options.status === "deprecated")
+    if (!options.noRank && options.status === "deprecated" && !options.conversionSpelling)
       body.append(
         p(
           "This definition is retired. Its judgments stay on record but do not count toward its score.",
@@ -492,9 +529,9 @@ export function scoreDetails(
       exact ? "Exact" : "Bounded. Order unresolved where intervals overlap.",
     );
     body.append(dl);
-    if (score.direct_reviewers === 0)
-      body.append(p("No judgments yet.", "small"));
-    else if (target.word) {
+    if (score.direct_reviewers === 0) {
+      if (options.status !== "deprecated") body.append(p("No judgments yet.", "small"));
+    } else if (target.word) {
       const slot = el(
         "div",
         { "aria-live": "polite" },
@@ -507,6 +544,7 @@ export function scoreDetails(
           if (!options.personal && !score.reviewers) {
             const word = await getWord(target.word!, {
               reviewers: true,
+              spelling: options.conversionSpelling,
               snapshot: options.calculation?.inventory,
               view: options.view,
               signal: options.signal,
@@ -556,10 +594,9 @@ export function scoreDetails(
           const isReader = (identity: string) =>
             Boolean(self && actor(identity) === actor(self));
           const person = (identity: string, start = false) =>
-            identityLink(
-              identity,
-              identity === self ? (start ? "You" : "you") : undefined,
-            );
+            isReader(identity)
+              ? identityLink(identity, start ? "You" : "you", { reader: true })
+              : identityLink(identity);
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
@@ -567,7 +604,7 @@ export function scoreDetails(
               return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
             if (saved) savedShown = true;
-            return savedIdentityLink(identity, self ?? null, saved);
+            return savedIdentityLink(identity, null, saved);
           };
           for (const reviewer of reviewers) {
             const route: string[] = [];
@@ -617,7 +654,7 @@ export function scoreDetails(
                   {},
                   person(reviewer.identity, true),
                   text(
-                    reviewer.identity === self
+                    isReader(reviewer.identity)
                       ? reviewer.verdict === "bless"
                         ? " endorse"
                         : " oppose"
@@ -662,17 +699,6 @@ export function scoreDetails(
                 "meta",
               ),
             );
-          const you = app.session.identity;
-          const readerListed = Boolean(
-            you &&
-            reviewers.some((r) =>
-              options.personal
-                ? actor(r.identity) === actor(you)
-                : r.identity === you,
-            ),
-          );
-          if (you && detailed.reviewers_complete && !readerListed)
-            slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
               "The “trusted by” lists come from the trust rules that this calculation uses. They do not show which routes delivered weight, and route shares are not shown: the bounded calculation certifies totals, not per-route amounts. A reviewer with weight 0 still counts as a reviewer.",
@@ -723,7 +749,7 @@ export function scoreDetails(
   };
   detailsPainters.set(details, paint);
   details.addEventListener("toggle", paint);
-  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
+  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions, summary), { once: true });
   return details;
 }
 
@@ -741,6 +767,7 @@ async function conflictBranches(
       const envelope = local
         ? (JSON.parse(local.transport).envelope as Envelope)
         : ((await app.store.get<Envelope>("ownhistory", id)) ??
+          (await app.store.ownPages(ownEvidence, id))[0] ??
           (await getEnvelope(id)));
       const value = envelope.header.action.value;
       label =
@@ -772,12 +799,17 @@ function renderOwnActions(
   target: JudgmentTarget,
   options: JudgmentOptions,
   slot: HTMLElement,
+  summary: HTMLElement,
 ) {
   let released = false;
   let reads = 0;
   const syncDisabled = () => {
-    for (const node of slot.querySelectorAll("button"))
-      node.disabled = !app.session.storageAvailable || busy.has(target.id);
+    const active = document.activeElement;
+    const disabled = !app.session.storageAvailable || busy.has(target.id);
+    for (const node of slot.querySelectorAll("button")) {
+      if (disabled && node === active) summary.focus({ preventScroll: true });
+      node.disabled = disabled;
+    }
   };
   const draw = async ({ judged }: OwnChange = {}) => {
     const read = ++reads;
@@ -786,7 +818,12 @@ function renderOwnActions(
       !released && read === reads && identity === app.session.identity;
     // A record that this tab just saved replaces the heads that the drawn
     // actions name. The read that holds it draws the new actions.
-    if (judged?.has(target.id)) clear(slot);
+    if (judged?.has(target.id)) {
+      const hadFocus = slot.contains(document.activeElement);
+      clear(slot);
+      if (hadFocus && document.activeElement === document.body)
+        summary.focus({ preventScroll: true });
+    }
     const state = await ownValue(app, target.id);
     if (!current()) return;
     const nodes: Node[] = [];
@@ -816,7 +853,7 @@ function renderOwnActions(
         actsOn(
           el(
             "div",
-            { class: "actions", style: "margin-top:8px" },
+            { ...onePress, class: "actions", style: "margin-top:8px" },
             ...choices.map(([label, value]) =>
               button(
                 label,
@@ -836,7 +873,7 @@ function renderOwnActions(
       );
     }
     if (!current()) return;
-    redraw(slot, nodes, syncDisabled);
+    redraw(slot, nodes, syncDisabled, current, summary);
   };
   const unsubscribe = app.own.subscribe((change) => void draw(change));
   busyListeners.add(syncDisabled);

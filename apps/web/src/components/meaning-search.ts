@@ -1,4 +1,6 @@
+import { onePress } from "../lib/double-press.ts";
 import type { App } from "../app/context.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   rememberState,
@@ -29,7 +31,6 @@ import {
   type SearchHit,
 } from "../model/types.ts";
 import { wordId } from "../../../../packages/core/src/browser.ts";
-import { appendReadRetry } from "./readretry.ts";
 
 import {
   meaningSearchDataScope as dataScope,
@@ -289,6 +290,8 @@ export async function meaningSearchGroup(
           });
         const refresh = () => {
           group.setAttribute("aria-busy", String(loading));
+          for (const retry of rows.querySelectorAll<HTMLButtonElement>(".meaning-retry"))
+            retry.disabled = loading || expansion.busy();
           setStatus(
             `· ${displayed.size}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}`,
             `${displayed.size} meaning ${displayed.size === 1 ? "result" : "results"}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}.`,
@@ -296,16 +299,21 @@ export async function meaningSearchGroup(
           controls.replaceChildren();
           if (offset < result.hits.length) {
             controls.append(
-              p(`${result.hits.length - offset} more meaning results.`, "meta"),
+              p(loading ? "Loading more meaning results…" : `${result.hits.length - offset} more meaning results.`, "meta"),
             );
             for (const [label, limit] of [
               ["Show more", 20],
               ["Show all", 100],
             ] as const)
               controls.append(
-                button(label, () => {
-                  const moveFocus = controls.contains(document.activeElement);
-                  void expansion.run(() => reveal(limit, moveFocus));
+                button(label, async (event) => {
+                  if (loading || expansion.busy() || !live()) return;
+                  const moveFocus = expandFocus(event.currentTarget, controls, context.focus);
+                  const first = offset;
+                  await expansion.run(() => reveal(limit));
+                  const retry = Array.from(rows.children).slice(first)
+                    .map((slot) => slot.querySelector<HTMLButtonElement>(".meaning-retry")).find(Boolean);
+                  moveFocus(retry ?? rows.children[first]?.querySelector<HTMLElement>(".hw") ?? null);
                 }),
               );
             for (const control of controls.querySelectorAll("button"))
@@ -372,25 +380,23 @@ export async function meaningSearchGroup(
               `Meaning result unavailable: ${describe(error)}`,
               "notice",
             );
-            const retry = button("Retry reading", async () => {
+            const retry = button("Retry reading", async (event) => {
               if (loading || expansion.busy() || !live()) return;
+              const moveFocus = expandFocus(event.currentTarget, slot, context.focus);
               retry.disabled = true;
               await expansion.run(async () => {
                 await readRow(position, slot);
                 if (!live()) return;
                 remember();
                 refresh();
-                (
-                  slot.querySelector<HTMLElement>(".hw,button") ?? status
-                ).focus();
               });
-            });
+              moveFocus(slot.querySelector<HTMLElement>(".hw,button"));
+            }, { class: "btn meaning-retry", disabled: loading || expansion.busy() });
             slot.replaceChildren(notice, retry);
           }
         };
-        const reveal = async (limit: number, moveFocus = false) => {
+        const reveal = async (limit: number) => {
           if (loading || !live()) return;
-          const firstNew = offset;
           loading = true;
           refresh();
           try {
@@ -406,16 +412,6 @@ export async function meaningSearchGroup(
             if (live()) {
               remember();
               refresh();
-              if (moveFocus)
-                (
-                  rows.children[firstNew]?.querySelector<HTMLElement>(
-                    ".hw,button",
-                  ) ??
-                  controls.querySelector<HTMLElement>(
-                    "button:not(:disabled)",
-                  ) ??
-                  status
-                ).focus();
               expansion.changed();
             }
           }
@@ -428,30 +424,35 @@ export async function meaningSearchGroup(
       } catch (error) {
         if (!live()) return;
         saved = null;
-        const recovery = el("div", { class: "stack-s" });
+        const recovery = el("div", { ...onePress, class: "stack-s" });
         if (
           error instanceof RequestError &&
           error.status === 429 &&
           error.retryAt !== null
         ) {
-          const time = retryTime(error.retryAt);
+          const busy = busyCodes.has(error.code ?? "");
+          const time = retryTime(error.retryAt, !busy);
           // A place is often free much earlier than the time of these codes.
-          const line = busyCodes.has(error.code ?? "")
-            ? `Meaning search is busy. Try again by ${time} or sooner.`
-            : `Meaning search is not available until ${time}.`;
+          const line = busy
+            ? `Meaning search is busy. Try again ${time}, or sooner.`
+            : error.code === "billing_network_limit"
+              ? `Meaning search is used up for your network ${time}.`
+              : `Meaning search is not available ${time}.`;
           setStatus("", line);
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);
-        appendReadRetry(recovery, error, context, app.announce);
-        recovery.append(
-          button("Try meaning search again", () => void run(true)),
-        );
+        if (!context.viewRefused?.()) {
+          const temporary = error instanceof RequestError && error.status === 503;
+          recovery.append(
+            button(temporary ? "Retry reading" : "Try meaning search again", () => void run(true)),
+          );
+        }
         provenance.before(recovery);
       } finally {
         if (live()) {
           expansion.changed();
           if (focusAfter && document.activeElement === document.body)
-            (body.querySelector<HTMLElement>(".hw,button") ?? status).focus();
+            context.focus(body.querySelector<HTMLElement>(".hw,button") ?? status, { preventScroll: true });
         }
       }
     };
@@ -490,7 +491,7 @@ export async function meaningSearchGroup(
             refreshConsentActions();
           }
         },
-        { "aria-label": "Allow meaning search" },
+        { ...onePress, "aria-label": "Allow meaning search" },
       );
       const turnOff = button("Turn off meaning search", async () => {
         if (!live() || savingOff) return;
@@ -508,7 +509,7 @@ export async function meaningSearchGroup(
             expansion.changed();
           } else app.announce(failure);
         }
-      });
+      }, onePress);
       consentActions = { accept, off: turnOff };
       refreshConsentActions();
       notice.append(
@@ -527,13 +528,13 @@ export async function meaningSearchGroup(
               consentActions = undefined;
               setStatus("Meaning search is off for this page.");
               const enable = button("Enable meaning search", () =>
-                consent(true),
+                consent(true), onePress,
               );
               body.replaceChildren(enable);
               enable.focus();
               expansion.changed();
             },
-            { class: "btn btn-quiet" },
+            { ...onePress, class: "btn btn-quiet" },
           ),
         ),
         el(
@@ -562,8 +563,8 @@ export async function meaningSearchGroup(
       if (focus) accept.focus();
     };
     if (allowed() && !savingOff && consentVersion === 0) {
-      if (context.restoringHistory && history.state?.dictionaryMeaning === null)
-        body.append(button("Try meaning search again", () => void run(true)));
+      if ((context.restoringHistory || context.readRetryAttempt) && history.state?.dictionaryMeaning === null)
+        body.append(button("Try meaning search again", () => void run(true), onePress));
       else await run();
     }
     else consent();

@@ -26,24 +26,34 @@ export function appendReadRetry(
   error: unknown,
   context: RenderContext,
   announce: (message: string) => void,
+  label?: string,
 ): boolean {
+  if (error instanceof RequestError && error.unofferedView) return true;
   const attempt = context.readRetryAttempt ?? 0;
   if (attempt > 0) {
     const message = `Still unavailable after retry ${attempt}.`;
     container.append(p(message, "notice"));
     announce(`${message} ${describe(error)}`);
   }
-  if (!(error instanceof RequestError) || error.status !== 503) return false;
-  container.append(retryReading(context));
+  if (!label && (!(error instanceof RequestError) || error.status !== 503)) return false;
+  container.append(retryReading(context, label));
   return true;
 }
-function retryReading(context: RenderContext): HTMLButtonElement {
+function retryReading(context: RenderContext, label?: string): HTMLButtonElement {
   const target = currentTarget();
   const attempt = (context.readRetryAttempt ?? 0) + 1;
-  return button("Retry reading", async () => {
-    if ((await context.allowRedraw?.()) !== false && context.live())
-      redraw({ [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+  const control = button(label ?? "Retry reading", async () => {
+    control.disabled = true;
+    try {
+      if (await allowRedraw(context)) {
+        const meaning = context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
+        redraw({ ...meaning, [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+      }
+    } finally {
+      if (context.live()) control.disabled = false;
+    }
   });
+  return control;
 }
 
 export function takePageUpdate(restoringHistory?: boolean): PageUpdate | undefined {
@@ -103,6 +113,26 @@ export async function restorePlace(context: RenderContext, update: PageUpdate, p
 const GAP = "Some parts may be missing.";
 const OLD = "The dictionary has changed since this page was loaded. Some parts of the page did not load.";
 
+export async function allowRedraw(context: RenderContext): Promise<boolean> {
+  return (await context.allowRedraw?.()) !== false && context.live();
+}
+
+export function guardRedraw(context: RenderContext, signing: () => boolean, announce: (message: string) => void) {
+  const { main } = context;
+  context.allowRedraw = async () => {
+    if (document.querySelector("dialog[open]")) return false;
+    if (signing()) { announce("Please wait until signing finishes."); return false; }
+    if (!context.hasUnsavedChanges?.()) return true;
+    return await confirmSheet(context, {
+      title: "Leave without saving?",
+      lines: ["This page will read again. Unsaved changes will be lost."],
+      confirm: "Leave without saving",
+      cancel: "Keep editing",
+      fallbackFocus: main,
+    }) && (!signing() || (announce("Please wait until signing finishes."), false));
+  };
+}
+
 /** Watch for startup answers while this opening can show a notice. */
 export function watchReads(context: RenderContext, notices: HTMLElement, signing: () => boolean, includeOld = true) {
   const { main } = context;
@@ -127,17 +157,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
     opened = performance.now();
   };
   let used = false;
-  context.allowRedraw = async () => {
-    if (signing() || document.querySelector("dialog[open]")) return false;
-    if (!context.hasUnsavedChanges?.()) return true;
-    return await confirmSheet(context, {
-      title: "Leave without saving?",
-      lines: ["This page will read again. Unsaved changes will be lost."],
-      confirm: "Leave without saving",
-      cancel: "Keep editing",
-      fallbackFocus: main,
-    }) && !signing();
-  };
+
   const show = () => {
     if (notice) return notice.querySelector("p")!;
     const signal = noticeSignal();
@@ -218,13 +238,14 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
     const line = show();
     if (line.textContent) line.textContent = OLD;
     const updatePage = context.updateOldPage = async () => {
-      if (updating || signing() || document.querySelector("dialog[open]")) return;
+      if (updating || document.querySelector("dialog[open]")) return;
+      if (signing()) { await allowRedraw(context); return; }
       updating = true;
       const moved = watchPlace(signal);
       try {
-        const { snapshot, view, packages, packages_available } = await getManifest({ signal });
+        const manifest = await getManifest({ signal });
         const preservePlace = !moved.signal.aborted;
-        if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
+        if (signal.aborted || !(await allowRedraw(context)) || signal.aborted) return;
         const rows = entries(main);
         const visible = (row: Element) => {
           const { top, bottom } = row.getBoundingClientRect();
@@ -235,7 +256,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
           : rows.find((entry) => visible(entry) && entry.querySelector(".judgment-details[open]"))
           ?? (scrollY > 0 ? rows.find(visible) : undefined);
         const place: PageUpdate = {
-          manifest: { snapshot, view, packages, packages_available },
+          manifest,
           rows: rows.length, key: row?.dataset.key,
           index: row ? rows.indexOf(row) : 0,
           reviewers: Boolean(row?.querySelector(".judgment-details[open]")),

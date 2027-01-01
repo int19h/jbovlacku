@@ -3,6 +3,7 @@
  * known assignments of a rafsi across words from this server's version 3
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
+import { onePress } from "../lib/double-press.ts";
 import {
   authorSpelling,
   rafsiPairId,
@@ -17,6 +18,7 @@ import {
   rafsiProblem,
   recordProblem,
 } from "../model/record-check.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   navigationCount,
@@ -56,7 +58,7 @@ import {
 import { scoreSlot } from "../components/judgment.ts";
 import { pairTarget } from "../components/choice-description.ts";
 import { uncountedClaims } from "../components/cutoff.ts";
-import { renderRichText } from "../model/richtext.ts";
+import { plainText, renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
   comparePatternSpelling,
@@ -226,6 +228,7 @@ async function pairCard(
   personal: boolean,
   choice: string | null,
   snapshot?: string,
+  stopOnError = false,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
@@ -271,6 +274,7 @@ async function pairCard(
       id: pair,
       word: id,
       choice: pairTarget(rafsi, w.spelling, pair),
+      spelling: `${rafsi} for ${w.spelling}`,
     };
     if (personal && !noRank) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
@@ -373,12 +377,18 @@ async function pairCard(
     }
     card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
-    card.append(
-      p(
-        `Could not load ${w.spelling}: ${describe(error)}`,
-        "meta",
-      ),
-    );
+    if (context.viewRefused?.()) return card;
+    const message = `Could not load ${w.spelling}: ${describe(error)}`;
+    if (stopOnError) throw new Error(message);
+    const retry = button("Try again", async (event) => {
+      const moveFocus = expandFocus(event.currentTarget, card, context.focus);
+      retry.disabled = true;
+      const next = await pairCard(app, context, w, rafsi, personal, choice, snapshot);
+      if (!context.live()) return;
+      card.replaceWith(next);
+      moveFocus(next.querySelector(".rafsi-retry") ?? next.querySelector("a"));
+    }, { class: "btn rafsi-retry" });
+    card.append(p(message, "notice"), retry);
   }
   return card;
 }
@@ -486,32 +496,40 @@ export async function rafsiPage(
         ),
       );
   const cards = el("div");
-  const moreLine = el("p", { class: "meta" });
+  const moreLine = el("p", { class: "meta pagination-end" });
   let shown = 0;
-  const render = async (limit: number) => {
-    while (shown < Math.min(limit, words.length)) {
+  let loading = false;
+  const render = async (limit: number, control?: EventTarget | null) => {
+    if (loading || !context.live()) return;
+    loading = true;
+    const moveFocus = control ? expandFocus(control, moreLine, context.focus) : null;
+    if (control instanceof HTMLButtonElement) control.disabled = true;
+    const firstNew = cards.childElementCount;
+    try {
+      while (shown < Math.min(limit, words.length)) {
+        if (!context.live()) return;
+        const word = words[shown];
+        const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language), Boolean(control));
+        if (!context.live() || context.viewRefused?.()) return;
+        cards.append(card);
+        shown++;
+      }
+      moreLine.replaceChildren();
+      if (shown < words.length) {
+        const more = button("Show all", (event) => void render(words.length, event.currentTarget), {
+          class: "btn btn-quiet",
+        });
+        moreLine.append(text(`${words.length - shown} more… `), more);
+      }
+      moveFocus?.(cards.children[firstNew]?.querySelector<HTMLElement>("a,button") ?? null);
+    } catch (error) {
       if (!context.live()) return;
-      const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
-      if (!context.live()) return;
-      cards.append(card);
-      shown++;
-    }
-    moreLine.replaceChildren();
-    if (shown < words.length) {
-      const more = button(
-        "Show all",
-        async () => {
-          more.disabled = true;
-          try {
-            await render(words.length);
-          } catch (error) {
-            if (context.live()) main.append(p(describe(error), "notice"));
-          }
-        },
-        { class: "btn btn-quiet" },
-      );
-      moreLine.append(text(`${words.length - shown} more… `), more);
+      const notice = p(describe(error), "notice");
+      const retry = button("Try again", (event) => void render(limit, event.currentTarget));
+      moreLine.replaceChildren(notice, retry);
+      moveFocus?.(retry);
+    } finally {
+      loading = false;
     }
   };
   main.append(cards, moreLine);
@@ -584,7 +602,7 @@ export async function claimPage(
     hint: "NFC spelling, at most 64 bytes. Syntax analysis is an attributed tool result, not an admission rule.",
   });
   const editor = await import("../components/rich-field.ts").catch((error) => {
-    if (context.live()) main.append(editorLoadError(error));
+    if (context.live()) main.append(editorLoadError(error, false, context));
     return null;
   });
   if (!editor) return;
@@ -597,6 +615,8 @@ export async function claimPage(
     rows: 3,
     hint: "Optional. Why this assignment.",
   });
+  let wasSaved = false;
+  context.hasUnsavedChanges = () => !approval.saved() && (wasSaved || !!(rafsi.input.value || plainText(rationale.input.value)));
   const competition = el("div", {
     "aria-live": "polite",
     style: "margin:8px 0",
@@ -755,12 +775,14 @@ export async function claimPage(
               {
                 action: { kind: "judgment.set", target: pair, value: "bless" },
                 body: null,
+                label: { subject: `${value} for ${spelling}` },
               },
             ],
             success: `Published the claim ${value} for ${spelling} with your endorsement.`,
             saved:
               "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
             committed: () => {
+              wasSaved = true;
               if (typeof claim.action.word === "string")
                 forgetWord(claim.action.word);
             },
@@ -771,7 +793,7 @@ export async function claimPage(
             },
           });
         },
-        { class: "btn btn-primary" },
+        { ...onePress, class: "btn btn-primary" },
       );
       preview.append(el("div", { class: "actions" }, go));
       previewBox.append(preview);

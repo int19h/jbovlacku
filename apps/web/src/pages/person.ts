@@ -1,4 +1,11 @@
-import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
+import { labelIndex, type OutboxItem } from "../data/store.ts";
+import { judgmentSubject } from "../app/word-link.ts";
+import { onePress } from "../lib/double-press.ts";
+import {
+  hasVisibleText,
+  richHasContent,
+  richHasVisibleText,
+} from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
 import { confirmSheet } from "../components/confirm-sheet.ts";
@@ -17,6 +24,7 @@ import {
   inlineProse,
 } from "../lib/dom.ts";
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
+import { expandFocus } from "../app/focus.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
 import { getActivity, getIdentity, getPreferredView, loadRecord } from "../data/api.ts";
@@ -112,9 +120,7 @@ export async function personPage(
     if (!context.live()) return;
     response = context.update
       ? await getIdentity(identity, { snapshot: context.update.manifest.snapshot, view: choice, signal: context.signal })
-      : choice === getPreferredView()
-        ? await identityProfile(identity, { fresh: fresh || restored, signal: context.signal })
-        : await getIdentity(identity, { view: choice, signal: context.signal });
+      : await identityProfile(identity, { fresh: fresh || restored, view: choice, signal: context.signal });
   } catch (error) {
     if (!context.live()) return;
     pending?.remove();
@@ -127,8 +133,9 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button("Refresh the profile", () => refresh(), { class: "btn" }),
     );
+    if (!context.viewRefused?.())
+      main.append(button("Refresh the profile", () => refresh(), { class: "btn" }));
     if (focusResult) context.focus(failure);
     return;
   }
@@ -348,22 +355,22 @@ export async function personPage(
         editor.scrollIntoView();
     } catch (error) {
       if (!context.live()) return;
-      main.append(editorLoadError(error));
+      main.append(editorLoadError(error, false, context));
     }
   }
-  const view = await loadSiteView(context.signal, context.update?.manifest, response.view).catch(() => null);
+  const view = await loadSiteView(context.signal, { snapshot: response.snapshot }, response.view).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
     if (root)
       main.append(
         p(
-          `Root of the site's trust view with allocation ${root.q.numerator}/${root.q.denominator}. This describes the selected view only.`,
+          `Root of the view used on this page with allocation ${root.q.numerator}/${root.q.denominator}.`,
           "meta",
         ),
       );
     if (view.body.account_witnesses.includes(identity))
-      main.append(p("Account witness in the site view.", "meta"));
+      main.append(p("Account witness in this view.", "meta"));
     if (view.body.excluded.some((e) => e.identity === identity))
       main.append(
         p(
@@ -400,8 +407,13 @@ export async function personPage(
         mode,
         watchChanges: (hasChanges) => { page.hasUnsavedChanges = hasChanges; },
         onDone: () => {
-          slot.replaceChildren();
-          trustButton.focus();
+          if (!context.live()) return;
+          redraw(slot, [], () => {
+            trustButton.setAttribute("aria-expanded", "false");
+            ignoreButton.setAttribute("aria-expanded", "false");
+            page.hasUnsavedChanges = undefined;
+          }, () => context.live() && panel.parentElement === slot,
+          mode === "trust" ? trustButton : ignoreButton);
           void drawChoices();
         },
       });
@@ -441,7 +453,7 @@ export async function personPage(
           await reportDialog(app, context, identity, name, report);
         } catch (error) {
           if (context.live() && report.isConnected)
-            reportError.append(editorLoadError(error));
+            reportError.append(editorLoadError(error, false, context));
         } finally {
           openingReport = false;
           report.disabled = !app.session.storageAvailable;
@@ -463,11 +475,16 @@ export async function personPage(
   }
   main.append(el("h2", { class: "section", text: "Recent" }));
   const list = el("ol", { "aria-label": "Recent activity" });
-  const more = el("p", { style: "margin-top:6px" });
+  const more = el("p", { class: "pagination-end", style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
+  let loading = false;
   const depth = context.update?.rows ?? 0;
-  const loadMore = async () => {
+  const loadMore = async (control?: EventTarget | null) => {
+    if (loading || !context.live()) return;
+    loading = true;
+    const moveFocus = control ? expandFocus(control, more, context.focus) : null;
+    const firstNew = list.childElementCount;
     more.querySelector("button")?.setAttribute("disabled", "");
     try {
       const page = await getActivity(identity, after, {
@@ -478,34 +495,41 @@ export async function personPage(
         view: response?.view,
       });
       if (!context.live()) return;
-      for (const item of page.items) list.append(activityRow(item, identity));
+      const labels = identity === app.session.identity ? labelIndex(await app.store.list<OutboxItem>("outbox").catch(() => [])) : new Map<string, string>();
+      if (!context.live()) return;
+      for (const item of page.items) list.append(activityRow(item, identity, labels));
       after = page.next;
+      const added = list.childElementCount > firstNew;
       more.replaceChildren();
       if (!list.childElementCount)
         more.append(
-          p(
-            "No signed records from this key are retained on this server.",
-            "small",
-          ),
+          p("No signed records from this key are retained on this server.", "small"),
         );
       if (after)
         more.append(
-          button("More activity", () => void loadMore(), {
-            class: "btn btn-quiet", disabled: list.childElementCount < depth,
+          button("More activity", (event) => void loadMore(event.currentTarget), {
+            class: "btn btn-quiet", disabled: !control && list.childElementCount < depth,
           }),
         );
       else if (list.childElementCount)
-        more.append(
-          p(
-            "Order follows event IDs, not time. Signed records carry no creation date.",
-            "meta",
-          ),
-        );
+        more.append(el("p", {
+          class: "meta", tabindex: "-1",
+          text: `${moveFocus && !added ? "No more activity. " : ""}Order follows event IDs, not time. Signed records carry no creation date.`,
+        }));
+      moveFocus?.((added ? (list.children[firstNew] as HTMLElement) : null) ?? more.querySelector<HTMLElement>("button, [tabindex='-1']"), !added && !after);
     } catch (error) {
       if (!context.live()) return;
-      more.replaceChildren(
-        p(`Activity is unavailable: ${describe(error)}`, "notice"),
-      );
+      const notice = p(`Activity is unavailable: ${describe(error)}`, "notice");
+      if (context.viewRefused?.()) {
+        more.replaceChildren(notice);
+        after = null;
+        return;
+      }
+      const retry = button("Try again", (event) => void loadMore(event.currentTarget));
+      more.replaceChildren(notice, retry);
+      moveFocus?.(retry);
+    } finally {
+      loading = false;
     }
   };
   await loadMore();
@@ -579,7 +603,7 @@ async function ownChoices(
   if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
   if (others.length)
     sentences.push(
-      `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when you have a key and the ranking inputs connect it to that key.`,
     );
   if (noIssuer.length)
     sentences.push(
@@ -595,8 +619,9 @@ async function ownChoices(
 function activityRow(
   item: import("../model/types.ts").ActivityItem,
   issuer: string,
+  labels: Map<string, string>,
 ): HTMLElement {
-  const li = el("li", { class: "row", style: "padding:8px 0", "data-key": item.id });
+  const li = el("li", { class: "row", style: "padding:8px 0", tabindex: "-1", "data-key": item.id });
   const action = item.action;
   const node = el("span", { class: "t" });
   const kind = action.kind;
@@ -617,19 +642,16 @@ function activityRow(
   else if (kind === "judgment.set") {
     const value = String(action.value);
     const target = String(action.target);
-    const targetLink = link(
-      target,
-      target.startsWith("jve1:")
-        ? routes.definition(target)
-        : `/rafsi-pair/${encodeURIComponent(target)}`,
-      { class: "fingerprint" },
-    );
-    if (target.startsWith("jve1:"))
-      void loadRecord(target)
+    const { subject, href, descriptor } = judgmentSubject(action);
+    const name = target.startsWith("jvr1:") ? labels.get(item.id) ?? subject : subject;
+    const targetLink = href ? link(name, href, { class: "fingerprint" }) : text(name);
+    if (descriptor || target.startsWith("jve1:"))
+      void loadRecord(descriptor?.base ?? target)
         .then((record) => {
           const spelling = (record.body as { word?: { spelling?: string } } | null)?.word?.spelling;
           // The row may have left the page while the record loaded.
-          if (spelling && targetLink.isConnected) targetLink.textContent = spelling;
+          if (spelling && targetLink.isConnected) targetLink.textContent = descriptor
+            ? `${descriptor.conversion} ${spelling} (place conversion)` : spelling;
         })
         .catch(() => {});
     node.append(
@@ -769,7 +791,8 @@ async function profileEditor(
   });
   const profileText = () => JSON.stringify([name.input.value, links.input.value, bio.input.value]);
   const initialText = profileText();
-  context.hasUnsavedChanges = () => section.isConnected && profileText() !== initialText;
+  let wasSaved = false;
+  context.hasUnsavedChanges = () => section.isConnected && !approval.saved() && (wasSaved || profileText() !== initialText);
   showSignedAddress(links.input, (typed) =>
     typed
       .split("\n")
@@ -816,6 +839,8 @@ async function profileEditor(
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
     const nameValue = authorText(name.input.value);
+    if (nameValue && !hasVisibleText(nameValue))
+      errors.push("Enter a visible name or leave the name empty.");
     if ([...nameValue].length > PROFILE_LIMITS.name)
       errors.push(
         `The name has ${[...nameValue].length} characters. The limit is ${PROFILE_LIMITS.name}.`,
@@ -929,13 +954,13 @@ async function profileEditor(
           success: "The profile is signed and published.",
           saved:
             "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-          committed: () => forgetProfile(key),
+          committed: () => { wasSaved = true; forgetProfile(key); },
           after: () => {
             if (section.isConnected) onSigned();
           },
         });
       },
-      { class: "btn btn-primary" },
+      { ...onePress, class: "btn btn-primary" },
     );
     preview.append(el("div", { class: "actions" }, sign));
     previewBox.append(preview);
@@ -1155,7 +1180,7 @@ async function reportDialog(
           committed: close,
         });
       },
-      { class: "btn btn-warn" },
+      { ...onePress, class: "btn btn-warn" },
     );
     show([
       preview,

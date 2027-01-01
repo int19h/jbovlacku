@@ -408,7 +408,7 @@ test("a framed checkpoint with a valid digest and pin still needs its exact fram
     const values = original.map((frame, i) =>
       i === 1 ? null : deserialize(frame),
     );
-    assert.deepEqual(values[0], { schema: 4, binding: pinned, core: 4 });
+    assert.deepEqual(values[0], { schema: 5, binding: pinned, core: 4 });
     const at = (name: string) => values.findIndex((v) => v?.[0] === name);
     const entries = at("entries");
     const statuses = at("searchDefinitions");

@@ -1265,7 +1265,7 @@ test("B16: a word response just below 16 MiB without inputs and above 16 MiB wit
 
   // Fetch the real word response once in Node via page.request, then serve a >16 MiB padded response in personal view.
   const realRes = await page.request.get(
-    `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?inputs=1`,
+    `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?spelling=cukta&inputs=1`,
   );
   expect(realRes.ok()).toBe(true);
   const realWord = await realRes.json();
@@ -1405,7 +1405,7 @@ test("B17: Trust and Person pages show F15 and F16 with zero ranking-base reques
   await expect(
     page.locator("main p", { hasText: "Manage on the Trust page" }),
   ).toContainText(
-    "Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours.",
+    "Private rules saved under another key: Trusted privately for all judgments. They apply only when you have a key and the ranking inputs connect it to that key.",
   );
   await settle(page);
   expect(
@@ -1507,9 +1507,9 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       const note = p.getByText(/^Personal scores are not ready yet\./);
       await expect(note).toBeVisible();
       if (surface === "word") {
-        await expect(note).toContainText("Definitions appear in event order.");
+        await expect(note).toContainText("Shown in a fixed order unrelated to quality.");
       } else {
-        await expect(note).not.toContainText("event order");
+        await expect(note).not.toContainText("a fixed order unrelated to quality");
       }
       await expect(
         note.getByRole("button", { name: "Use the site view" }),
@@ -1859,7 +1859,7 @@ for (const surface of ["word", "definition", "rafsi", "search"]) {
     const fx = fixture();
     if (surface === "search") {
       const word = await (await page.request.get(
-        `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?inputs=1`,
+        `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?spelling=cukta&inputs=1`,
       )).json();
       await page.route("**/api/v1/search?**", (route) => {
         const lojban = new URL(route.request().url()).searchParams.get("group") === "lojban";

@@ -1,5 +1,5 @@
 import { statusFixture, statusFixtures } from "./status-fixture.ts";
-import { test, expect, type Page, type Route } from "@playwright/test";
+import { test, expect, type Page, type Request, type Route } from "@playwright/test";
 import { openInApp } from "./retire-rig.ts";
 import {
   acceptFirstSignature,
@@ -38,12 +38,12 @@ async function serveWord(
     const real = await (
       await route.fetch({
         url: new URL(
-          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`,
+          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}?spelling=cukta`,
           page.url(),
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])), ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const record = records.find((r) =>
@@ -1168,6 +1168,7 @@ test("a lujvo with a definition that did not load makes no claim about its compo
   await serveWord(page, built, {
     word: { language: "jbo", spelling: "jbobautest" },
     definitions: [...ids, missing],
+    languages: Object.fromEntries([...ids, missing].map(id => [id, "en"])),
     rafsi: [],
     assignments: [],
     layers: [[...ids, missing]],
@@ -1490,7 +1491,7 @@ test("a lujvo whose etymology text gives the composition points to it", async ({
   await page.goto("/word/jbobautest?lang=en");
   const line = page.locator(".composition-line");
   await expect(line).toHaveText(
-    "No structured composition is recorded for this lujvo. See Etymology in its definitions.",
+    "No structured composition is recorded for this lujvo. At least one definition has etymology information. Check all languages.",
   );
   await page.getByText("Etymology", { exact: true }).click();
   await expect(
@@ -2167,14 +2168,14 @@ for (const key of ["no key", "a key"] as const)
     await expect(note).not.toContainText("ranking layer");
     await expect(note).toContainText(
       key === "no key"
-        ? "You have no key in this browser, so no judgments of yours change this order. Definitions appear in event order."
-        : "Definitions with your judgments appear first, followed by event order.",
+        ? "You have no key in this browser, so no judgments of yours change this order. Shown in a fixed order unrelated to quality."
+        : "Definitions with your judgments appear first, then the rest in a fixed order unrelated to quality.",
     );
     await page.getByRole("button", { name: "Show in score order" }).click();
     expect(await order(page)).not.toEqual(before);
     await expect(note).toContainText(
       key === "no key"
-        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers. Unranked definitions follow event order."
+        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers. Unranked definitions appear in a fixed order unrelated to quality."
         : "Definitions with your judgments appear first within each ranking layer and within the unranked group.",
     );
   });
@@ -2197,7 +2198,7 @@ test("a selection in the judgments-first explanation survives the scores", async
   const note = page
     .locator("main p.meta")
     .filter({ hasText: "You have no key in this browser" });
-  await expect(note).toContainText("Definitions appear in event order.");
+  await expect(note).toContainText("Shown in a fixed order unrelated to quality.");
   // Select the word "browser" in the explanation, as a double-click would.
   await note.evaluate((paragraph) => {
     const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
@@ -2216,7 +2217,7 @@ test("a selection in the judgments-first explanation survives the scores", async
   release();
   await scored(page);
   await expect(note).toContainText(
-    "Definitions follow ranking layers. Unranked definitions follow event order.",
+    "Definitions follow ranking layers. Unranked definitions appear in a fixed order unrelated to quality.",
   );
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("browser");
 });
@@ -2234,6 +2235,9 @@ async function holdJudgmentHistory(
   const signed: { id: string; value: string; previous: string[] }[] = [];
   let reads = 0;
   let captured = false;
+  let request: Request | undefined;
+  let canceled = false;
+  page.on("requestfailed", (failed) => { if (failed === request) canceled = true; });
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/v1/events", (route) => {
@@ -2253,6 +2257,7 @@ async function holdJudgmentHistory(
   });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
     if (++reads !== held) return route.continue();
+    request = route.request();
     const response = await route.fetch();
     captured = true;
     await waiting;
@@ -2261,6 +2266,7 @@ async function holdJudgmentHistory(
   return {
     signed,
     waitForCapture: () => expect.poll(() => captured).toBe(true),
+    waitForCancel: () => expect.poll(() => canceled).toBe(true),
     release,
   };
 }
@@ -2359,13 +2365,8 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
     await expect(
       entry.getByRole("button", { name: "Clear my judgment" }),
     ).toBeEnabled();
-    const oldResponse = page.waitForResponse((response) =>
-      response.url().includes("/api/v1/identity-heads/"),
-    );
     history.release();
-    await oldResponse;
-    // Give the returned read time to derive and paint its register.
-    await page.waitForTimeout(500);
+    await history.waitForCancel();
     await expect(oppose).toHaveAttribute("aria-pressed", "true");
     await expect(endorse).toHaveAttribute("aria-pressed", "false");
     await expect(
@@ -2421,13 +2422,8 @@ test("delayed judgment history in newly opened Score details follows later own h
     );
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await expect(clear).toBeEnabled();
-    const oldResponse = page.waitForResponse((response) =>
-      response.url().includes("/api/v1/identity-heads/"),
-    );
     history.release();
-    await oldResponse;
-    // Give the returned read time to derive and paint its register.
-    await page.waitForTimeout(500);
+    await history.waitForCancel();
     await expect(clear).toBeEnabled();
   } finally {
     history.release();
@@ -2455,8 +2451,8 @@ test("an incomplete local judgment history refuses to sign", async ({
   const target = fixture().definitions.cukta1;
   const history = await holdJudgmentHistory(page, target);
   await block(page, target).getByRole("button", { name: "Endorse" }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Your judgment is unknown here. Nothing was signed.",
+  await expect(page.getByRole("status")).toContainText(
+    "Finish loading your signing history before signing.",
   );
   expect(history.signed).toHaveLength(0);
   expect(
@@ -2585,4 +2581,20 @@ test("an open score redraw moves focus from a removed Trust link to the summary 
   await expect(details.locator("dl")).toBeVisible();
   await expect(summary).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+test("judgment focus returns to Score details when a clear removes its button", async ({ page }) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await endorse.click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  const summary = entry.locator(".judgment-details summary");
+  await summary.click();
+  const clear = entry.getByRole("button", { name: "Clear my judgment" });
+  await clear.press("Enter");
+  await expect(clear).toHaveCount(0);
+  await expect(summary).toBeFocused();
 });

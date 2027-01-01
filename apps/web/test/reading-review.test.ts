@@ -233,9 +233,13 @@ test("reading preferences change orthography and preserve scores and singleton l
   page,
 }) => {
   await createIdentity(page);
+  const { definitions } = await (
+    await page.request.get(`/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`)
+  ).json();
+  expect(definitions.length).toBeGreaterThanOrEqual(4);
   await openWord(page, "cukta");
   const articles = page.locator("article.definition");
-  await expect(articles).toHaveCount(4);
+  await expect(articles).toHaveCount(definitions.length);
   const originalScores = await articles
     .locator(".judgment .score")
     .allTextContents();
@@ -254,7 +258,7 @@ test("reading preferences change orthography and preserve scores and singleton l
     .selectOption("zbalermorna");
   await openWord(page, "cukta");
   await expect(page.locator(".word-head .zbalermorna")).toBeVisible();
-  await expect(articles).toHaveCount(4);
+  await expect(articles).toHaveCount(definitions.length);
   // Each fixture layer holds one definition, so the preference preserves their order.
   expect(
     await articles
@@ -550,6 +554,10 @@ for (const tail of [false, true]) {
     await page.route("**/api/v1/words/**", async (route) => {
       const response = await route.fetch();
       const body = await response.json();
+      body.definitions = body.definitions.filter((id: string) => ids.includes(id));
+      body.statuses = body.statuses.filter((s: { event: string }) => ids.includes(s.event));
+      body.scores = body.scores.filter((s: { target: string }) => ids.includes(s.target));
+      body.unavailable_scores = body.unavailable_scores.filter((id: string) => ids.includes(id));
       body.layers = tail
         ? [[ids[0], ids[1]], [ids[2]]]
         : [
@@ -609,6 +617,10 @@ test("missing own judgments disclose the failure and keep ranking order", async 
   await page.route("**/api/v1/words/**", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
+    body.definitions = body.definitions.filter((id: string) => ids.includes(id));
+    body.statuses = body.statuses.filter((s: { event: string }) => ids.includes(s.event));
+    body.scores = body.scores.filter((s: { target: string }) => ids.includes(s.target));
+    body.unavailable_scores = body.unavailable_scores.filter((id: string) => ids.includes(id));
     body.layers = [[ids[1], ids[0]], [ids[2]]];
     await route.fulfill({ response, json: body });
   });
@@ -635,7 +647,7 @@ test("missing own judgments disclose the failure and keep ranking order", async 
   );
   await expect(
     page.getByText(
-      "Your judgments could not be loaded. Definitions follow ranking layers. Unranked definitions follow event order.",
+      "Your judgments could not be loaded. Definitions follow ranking layers. Unranked definitions appear in a fixed order unrelated to quality.",
     ),
   ).toBeVisible();
   await expect(

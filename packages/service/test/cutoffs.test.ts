@@ -386,3 +386,47 @@ test("a notice that waits for a record leaves the records of its key pending, an
     assert.deepEqual(decided.cutoff_pending, named([]));
     await service.prepareEvaluationShutdown();
   }));
+
+for (const cause of ["theft", "second transfer"])
+  test(`the home server stops naming a successor after a ${cause}`, () =>
+    withService(async (open, send) => {
+      const service = open();
+      const [old, next] = [key(21), key(22)];
+      const transfer = old.sign({ kind: "identity.transfer", successor: next.identity });
+      const acceptance = next.sign({ kind: "identity.accept", transfer: transfer.envelope.id });
+      const check = async (retired: boolean, successor: string | null, compromised = false) => {
+        const state = await read(service, `/identities/${old.identity}`);
+        assert.equal(state.retired, retired);
+        assert.equal(state.successor, successor);
+        assert.equal(state.compromised, compromised);
+        assert.equal(state.suspended, false);
+      };
+      await send(service, acceptance);
+      await check(false, null);
+      await send(service, transfer);
+      await check(true, next.identity);
+      await send(service, cause === "theft" ? old.notice()
+        : old.sign({ kind: "identity.transfer", successor: key(23).identity }, null, []));
+      await check(true, null, cause === "theft");
+      await service.prepareEvaluationShutdown();
+    }));
+
+test("a theft notice is visible while a missing parent keeps the old key suspended", () =>
+  withService(async (open, send) => {
+    const service = open();
+    const [old, next] = [key(24), key(25)];
+    const transfer = old.sign({ kind: "identity.transfer", successor: next.identity });
+    const accept = next.sign({ kind: "identity.accept", transfer: transfer.envelope.id });
+    const notice = old.notice();
+    const thief = key(24);
+    thief.define("missing parent");
+    await send(service, transfer, accept, thief.define("child"));
+    for (const compromised of [false, true]) {
+      if (compromised) await send(service, notice);
+      const state = await read(service, `/identities/${old.identity}`);
+      assert.equal(state.successor, compromised ? null : next.identity);
+      assert.equal(state.suspended, true);
+      assert.equal(state.compromised, compromised);
+    }
+    await service.prepareEvaluationShutdown();
+  }));

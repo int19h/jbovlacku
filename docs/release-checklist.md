@@ -4,9 +4,7 @@
 
 - [ ] Choose and publish the first public view. Name its trust roots and the witnesses that can attest control of imported accounts.
 - [ ] Choose the imports and keep the source evidence for each set. Follow the [import guide](operator.md#import-lensisku-text) and the [rules for source rights](format.md#remaining-body-fields).
-- [ ] Load the chosen proposal and view with the server stopped. Follow the [initial data steps](development.md#initial-lensisku-data).
-
-The first load on a managed host where the disk belongs to the running service is still untested.
+- [ ] Load the chosen proposal and view with the server stopped. Follow the [initial data steps](development.md#initial-lensisku-data). Before opening, try the first load on the chosen host.
 
 - [ ] Publish the server's admission and retention policy. Describe what it accepts, keeps, and withholds. Set the [policy link](operator.md#source-code-and-policy-links).
 - [ ] Set the [public write and storage limits](operator.md#public-server-configuration). Leave `JVC_PROTOTYPE_BATCH` unset. Try the [write stop](operator.md#stop-writes-or-refuse-one-key) and the [text withholding procedure](operator.md#withhold-a-text).

@@ -2033,7 +2033,7 @@ test("B21: leaving a first personal search of 20 distinct words while the worker
   }
 });
 
-test("B22: when 65 reviewers exist with the reader's own key sorting last, Score details makes no claim of absence in either view while keeping the line for complete reviewer lists", async ({
+test("B22: when 65 reviewers exist with the reader's own key sorting last, Score details reports the truncation and never claims reader absence in either view", async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -2231,7 +2231,7 @@ test("B22: when 65 reviewers exist with the reader's own key sorting last, Score
     ).toBeVisible();
     await expect(
       details3.getByText("You: not in this view yet.", { exact: true }),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
   }
   } finally {
     await ctx.close();

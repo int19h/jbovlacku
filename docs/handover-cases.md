@@ -1,6 +1,6 @@
 # Required handover cases
 
-These cases describe expected account-control behavior.
+These cases describe expected account-control behavior. They are not executed tests or final serialized records.
 The [format specification](format.md) defines field names and evidence requirements.
 Every case runs with delivery permutations, duplicate delivery, and reconstruction from the complete input set.
 

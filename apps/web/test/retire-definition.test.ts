@@ -329,6 +329,10 @@ test("A4: an open page still gets its own answer about the key while others writ
   await identity.seen;
   const search = page.locator("input.search-input");
   await search.fill("typed text");
+  // Let Firefox scroll the caret into view before the reader scrolls away.
+  await search.evaluate(() => new Promise<void>((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done())),
+  ));
   await page.evaluate(() => window.scrollTo(0, 120));
   const place = () =>
     page.evaluate(() => ({
@@ -873,6 +877,7 @@ for (const place of ["word", "definition"] as const)
     await expect(action(entry, "Retire")).toBeVisible();
     const words = "**/api/v1/words/**";
     const old = await wordAnswer(page, spelling);
+    if (place === "word") Object.assign(old, { virtuals: [], virtual_statuses: [] });
     let state: "pending" | "unknown" | "inert" | "failed" = "pending";
     await page.route(words, (route) =>
       state === "failed" ? route.fulfill(REFUSE) : route.fulfill({ json: old }),

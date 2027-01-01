@@ -5,6 +5,7 @@ import {
   createIdentity,
   fixture,
   PASSPHRASE,
+  openTrust,
   openWord,
   acceptFirstSignature,
   transferFixture,
@@ -23,7 +24,7 @@ test("private trust needs a key while private Ignore stays available", async ({
     panel.getByRole("link", { name: "Create or restore your key" }),
   ).toBeVisible();
   await panel.getByRole("button", { name: "Trust", exact: true }).click();
-  await expect(page.locator("#app > [role=status]")).toContainText(
+  await expect(panel.getByRole("alert")).toContainText(
     "Create or restore a key",
   );
   expect(
@@ -48,7 +49,7 @@ test("private scopes convert spellings and reject bad language tags before stora
   await panel.getByLabel("Word ID").fill("klama");
   await panel.getByLabel("Definition language").fill("a-en");
   await panel.getByRole("button", { name: "Ignore", exact: true }).click();
-  await expect(page.locator("#app > [role=status]")).toContainText("BCP 47");
+  await expect(panel.getByRole("alert")).toContainText("BCP 47");
   await panel.getByLabel("Definition language").fill("en");
   await panel.getByRole("button", { name: "Ignore", exact: true }).click();
   const result = await page.evaluate(async (corePath) => {
@@ -161,7 +162,7 @@ test("conflicting public trust has its own section and names the shun effect", a
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup,
@@ -186,7 +187,7 @@ test("an ordinary signature keeps the personal scores on the open word page", as
   page,
 }) => {
   await createIdentity(page);
-  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await openTrust(page);
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
     .check();
@@ -386,6 +387,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
 }) => {
   const f = fixture();
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Search", exact: true })).toBeVisible();
   const { source, sourceView } = await page.evaluate(async (fx) => {
     const { loadRecord } = await import(String("/src/data/api.ts"));
     return {
@@ -492,6 +494,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
           calculation: null,
           word: { language: "jbo", spelling: "cukta" },
           definitions: [definition.envelope.id],
+          languages: { [definition.envelope.id]: "en" },
           rafsi: [],
           assignments: [],
           scores: [],
@@ -1091,9 +1094,7 @@ test("a late acceptance held only by a mirror blocks recovery before any signatu
       await page.evaluate(async (identity) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const { loadOwnHistory } = await import(String("/src/data/history.ts"));
-        const own = await loadOwnHistory(new LocalStore(), identity, {
-          accepted: true,
-        });
+        const own = await loadOwnHistory(new LocalStore(), identity);
         return { complete: own.complete, events: [...own.events.keys()] };
       }, data.successor.identity),
     ).toEqual({ complete: true, events: [] });
@@ -1148,14 +1149,14 @@ test("recovery blocks signatures when a peer's final accepted snapshot keeps exp
       await checkbox.check();
 
     // Only the final successor scan expires. The approved preview was complete.
-    pattern = `**/api/v1/identities/${encodeURIComponent(data.successor.identity)}/activity**`;
+    pattern = `**/api/v1/identity-heads/${encodeURIComponent(data.successor.identity)}**`;
     await page.route(pattern, async (route) => {
       const url = new URL(route.request().url());
-      if (
-        url.searchParams.get("accepted") !== "1" ||
-        !url.searchParams.has("snapshot")
-      )
-        return route.fallback();
+      if (!url.searchParams.has("snapshot")) {
+        const page = await (await route.fetch()).json();
+        const head = "jve1:" + "d".repeat(64);
+        return route.fulfill({ json: { ...page, heads: [head], next: head } });
+      }
       expired++;
       await route.fulfill({
         status: 410,
@@ -1176,7 +1177,7 @@ test("recovery blocks signatures when a peer's final accepted snapshot keeps exp
       "acceptance search changed",
     );
     await expect(page.locator("main")).toContainText(
-      "incomplete: the server snapshots kept expiring. Retry before signing",
+      "the server snapshots kept expiring. Retry before signing",
     );
     await expect(
       page.getByRole("region", { name: "Acceptance recovery" }),
@@ -1229,7 +1230,7 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
           value: "clear",
         },
       );
-      await store.recordBranch(data.old.identity, [concurrent.envelope]);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(store, data.old.identity, [concurrent.envelope]);
       const transports = await Promise.all(
         [0, 1].map(() =>
           signWith(key, data.successor.identity, [], {
@@ -1446,19 +1447,18 @@ test("recovery keeps the incomplete-peer reason for an authenticated mirror tran
       const { LocalStore } = await import(String("/src/data/store.ts"));
       await new LocalStore().setPreferences({
         peers: [
-          { id: "self", base: "/api/v1", label: "this server" },
           { id: "mirror", base: "/mirror/api/v1", label: "mirror" },
+          { id: "self", base: "/api/v1", label: "this server" },
         ],
       });
     });
-    pattern = `${new URL(page.url()).origin}/api/v1/identities/${encodeURIComponent(data.old.identity)}/activity**`;
+    pattern = `${new URL(page.url()).origin}/api/v1/identity-heads/${encodeURIComponent(data.old.identity)}**`;
     await page.route(pattern, async (route) => {
       const url = new URL(route.request().url());
-      if (
-        url.searchParams.get("accepted") !== "1" ||
-        !url.searchParams.has("snapshot")
-      )
-        return route.fallback();
+      if (!url.searchParams.has("snapshot")) {
+        const page = await (await route.fetch()).json();
+        return route.fulfill({ json: { ...page, heads: [data.transfer.id], next: data.transfer.id } });
+      }
       return route.fulfill({
         status: 410,
         json: {

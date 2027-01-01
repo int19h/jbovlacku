@@ -1,3 +1,4 @@
+import { secondClick } from "./second-click.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -557,6 +558,7 @@ test("gismu acknowledgments belong to the selected spelling", async ({
   await seed(page, { selected: "cukte", formation: true });
   await open(page, "/new/gismu");
   const roots = page.getByRole("group", { name: "Root conflicts" });
+  expect(await secondClick(roots.getByRole("checkbox"))).toEqual([]);
   await roots.getByRole("checkbox").check();
   // The review belongs to the key that is selected now.
   await expect
@@ -595,6 +597,7 @@ test("lujvo acknowledgments belong to the selected spelling", async ({
     { id: "b", spelling: "valsi", locked: null },
   ]);
   const claims = page.getByRole("group", { name: "Competing rafsi claims" });
+  expect(await secondClick(claims.getByRole("checkbox"))).toEqual([]);
   await claims.getByRole("checkbox").check();
   // The review belongs to the key that is selected now.
   await expect
@@ -633,21 +636,21 @@ test("manual root reviews stay private without a formation method claim", async 
   page,
 }) => {
   await createIdentity(page);
-  await seed(page, { spelling: " cukta " });
+  await seed(page, { spelling: " cladu ", competitors: ["cladu"] });
   await open(page, "/new/publish");
   const publish = page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true });
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
-  ).toContainText("identical conflict with cukta");
+  ).toContainText("identical conflict with cladu");
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
   ).not.toContainText("since the recorded run");
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with cladu/,
     )
     .check();
   await expect(publish).toBeEnabled();
@@ -656,7 +659,7 @@ test("manual root reviews stay private without a formation method claim", async 
   );
   await expect.poll(async () => (await stored(page)).formation).toBeNull();
   await page
-    .getByLabel(/I publish cukta although the local package shows/)
+    .getByLabel(/I publish cladu although the local package shows/)
     .uncheck();
   await expect(publish).toBeDisabled();
   await expect
@@ -665,13 +668,13 @@ test("manual root reviews stay private without a formation method claim", async 
   expect((await stored(page)).formation).toBeNull();
   expect((await stored(page)).evidenceForm).toBeNull();
   await page
-    .getByLabel(/I publish cukta although the local package shows/)
+    .getByLabel(/I publish cladu although the local package shows/)
     .check();
   await open(page, "/new/places");
   await open(page, "/new/publish");
   await expect(
     page.getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with cladu/,
     ),
   ).toBeChecked();
   await expect
@@ -680,7 +683,7 @@ test("manual root reviews stay private without a formation method claim", async 
   await page.reload();
   await expect(
     page.getByLabel(
-      /although the local package shows a (?:new|known) root conflict with cukta/,
+      /although the local package shows a (?:new|known) root conflict with cladu/,
     ),
   ).toBeChecked();
   await publish.click();
@@ -688,7 +691,7 @@ test("manual root reviews stay private without a formation method claim", async 
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
   await acceptFirstSignature(page);
-  await expect(page).toHaveURL(/\/word\/cukta/);
+  await expect(page).toHaveURL(/\/word\/cladu/);
   const body = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const items = await new LocalStore().list("outbox");

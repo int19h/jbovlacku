@@ -95,6 +95,7 @@ function predicateBody(
     kind?: "gismu" | "lujvo" | "fuhivla" | "cmavo";
     selmaho?: string[];
     text?: string;
+    thirdGloss?: string;
     legacy?: unknown;
     license?: unknown;
   } = {},
@@ -118,7 +119,7 @@ function predicateBody(
               glosses: [
                 {
                   language: "en",
-                  text: `p${index + 1}-${spelling}`,
+                  text: index === 2 && options.thirdGloss || `p${index + 1}-${spelling}`,
                 },
               ],
             })),
@@ -287,6 +288,7 @@ async function createFixture(
     selections?: string[][];
     limits?: ServiceOptions["limits"];
     runtime?: NodeEvaluationRuntime;
+    refusedBodies?: Set<string>;
   } = {},
 ) {
   await mkdir(process.env.JVC_TEST_ROOT ?? tmpdir(), { recursive: true });
@@ -346,6 +348,7 @@ async function createFixture(
     selectedView: view.envelope.id,
     limits: options.limits,
     evaluationRuntime: options.runtime,
+    writePolicy: () => ({ writes: "open", refusedKeys: new Set(), refusedBodies: options.refusedBodies ?? new Set() }),
   });
 
   for (const selection of options.selections ?? []) {
@@ -408,6 +411,8 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     // The word answer and the package still leave the unselected import out.
     const word = await convertedWord(svc, "te djan zei ctuca");
     assert.ok(!word.definitions.includes(unselected.envelope.id));
+    const search = await read(await svc.fetch(request("/search?q=te%20djan%20zei%20ctuca&language=en&retired=1")));
+    assert.deepEqual(search.hits.filter((h: any) => h.derived), []);
     assert.deepEqual(word.outside_retained_history, { definitions: [], rafsi: [] });
     const base = await read(
       await svc.fetch(request(`/words/${wordId({ language: "jbo", spelling: plainZei })}`)),
@@ -611,6 +616,8 @@ test("W4: alias word combines stored and virtual candidates, and virtual judgmen
   );
 
   const before = await convertedWord(service, "terbajra");
+  const search = await read(await service.fetch(request("/search?q=terbajra&language=en")));
+  assert.equal(search.hits[0].definition_count, before.definitions.length + before.virtuals.length);
   assert.deepEqual(before.definitions, [stored]);
   assert.deepEqual(
     before.virtuals.map((v: any) => v.id),
@@ -657,12 +664,25 @@ test("a conflict and its resolution to retirement change the place glosses at th
     const part = await read(await service.fetch(request("/package-parts/"+manifest.parts[0].hash)));
     return part.find((r:any)=>r.event === base.envelope.id);
   };
+  const hits = async (retired = false) =>
+    (
+      await read(
+        await service.fetch(
+          request(
+            "/search?q=p3-vecnu&language=en&group=definitions" + (retired ? "&retired=1" : ""),
+          ),
+        ),
+      )
+    ).hits.filter((hit: any) => hit.derived);
+  assert.deepEqual(await hits(true), []);
   const before = await row();
   assert.equal(before.search_status,"retired");
   assert.equal(before.conversions, undefined);
   const resolved = status("44","deprecated",[active.envelope.id,retired.envelope.id].sort());
   await service.admitMany([utf8(JSON.stringify(resolved))]);
   const after = await row();
+  assert.deepEqual(await hits(), []);
+  assert.equal((await hits(true))[0].derived.status, "retired");
   assert.equal(after.search_status,"retired");
   assert.deepEqual(after.conversions,{
     se:[{language:"en",text:"p2-vecnu",sense:null}],
@@ -904,6 +924,14 @@ test("W6: short-rafsi lujvo resolves eligible claims, skips deprecated claims, a
   assert.equal(single.ranking_inputs.groups.length, 1);
   assert.equal(single.ranking_inputs.groups[0].base_word, wordId(bridiWord));
 
+  const lookup = async () =>
+    (
+      await read(await service.fetch(request("/search?q=selbri&language=en&group=lojban")))
+    ).hits
+      .filter((h: any) => h.derived)
+      .map((h: any) => h.word.spelling);
+  assert.deepEqual(await lookup(), ["se bridi"]);
+
   // Deprecating the rafsi claim removes the group.
   const deprecateClaim = createEvent(
     authorSeed,
@@ -924,6 +952,7 @@ test("W6: short-rafsi lujvo resolves eligible claims, skips deprecated claims, a
     await service.fetch(request(`/words/${selbriId}?spelling=selbri&inputs=1`)),
   );
   assert.deepEqual(afterDeprecate.virtuals, []);
+  assert.deepEqual(await lookup(), []);
   assert.equal(afterDeprecate.ranking_inputs.groups, undefined);
   // A read that names the earlier snapshot still uses the claims of that one.
   assert.deepEqual(
@@ -981,6 +1010,7 @@ test("W6: short-rafsi lujvo resolves eligible claims, skips deprecated claims, a
   const both = await read(
     await service.fetch(request(`/words/${selbriId}?spelling=selbri&inputs=1`)),
   );
+  assert.deepEqual((await lookup()).sort(), ["se bridi","se brito"]);
   assert.equal(both.ranking_inputs.groups.length, 2);
   assert.deepEqual(
     both.ranking_inputs.groups.map((g: any) => g.base_word),
@@ -1849,4 +1879,139 @@ test("converted reads leave a blocked ranking and keep inputs through a late bod
   assert.notEqual(manifest.snapshot, word.snapshot);
   await stopped;
   assert.equal(session.isAvailable?.(), false);
+});
+
+test("converted spellings and place glosses share one ordered search across both adapters", async () => {
+  const { service } = await createFixture({
+    loadReviewed: false,
+    extra: [
+      define(authorSeed, "41", "vecnu", 3, { thirdGloss: "seller" }),
+      define(secondAuthorSeed, "42", "tervecnu", 2, { kind: "lujvo" }),
+    ],
+  });
+  const manifest = await read(await service.fetch(request("/packages/en")));
+  const part = await read(
+    await service.fetch(request("/package-parts/" + manifest.parts[0].hash)),
+  );
+  const entries = part.map(({ spelling, ...row }: any) => ({
+    ...row,
+    language: "en",
+    word: { language: "jbo", spelling },
+  }));
+  Object.assign(globalThis, {
+    location: new URL("http://local.invalid"),
+    history: { state: null },
+  });
+  const { localSearch } = await import("../../../apps/web/src/data/search.ts");
+  for (const [query, group] of [
+    ["te vecnu", "lojban"],
+    ["tervecnu", "lojban"],
+    ["te v", "lojban"],
+    ["te vec", "lojban"],
+    ...["se", "te", "ve", "xe"].flatMap(prefix =>
+      [prefix, prefix + " "].map(q => [q, "lojban"] as const),
+    ),
+    ["seller", "definitions"],
+    ["se", "definitions"],
+    ["se ", "definitions"],
+  ] as const) {
+    const path = "/search?language=en&q=" + encodeURIComponent(query) + "&group=" + group;
+    const result = await read(await service.fetch(request(path)));
+    const local = localSearch(entries, query, undefined, false, {
+      conversions: true,
+      group,
+      packageView: manifest.search_view,
+      includeRetired: false,
+    });
+    const shape = (h: any) => [h.word, h.word_id, h.match, h.definitions, h.derived];
+    assert.deepEqual(result.hits.map(shape), local.map(shape), query);
+    const hit = result.hits.find((h: any) => h.derived);
+    if (group === "lojban" && query.trim().length === 2) {
+      assert.equal(hit, undefined, query);
+      continue;
+    }
+    assert.equal(hit?.word.spelling, "te vecnu", query);
+    assert.equal(hit.preview, undefined);
+    assert.equal(hit.derived.base_word.spelling, "vecnu");
+    if (query === "tervecnu") assert.equal(result.hits[0].word.spelling, "tervecnu");
+  }
+});
+
+test("conversion groups keep base identity and cursor context", async () => {
+  const extras = ["vecnu", "Vecnu", "vecnu."].map((spelling, i) =>
+    define(new Uint8Array(32).fill(100 + i), String(51 + i), spelling, 3),
+  );
+  const { service } = await createFixture({ loadReviewed: false, extra: extras });
+  const path = "/search?q=te%20Vecnu&language=en&group=lojban";
+  const whole = await read(await service.fetch(request(path)));
+  const derived = whole.hits.filter((h: any) => h.derived);
+  assert.equal(derived.length, 3);
+  for (const hit of derived) {
+    assert.equal(hit.word.spelling, "te " + hit.derived.base_word.spelling);
+    const w = await convertedWord(service, hit.word.spelling);
+    assert.equal(hit.definition_count, w.definitions.length + w.virtuals.length);
+    assert.ok(
+      w.virtuals.some((v: any) => v.base_word.spelling === hit.derived.base_word.spelling),
+    );
+  }
+  const first = await read(await service.fetch(request(path + "&limit=1")));
+  const next = path + "&after=" + first.next;
+  const rest = await read(await service.fetch(request(next)));
+  assert.deepEqual([...first.hits, ...rest.hits], whole.hits);
+});
+
+test("a stored canonical headword wins the single row", async () => {
+  const base = define(authorSeed, "61", "vecnu", 3);
+  const stored = define(secondAuthorSeed, "62", "te vecnu", 2);
+  const { service } = await createFixture({ loadReviewed: false, extra: [base, stored] });
+  const path = "/search?q=te%20vecnu&language=en&group=lojban";
+  const { hits } = await read(await service.fetch(request(path)));
+  assert.equal(hits.filter((h: any) => h.word.spelling === "te vecnu").length, 1);
+  assert.deepEqual(hits[0].definitions, [stored.envelope.id]);
+  assert.equal(hits[0].derived, undefined);
+  const gloss = await read(await service.fetch(request("/search?q=p3-vecnu&language=en&group=definitions")));
+  const derived = gloss.hits.find((h: any) => h.derived);
+  assert.equal(derived.word_id, hits[0].word_id);
+  assert.equal(derived.definition_count, 2);
+  assert.equal(hits[0].definition_count, 2);
+});
+
+test("a converted hit uses the same accented base as its link", async () => {
+  const a = define(authorSeed, "71", plainZei, 3, { kind: "lujvo" });
+  const b = define(secondAuthorSeed, "72", accentedZei, 3, { kind: "lujvo" });
+  const { service } = await createFixture({ loadReviewed: false, extra: [a, b] });
+  const { hits } = await read(
+    await service.fetch(
+      request("/search?language=en&group=lojban&q=" + encodeURIComponent("te " + accentedZei)),
+    ),
+  );
+  const converted = hits.filter((h: any) => h.derived);
+  assert.equal(converted.length, 1);
+  const spelling = a.envelope.id < b.envelope.id ? plainZei : accentedZei;
+  assert.equal(converted[0].word.spelling, "te " + spelling);
+  assert.equal(converted[0].derived.base_word.spelling, spelling);
+});
+
+test("selkla finds each eligible claim once and leaves withheld bases out", async () => {
+  const extra = ["klama", "klani", "klaku"].flatMap((spelling, i) => {
+    const seed = new Uint8Array(32).fill(90 + i);
+    const base = define(seed, "81", spelling, 2);
+    const word = { language: "jbo" as const, spelling };
+    const claim = createEvent(seed, [base.envelope.id], "82".repeat(16), {
+      kind: "rafsi.publish", word: wordId(word), assignment: rafsiPairId(wordId(word), "kla"), origin: "native",
+    }, { word, rafsi: "kla", rationale: [], sources: [], legacy: null });
+    return [base, claim];
+  });
+  const refusedBodies = new Set([extra[4].envelope.header.content!.hash]);
+  const { service } = await createFixture({ loadReviewed: false, extra, refusedBodies });
+  const path = "/search?language=en&q=selkla&group=lojban&limit=1";
+  const first = await read(await service.fetch(request(path)));
+  assert.ok(first.next);
+  const last = await read(await service.fetch(request(path + "&after=" + first.next)));
+  assert.equal(last.next, null);
+  assert.deepEqual([...first.hits, ...last.hits].map(h => h.word.spelling).sort(), ["se klama", "se klani"]);
+  const other = await read(await service.fetch(request("/search?q=selkla&language=fr")));
+  assert.deepEqual(other.hits, []);
+  const hidden = await read(await service.fetch(request("/search?q=se%20klaku&language=en&retired=1")));
+  assert.deepEqual(hidden.hits, []);
 });

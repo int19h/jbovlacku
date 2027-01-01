@@ -1,4 +1,5 @@
 import type {
+  VirtualDescriptor,
   PublicationStatus,
   STATE_EXPORT_VERSION,
 } from "../../../../packages/core/src/browser.ts";
@@ -334,7 +335,20 @@ export interface UncountedRecords {
   definitions: string[];
   rafsi: string[];
 }
+export interface ConversionReference {
+  id: string;
+  descriptor: VirtualDescriptor;
+  base_body: string;
+}
+export interface ConversionStatus {
+  eligibility: "eligible" | "inactive" | "unavailable";
+  reasons: string[];
+}
 export interface WordResponse {
+  languages: Record<string, string>;
+  withSpelling?: boolean;
+  virtuals?: (ConversionReference & { base_word: WordObject | null })[];
+  virtual_statuses?: (ConversionStatus & { id: string })[];
   status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
   view: string;
@@ -359,6 +373,7 @@ export interface WordResponse {
   ranking_inputs?: unknown;
 }
 export interface SearchHit {
+  derived?: import("../../../../packages/search/src/index.ts").Derived;
   word: WordObject;
   word_id: string;
   match: MatchKind;
@@ -428,6 +443,7 @@ export interface Manifest {
   snapshot: string;
   /** Absent on older servers. This is the declared selection, without an evaluation claim. */
   view?: string;
+  served_views?: string[];
   packages_available?: boolean;
   logical_inventory: string;
   manifest: unknown;
@@ -436,7 +452,7 @@ export interface Manifest {
   packages: { language: string; hash: string; bytes: number }[];
 }
 export type ReadingManifest = Pick<Manifest,
-  "snapshot" | "view" | "packages" | "packages_available">;
+  "snapshot" | "view" | "served_views" | "packages" | "packages_available">;
 export interface PackageEntry {
   issuer: string;
   notes: boolean;

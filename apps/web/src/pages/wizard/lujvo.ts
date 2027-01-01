@@ -1,3 +1,4 @@
+import { onePress } from "../../lib/double-press.ts";
 import { richField } from "../../components/rich-field.ts";
 import { packageWordEntries } from "../../data/search.ts";
 import { normalizeAcuteDisplay } from "../../../../../packages/morphology/src/accents.ts";
@@ -1250,7 +1251,7 @@ export async function lujvoPage(
           // The server can still hold a definition that its answer does not list.
           availability.textContent += word.definitions.length
             ? ` The server defines ${checked} in snapshot ${word.snapshot.slice(7, 19)}….`
-            : ` The server lists no definition of ${checked} in this view, snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
+            : ` The server lists no definition written for ${checked} in this view, snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
         })
         .catch((error: unknown) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)
@@ -1307,7 +1308,7 @@ export async function lujvoPage(
         box.append(
           el(
             "label",
-            { class: "check", for: box2.id },
+            { ...onePress, class: "check", for: box2.id },
             box2,
             inlineProse(
               "The claimant link is part of the rafsi acknowledgment sentence.",

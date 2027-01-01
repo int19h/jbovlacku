@@ -36,6 +36,7 @@ test("accent aliases share one hit whose display follows the selected definition
   for (const query of ["djan", "dján", "dja\u0301n", "DJÁN"]) {
     const hits = lexicalSearch(entries, query, "en", evaluation);
     assert.equal(hits.length, 1);
+    assert.ok(hits[0].preview);
     assert.equal(hits[0].preview.event, "a");
     assert.equal((hits[0].word as { spelling: string }).spelling, "dján");
     assert.equal(hits[0].definitions.length, 2);
@@ -87,6 +88,7 @@ test("hit previews copy the retained row metadata and nothing more", () => {
   assert.equal(hits.length, 1);
   // The metadata is bounded when the packages are built, so the hit copies
   // the retained values as they are.
+  assert.ok(hits[0].preview);
   assert.deepEqual(hits[0].preview.selmaho, ["A"]);
   assert.equal(hits[0].preview.issuer, "ed25519:" + "a".repeat(64));
   assert.equal(hits[0].preview.notes, true);
@@ -94,6 +96,7 @@ test("hit previews copy the retained row metadata and nothing more", () => {
   assert.equal(hits[0].preview.rafsi, undefined);
   // Without preview metadata the row fields stay absent, not invented.
   const bare = lexicalSearch([entry], "book", "en", evaluation);
+  assert.ok(bare[0].preview);
   assert.equal(bare[0].preview.issuer, undefined);
   assert.equal(bare[0].preview.selmaho, undefined);
 });
@@ -256,6 +259,7 @@ test("shared lexical search retains public match tiers, previews, and retired fi
     hits.map((hit) => hit.match),
     ["headword", "gloss", "headword-prefix", "gloss-prefix", "token"],
   );
+  assert.ok(hits[0].preview);
   assert.equal(hits[0].preview.event, "head");
   assert.deepEqual(hits[0].definitions, ["head", "newer-hash"]);
   assert.equal(

@@ -1734,14 +1734,14 @@ test("the editor and the core agree on every reviewed invalid draft", () => {
 
 test("Revise keeps every core-valid parent value exactly when the field is not edited", () => {
   const parentId = "jve1:" + "c".repeat(64);
-  const cases: { name: string; text: unknown }[] = [
+  const cases: { name: string; text: unknown; invisible?: boolean }[] = [
     {
       name: "code with paragraph break",
       text: [[{ code: "first\n\nsecond" }]],
     },
     { name: "literal with paragraph break", text: [["first\n\nsecond"]] },
     { name: "trailing literal spaces", text: [["text  "]] },
-    { name: "empty code", text: [[{ code: "" }]] },
+    { name: "empty code", text: [[{ code: "" }]], invisible: true },
     {
       name: "link with an empty label",
       text: [[{ url: "https://example.org/x", label: "" }]],
@@ -1749,6 +1749,7 @@ test("Revise keeps every core-valid parent value exactly when the field is not e
     {
       name: "word link with an empty label",
       text: [[{ word: { language: "jbo", spelling: "cukta" }, label: "" }]],
+      invisible: true,
     },
   ];
   for (const c of cases) {
@@ -1770,7 +1771,9 @@ test("Revise keeps every core-valid parent value exactly when the field is not e
     const { body, problems } = draftToBody(draft);
     assert.deepEqual(
       problems.filter((pr) => pr.blocking),
-      [],
+      c.invisible
+        ? [{ field: "text", message: "Write the definition.", blocking: true }]
+        : [],
       c.name,
     );
     assert.deepEqual(body!.text, c.text, c.name);

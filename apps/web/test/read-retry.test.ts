@@ -35,13 +35,7 @@ for (const surface of ["word", "search"] as const)
       expect(new URL(route.request().url()).searchParams.get("view")).toBe(
         f.views.shun,
       );
-      if (
-        surface === "search" &&
-        new URL(route.request().url()).searchParams.get("group") ===
-          "definitions"
-      )
-        return route.continue();
-      requests++;
+      if (new URL(route.request().url()).searchParams.get("group") !== "definitions") requests++;
       if (blocked)
         return route.fulfill({
           status: 503,
@@ -62,7 +56,7 @@ for (const surface of ["word", "search"] as const)
     const main = page.locator("main");
     await expect(main).toContainText("This view is temporarily unavailable");
     const retry = main.getByRole("button", {
-      name: "Retry reading",
+      name: surface === "word" ? "Retry reading" : "Retry search",
       exact: true,
     });
     await expect(retry).toBeVisible();
@@ -170,14 +164,8 @@ for (const surface of ["word", "search"] as const)
         expect(new URL(route.request().url()).searchParams.get("view")).toBe(
           f.views.shun,
         );
-        if (
-          surface === "search" &&
-          new URL(route.request().url()).searchParams.get("group") ===
-            "definitions"
-        )
-          return route.continue();
         expect(route.request().method()).toBe("GET");
-        requests++;
+        if (new URL(route.request().url()).searchParams.get("group") !== "definitions") requests++;
         if (requests === 1)
           return route.fulfill({
             status: 503,
@@ -217,7 +205,7 @@ for (const surface of ["word", "search"] as const)
           writes.push(request.url());
       });
       const retry = main.getByRole("button", {
-        name: "Retry reading",
+        name: surface === "word" ? "Retry reading" : "Retry search",
         exact: true,
       });
       await retry.focus();
@@ -231,9 +219,7 @@ for (const surface of ["word", "search"] as const)
       await expect(main).not.toContainText(
         "The selected view is temporarily unavailable.",
       );
-      // A word failure still offers another read. A search failure does
-      // not, once the answer is no longer a temporary view failure.
-      await expect(retry).toHaveCount(surface === "word" ? 1 : 0);
+      await expect(retry).toHaveCount(1);
       await expect(main.locator("h1")).toBeFocused();
       expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
         url,

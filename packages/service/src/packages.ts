@@ -1,5 +1,6 @@
 import { packageMorphology } from "../../morphology/src/types.ts";
-import { placeGlyph } from "../../core/src/place-glyphs.ts";
+import { plainDefinitionText } from "./plain-definition.ts";
+export { plainDefinitionText } from "./plain-definition.ts";
 import {
   prepareIndexParts,
   type SearchMetrics,
@@ -37,11 +38,11 @@ export interface SearchEntry {
   plain_text: string;
   classification: unknown;
   body: string;
+  conversions?: import("../../search/src/index.ts").LexicalEntry["conversions"];
   search_status?: "active" | "retired" | "ineligible";
 }
 interface PackageRow extends Omit<SearchEntry, "word" | "language"> {
   spelling: string;
-  conversions?: Record<string, unknown[]>;
   /** The signing identity of the publication. For imports, the importer. */
   issuer: string;
   /** Whether the definition has notes. */
@@ -159,28 +160,6 @@ export function sameSearchDefinitions(
   for (const event in current)
     if (previous[event] !== current[event]) return false;
   return true;
-}
-export function plainDefinitionText(value: unknown): string {
-  if (!Array.isArray(value)) return "";
-  return value
-    .map((paragraph) => {
-      if (!Array.isArray(paragraph)) return "";
-      return paragraph
-        .map((node) => {
-          if (typeof node === "string") return node;
-          if (typeof node === "number" && Number.isInteger(node) && node > 0)
-            return node <= 50 ? placeGlyph(node) : `[place ${node}]`;
-          if (node && typeof node === "object" && !Array.isArray(node)) {
-            if (typeof node.label === "string") return node.label;
-            if (typeof node.code === "string") return node.code;
-            if (typeof node.operand === "string")
-              return `[operand ${node.operand}]`;
-          }
-          return "";
-        })
-        .join("");
-    })
-    .join("\n");
 }
 const canonical = (value: unknown) =>
   utf8(canonicalize(utf8(JSON.stringify(value))));
@@ -487,22 +466,19 @@ export async function buildPackages(
       if (typeof value === "string") dates[label] = value;
     const status = searchDefinitions?.[record.id];
     const allowed = publications?.[record.id]?.conversions;
-    const { word, language, ...fields } = entry;
+    if (allowed?.length)
+      entry.conversions = Object.fromEntries(
+        allowed.map((key) => [
+          key,
+          body.frame?.places.find((p: { index: number }) => p.index === places[key])
+            ?.glosses ?? [],
+        ]),
+      );
+    const { word, language, conversions, ...fields } = entry;
     const row: PackageRow = {
       ...fields,
       spelling: word.spelling,
-      ...(allowed?.length && (status === "active" || status === "retired")
-        ? {
-            conversions: Object.fromEntries(
-              allowed.map((key) => [
-                key,
-                body.frame?.places.find(
-                  (p: { index: number }) => p.index === places[key],
-                )?.glosses ?? [],
-              ]),
-            ),
-          }
-        : {}),
+      ...(conversions && (status === "active" || status === "retired") ? { conversions } : {}),
       ...(searchDefinitions && searchView
         ? {
             search_status:

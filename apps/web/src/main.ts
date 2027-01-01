@@ -8,7 +8,7 @@ import {
   NewerVersionError,
 } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { shareKeyChanges, stopPosts } from "./data/api.ts";
+import { forgetHere, serverReadEvents, setReadPage, shareKeyChanges, tellOtherTabs, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -21,12 +21,14 @@ import {
   type RenderContext,
   type Route,
 } from "./app/router.ts";
+import { suspendedLink } from "./data/history.ts";
 import { OwnState, type App, type OwnProgress } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
 import { button, el, p, link, describe } from "./lib/dom.ts";
 import { searchPage } from "./pages/search.ts";
 import { wordPage } from "./pages/word.ts";
 import { definitionPage } from "./pages/definition.ts";
+import { virtualDefinitionPage } from "./pages/virtual-definition.ts";
 import { identityPage } from "./pages/identity.ts";
 import { personPage } from "./pages/person.ts";
 import { outboxPage } from "./pages/outbox.ts";
@@ -51,6 +53,8 @@ import {
   restorePlace,
   watchPlace,
   watchReads,
+  guardRedraw,
+  allowRedraw,
 } from "./components/readretry.ts";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -72,7 +76,7 @@ function lazyPage(load: () => Promise<Page>): Page {
     } catch (error) {
       if (!context.live()) return;
       context.title("This page did not load");
-      const notice = editorLoadError(error, true);
+      const notice = editorLoadError(error, true, context);
       context.main.append(notice);
       const heading = notice.querySelector("h1")!;
       heading.tabIndex = -1;
@@ -113,10 +117,75 @@ function unavailable(title: string, message: string): Page {
     );
   };
 }
+/** Other tabs send hints. Only a read of the shared store can change this page. */
+function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number, coreReady: Promise<boolean>, getContext: () => RenderContext | undefined) {
+  if (!session.storageAvailable) return () => {};
+  let keyNotice: HTMLElement | undefined;
+  let overlay = store.overlay().then((value) => JSON.stringify(value), () => null);
+  store.onSaved = tellOtherTabs;
+  store.onOverlayChange = (value) => {
+    overlay = Promise.resolve(JSON.stringify(value));
+    tellOtherTabs();
+  };
+  const check = async () => {
+    if (!session.storageAvailable || document.visibilityState !== "visible") return;
+    const key = session.identity;
+    const page = currentPage();
+    await session.refreshKey();
+    if (page === currentPage() && key !== session.identity && !keyNotice &&
+        /^\/(identity|claim|new\/publish|draft\/publish)(\/|$)/.test(location.pathname)) {
+      keyNotice = el("section", { class: "shell-notice", role: "status" },
+        p(key
+          ? "Another tab changed the key in the header without changing the forms already open here."
+          : "Another tab selected a key after this page opened."),
+        button("Open this page again", async () => {
+          const context = getContext();
+          if (context && await allowRedraw(context)) navigate(location.href, { replace: true });
+        }, { class: "btn" }));
+      shell.notices.append(keyNotice);
+    }
+    const next = JSON.stringify(await store.overlay());
+    const changed = (await overlay) !== next;
+    await own.checkSaved(changed);
+    overlay = Promise.resolve(next);
+    if (await coreReady) await delivery.refreshList();
+  };
+  // One read after a burst. A hint during the read gets one more turn.
+  let timer: ReturnType<typeof setTimeout>;
+  let deadline = 0;
+  let reading = false;
+  let again = false;
+  const schedule = () => {
+    if (reading) {
+      again = true;
+      return;
+    }
+    clearTimeout(timer);
+    deadline ||= performance.now() + 750;
+    timer = setTimeout(async () => {
+      deadline = 0;
+      reading = true;
+      await check().catch(() => {});
+      reading = false;
+      if (again) {
+        again = false;
+        schedule();
+      }
+    }, Math.min(200, deadline - performance.now()));
+  };
+  shareKeyChanges(schedule);
+  document.addEventListener("visibilitychange", schedule);
+  document.addEventListener("resume", schedule);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) schedule(); });
+  return () => {
+    keyNotice?.remove();
+    keyNotice = undefined;
+  };
+}
+
 async function start() {
   const store = new LocalStore();
   const session = new Session(store);
-  shareKeyChanges();
   const delivery = new DeliveryEngine(store);
   const offlineSigning = { value: false };
   const sessionLoad = session.load();
@@ -133,41 +202,45 @@ async function start() {
   const shell = buildShell(root, session, delivery);
   const historyText = el("p");
   const historyLive = el("p", { class: "sr", "aria-live": "polite" });
-  let historyPending: OwnProgress | undefined;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
-  let historyRetried = false;
-  const stopHistoryTimer = () => { clearTimeout(historyTimer); historyTimer = historyPending = undefined; };
-  const clearHistory = (keepFocus = false) => {
-    stopHistoryTimer();
-    historyRetried = keepFocus;
-    historyNotice.hidden = true;
-    historyLive.textContent = "";
-  };
+  let restoreFocus = false;
+  const historyAction = button("Retry", () => own.retry());
+  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, historyAction);
+  shell.notices.prepend(historyNotice);
+  shell.notices.after(historyLive);
   const showHistory = (status: OwnProgress) => {
-    const messages = [status.cause ? "History load stopped." : "Loading your signing history."];
+    const messages = [status.earlier
+      ? status.cause ? "Earlier key history load stopped." : "Loading history from your earlier key."
+      : status.cause ? "History load stopped." : "Loading your signing history."];
     if (status.saved !== undefined)
       messages.push(`Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`);
     if (status.cause) messages.push(status.cause);
-    if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
-    const wasLoading = !historyNotice.hidden && retryHistory.hidden;
-    historyText.textContent = messages.join(" ");
-    retryHistory.hidden = !status.cause;
+    if (status.earlier) messages.push("Choices from this key wait until its history is ready.");
+    else if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
+    const suspended = status.cause === suspendedLink;
+    historyText.textContent = suspended ? suspendedLink : messages.join(" ");
+    if (status.cause || historyNotice.hidden) historyLive.textContent = historyText.textContent;
+    historyAction.hidden = !status.cause || suspended;
     historyNotice.hidden = false;
-    if (status.cause || !wasLoading) historyLive.textContent = historyText.textContent;
-    if (status.cause && historyRetried && document.activeElement === document.body) retryHistory.focus();
-    if (status.cause) historyRetried = false;
+    if (!historyAction.hidden && restoreFocus && document.activeElement === document.body) historyAction.focus();
+    if (status.cause) restoreFocus = false;
   };
-  const retryHistory = button("Retry", () => { clearHistory(document.activeElement === retryHistory); own.retry(); }, { class: "btn" });
-  const historyNotice = el("section", { class: "shell-notice", "aria-label": "Signing history", hidden: true }, historyText, retryHistory);
-  shell.notices.prepend(historyNotice);
-  shell.notices.after(historyLive);
-  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
-    if (!status) return clearHistory();
-    if (status.cause) { stopHistoryTimer(); return showHistory(status); }
-    if (!historyNotice.hidden && retryHistory.hidden) return showHistory(status);
-    if (!historyNotice.hidden) clearHistory();
-    historyPending = status;
-    historyTimer ??= setTimeout(() => { historyTimer = undefined; if (historyPending) showHistory(historyPending); }, 1000);
+  const own: OwnState = new OwnState(store, session, () => offlineSigning.value, (status, previous) => {
+    if (!status || status.cause) {
+      clearTimeout(historyTimer);
+      historyTimer = undefined;
+      if (status) return showHistory(status);
+      restoreFocus = false;
+    } else {
+      if (!historyNotice.hidden && !previous?.cause) return showHistory(status);
+      restoreFocus ||= document.activeElement === historyAction;
+      historyTimer ??= setTimeout(() => {
+        historyTimer = undefined;
+        if (own.loadStatus) showHistory(own.loadStatus);
+      }, 1000);
+    }
+    historyNotice.hidden = true;
+    historyLive.textContent = "";
   });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   const ranker = new Ranker(store, session);
@@ -181,10 +254,10 @@ async function start() {
     shell,
     own,
     offlineSigning,
-    announce: (message) => {
+    announce: (message, live) => {
       preferenceMessage = undefined;
       session.announcements++;
-      shell.announce(message);
+      shell.announce(message, live);
     },
   };
   session.announce = app.announce;
@@ -233,9 +306,11 @@ async function start() {
   const pages: Record<string, Page> = {
     "": searchPage,
     search: searchPage,
+    conversion: wordPage,
     word: wordPage,
     words: wordPage,
     definition: definitionPage,
+    "virtual-definition": virtualDefinitionPage,
     definitions: definitionPage,
     outbox: outboxPage,
     preferences: preferencesPage,
@@ -251,22 +326,27 @@ async function start() {
     searchPage,
     wordPage,
     definitionPage,
+    virtualDefinitionPage,
     rafsiPage,
     recentPage,
     personPage,
     trustPage,
   ]);
   let revision = 0;
+  let activeContext: RenderContext | undefined;
+  const clearKeyNotice = watchTabs(app, () => revision, coreReady, () => activeContext);
   let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
     route: Route,
     options: Parameters<Parameters<typeof onNavigate>[0]>[1],
   ) => {
+    clearKeyNotice();
     const current = ++revision;
     controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    setReadPage(signal);
     const { again } = options;
     const update = takePageUpdate(options.restoringHistory);
     if (!again && !update?.depth) shell.resetNoticeSpace();
@@ -299,11 +379,13 @@ async function start() {
     main.style.flexBasis = again || place ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
+    let viewNotice: HTMLElement | undefined;
     const context: RenderContext = {
       main,
       live: () => current === revision,
       signal,
       readRetryAttempt,
+      viewRefused: () => Boolean(viewNotice),
       restoringHistory: options.restoringHistory,
       again,
       samePage,
@@ -314,6 +396,34 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
+    if (route.segments[0] === "identity") context.hasUnsavedChanges = () => [...main.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("form input, form textarea")].some((field) => field.value !== field.defaultValue);
+    activeContext = context;
+    guardRedraw(context, () => signer.signing > 0, app.announce);
+    serverReadEvents.addEventListener("unoffered-view", (event) => {
+      const view = (event as CustomEvent<string>).detail;
+      if (!context.live() || route.segments[0] === "trust" || viewNotice) return;
+      const back = button("Back to the server's view", async () => {
+        if (!(await allowRedraw(context))) return;
+        try {
+          if (session.preferences.view) await session.setPreferences({ view: null });
+        } catch {
+          return;
+        }
+        if (!context.live()) return;
+        const target = new URL(location.href);
+        target.searchParams.delete("after");
+        forgetHere();
+        navigate(target.href, { replace: true, state: {} });
+      }, { class: "btn" });
+      viewNotice = el(
+        "section",
+        { class: "shell-notice", "aria-label": "View unavailable" },
+        p(`This server does not offer view ${view}.`),
+        back,
+      );
+      shell.notices.append(viewNotice);
+    }, { signal });
+    signal.addEventListener("abort", () => viewNotice?.remove(), { once: true });
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";

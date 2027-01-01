@@ -1,6 +1,6 @@
 # Jbovlacku
 
-Jbovlacku is a public beta of a Lojban dictionary where readers choose whose judgments guide the order of definitions. The formats of published records are fixed. The transfer editor, meaning search in the authoring wizard, and cross-posting to Lensisku are still missing.
+Jbovlacku is a public beta of a Lojban dictionary where readers choose whose judgments guide the order of definitions. The formats of published records are fixed.
 
 ## What Jbovlacku does
 

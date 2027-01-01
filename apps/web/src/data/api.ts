@@ -4,6 +4,7 @@
  */
 import { describeProfile } from "../model/profiles.ts";
 import {
+  type VirtualDescriptor,
   STATE_EXPORT_VERSION,
   canonicalize,
   canonicalizeStorageWrapper,
@@ -34,6 +35,8 @@ import {
   type PublicationStatus,
   type ActivityResponse,
   type Capabilities,
+  type ConversionReference,
+  type ConversionStatus,
   type DefinitionBody,
   type IdentityResponse,
   type Envelope,
@@ -55,8 +58,16 @@ export class RequestError extends Error {
     public retryAt: number | null = retryAfterMs === null
       ? null
       : Date.now() + retryAfterMs,
+    public event: string | null = null,
+    public field: string | null = null,
   ) {
     super(message);
+  }
+  get unofferedView(): string | null {
+    return this.code === "view_not_offered" &&
+      this.field === "view" && eventId(this.event)
+      ? this.event
+      : null;
   }
 }
 /** A network or timeout failure where the request outcome is unknown. */
@@ -233,6 +244,11 @@ export async function objectBytes(
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
 export const serverReadEvents = new EventTarget();
+// Shared reads can finish after the page that started them closes.
+let readPage: AbortSignal | undefined;
+export function setReadPage(signal: AbortSignal) {
+  readPage = signal;
+}
 export interface MissedRead {
   snapshot: string;
   started: number;
@@ -268,6 +284,7 @@ async function readResponse(
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
   const { onRetryAfter, readStarted: _started, readSnapshot: _snapshot, ...fetchOptions } = options;
+  const page = readPage;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -326,10 +343,14 @@ async function readResponse(
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
     let code: string | null = null;
+    let event: string | null = null;
+    let field: string | null = null;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes));
       if (typeof parsed.message === "string") message = parsed.message;
       if (typeof parsed.code === "string") code = parsed.code;
+      if (typeof parsed.event === "string") event = parsed.event;
+      if (typeof parsed.field === "string") field = parsed.field;
     } catch {}
     const error = new RequestError(
       response.status,
@@ -337,7 +358,13 @@ async function readResponse(
       code,
       retryAt === null ? null : Math.max(0, retryAt - received),
       retryAt,
+      event,
+      field,
     );
+    if (error.unofferedView && localPeer(peer) && page && !page.aborted && !signal.aborted)
+      serverReadEvents.dispatchEvent(
+        new CustomEvent("unoffered-view", { detail: error.unofferedView }),
+      );
     if (code === "starting" && localPeer(peer) &&
         (!options.method || options.method === "GET"))
       serverReadEvents.dispatchEvent(new CustomEvent("starting", { detail: error }));
@@ -677,6 +704,21 @@ export function transientReceiptFailure(error: unknown) {
         (error.status >= 500 && error.status < 600)))
   );
 }
+export function retryWait(at: number, deadline: number, signal: AbortSignal) {
+  if (at >= deadline) throw new MaterializationPendingError();
+  return new Promise<void>((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", aborted);
+      resolve();
+    }, Math.max(200, at - Date.now()));
+    signal.addEventListener("abort", aborted, { once: true });
+    if (signal.aborted) aborted();
+  });
+}
 /** Wait for local accepted records, without changing their delivery state. */
 export async function waitForMaterialization(
   options: RequestOptions,
@@ -685,6 +727,8 @@ export async function waitForMaterialization(
     unconfirmable?: (accepted: Receipt) => Promise<void>;
     receipts?: ReadonlySet<Receipt>;
     signal?: AbortSignal;
+    deadline?: number;
+    timeoutMs?: number;
   } = {},
 ) {
   const selected = () =>
@@ -696,23 +740,24 @@ export async function waitForMaterialization(
         ),
     );
   if (!localPeer(options.peer) || !selected().length) return;
-  const signal =
-    wait.signal ??
-    AbortSignal.any([
-      AbortSignal.timeout(15000),
-      ...(options.signal ? [options.signal] : []),
-    ]);
+  const controller = new AbortController();
+  const timeout = wait.timeoutMs ?? 15000, deadline = wait.deadline ?? Date.now() + timeout;
+  const signal = AbortSignal.any([
+    controller.signal,
+    wait.signal ?? AbortSignal.timeout(timeout),
+    ...(options.signal ? [options.signal] : []),
+  ]);
   try {
     while (selected().length) {
       signal.throwIfAborted();
       // At most four receipt reads share this round's deadline.
       const batch = selected();
-      let next = 0;
+      let next = 0, retryAt = 0;
       await Promise.all(
         Array.from({ length: Math.min(4, batch.length) }, async () => {
           for (;;) {
             signal.throwIfAborted();
-            const entry = batch[next++];
+            const entry = retryAt > Date.now() ? undefined : batch[next++];
             if (!entry) return;
             const [id, accepted] = entry;
             let receipt: Receipt;
@@ -724,6 +769,7 @@ export async function waitForMaterialization(
               });
             } catch (error) {
               signal.throwIfAborted();
+              retryAt = Math.max(retryAt, retryAtOf(error) ?? 0);
               if (transientReceiptFailure(error)) continue;
               if (wait.unconfirmable) {
                 await wait.unconfirmable(accepted);
@@ -752,23 +798,13 @@ export async function waitForMaterialization(
         }),
       );
       if (!selected().length) return;
-      await new Promise<void>((resolve, reject) => {
-        const aborted = () => {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", aborted);
-          reject(signal.reason);
-        };
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", aborted);
-          resolve();
-        }, 200);
-        signal.addEventListener("abort", aborted, { once: true });
-        if (signal.aborted) aborted();
-      });
+      await retryWait(retryAt, deadline, signal);
     }
   } catch (error) {
     if (options.signal?.aborted) throw error;
     throw new MaterializationPendingError();
+  } finally {
+    controller.abort();
   }
 }
 export function httpsUrl(value: unknown): value is string {
@@ -811,6 +847,10 @@ export async function getManifest(
     !isObject(value) ||
     !hashId(value.snapshot) ||
     (value.view !== undefined && !eventId(value.view)) ||
+    (value.served_views !== undefined &&
+      (!Array.isArray(value.served_views) ||
+        !value.served_views.every(eventId) ||
+        (!eventId(value.view) || !value.served_views.includes(value.view)))) ||
     (value.packages_available !== undefined &&
       typeof value.packages_available !== "boolean") ||
     !Array.isArray(value.packages) ||
@@ -925,7 +965,83 @@ function statusAccountFields(value: Record<string, unknown>): boolean {
       return false;
   }
 }
-export function validateWord(value: unknown, id: string): WordResponse {
+function checkScore(score: unknown, invalid: () => Error) {
+  if (
+    !isObject(score) ||
+    typeof score.target !== "string" ||
+    !interval(score.support) ||
+    !interval(score.opposition) ||
+    !interval(score.net) ||
+    !Number.isSafeInteger(score.direct_reviewers) ||
+    !["active", "deprecated", "conflicted", "unavailable"].includes(
+      String(score.status),
+    )
+  )
+    throw invalid();
+  if (score.reviewers !== undefined) {
+    if (
+      !Array.isArray(score.reviewers) ||
+      score.reviewers.length > 64 ||
+      typeof score.reviewers_complete !== "boolean" ||
+      !score.reviewers.every(
+        (r) =>
+          isObject(r) &&
+          identityId(r.identity) &&
+          (r.verdict === "bless" || r.verdict === "curse") &&
+          (r.weight === null || interval(r.weight)) &&
+          (r.root === null || rational(r.root)) &&
+          typeof r.blocked === "boolean" &&
+          Array.isArray(r.incoming) &&
+          r.incoming.every(identityId) &&
+          Number.isSafeInteger(r.incoming_count) &&
+          typeof r.incoming_complete === "boolean" &&
+          typeof r.multiple_routes === "boolean",
+      )
+    )
+      throw invalid();
+  }
+}
+
+interface ExactConversion extends ConversionReference {
+  status_version: number;
+  snapshot: string;
+  view: string;
+  status: ConversionStatus;
+  calculation: WordResponse["calculation"];
+  score: WordResponse["scores"][number] | null;
+  ranking_failure?: "resource_unavailable";
+}
+
+export async function getConversion(
+  id: string, descriptor: VirtualDescriptor, signal: AbortSignal, snapshot?: string, personal = false,
+) {
+  const query = new URLSearchParams({ ...descriptor });
+  const view = preferredView;
+  if (view) query.set("view", view);
+  if (snapshot) query.set("snapshot", snapshot);
+  const started = performance.now();
+  const result = await api<ExactConversion>(
+    `/virtual-definitions/${encodeURIComponent(id)}?${query}`, { signal },
+  );
+  const invalid = () => new Error("The server returned an invalid conversion response.");
+  if (result.status_version !== STATE_EXPORT_VERSION ||
+      result.id !== id || !hashId(result.snapshot) || !eventId(result.view) ||
+      (view && result.view !== view) || (snapshot && result.snapshot !== snapshot) ||
+      result.descriptor.base !== descriptor.base || result.descriptor.conversion !== descriptor.conversion ||
+      result.descriptor.rule !== descriptor.rule || !hashId(result.base_body))
+    throw invalid();
+  if (result.score) {
+    checkScore(result.score, invalid);
+    if (result.score.target !== id) throw invalid();
+    if (!result.calculation || !describeProfile(result.calculation.algorithm).known)
+      result.score = null;
+  }
+  if (!personal && result.ranking_failure === "resource_unavailable" && !signal.aborted)
+    reportMissed(result.snapshot, started);
+  return result;
+}
+
+export function validateWord(value: unknown, id: string, withSpelling = false): WordResponse {
   const invalid = () =>
     new Error("The server returned an invalid word response.");
   if (
@@ -970,44 +1086,17 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
     previous = status.event;
   }
-  for (const score of value.scores) {
-    if (
-      !isObject(score) ||
-      typeof score.target !== "string" ||
-      !interval(score.support) ||
-      !interval(score.opposition) ||
-      !interval(score.net) ||
-      !Number.isSafeInteger(score.direct_reviewers) ||
-      !["active", "deprecated", "conflicted", "unavailable"].includes(
-        String(score.status),
-      )
-    )
+  const virtuals = withSpelling ? new Set<string>() : null;
+  if (virtuals) {
+    if (!Array.isArray(value.virtuals) || !Array.isArray(value.virtual_statuses))
       throw invalid();
-    if (score.reviewers !== undefined) {
-      if (
-        !Array.isArray(score.reviewers) ||
-        score.reviewers.length > 64 ||
-        typeof score.reviewers_complete !== "boolean" ||
-        !score.reviewers.every(
-          (r) =>
-            isObject(r) &&
-            identityId(r.identity) &&
-            (r.verdict === "bless" || r.verdict === "curse") &&
-            (r.weight === null || interval(r.weight)) &&
-            (r.root === null || rational(r.root)) &&
-            typeof r.blocked === "boolean" &&
-            Array.isArray(r.incoming) &&
-            r.incoming.every(identityId) &&
-            Number.isSafeInteger(r.incoming_count) &&
-            typeof r.incoming_complete === "boolean" &&
-            typeof r.multiple_routes === "boolean",
-        )
-      )
-        throw invalid();
-    }
+    for (const reference of value.virtuals)
+      virtuals.add(reference.id);
   }
+  for (const score of value.scores) checkScore(score, invalid);
   for (const layer of value.layers)
-    if (!Array.isArray(layer) || !layer.every(eventId)) throw invalid();
+    if (!Array.isArray(layer) || !layer.every((id) => eventId(id) || virtuals?.has(id)))
+      throw invalid();
   for (const assignment of value.assignments)
     if (
       !isObject(assignment) ||
@@ -1018,6 +1107,7 @@ export function validateWord(value: unknown, id: string): WordResponse {
       throw invalid();
   void id;
   const word = value as unknown as WordResponse;
+  if (withSpelling) word.withSpelling = true;
   // A calculation profile this client does not know gives no scores and no
   // order. The name stays visible, and nothing substitutes another calculation.
   if (word.calculation && !describeProfile(word.calculation.algorithm).known)
@@ -1066,6 +1156,8 @@ export function getWord(
     snapshot?: string;
     view?: string | null;
     fresh?: boolean;
+    spelling?: string;
+    draftSpelling?: string;
     reviewers?: boolean;
     inputs?: boolean;
   } = {},
@@ -1082,8 +1174,11 @@ export function getWord(
   const query = new URLSearchParams();
   if (snapshot) query.set("snapshot", snapshot);
   if (view) query.set("view", view);
+  if (options.spelling) query.set("spelling", options.spelling);
   if (options.reviewers) query.set("reviewers", "1");
   if (withInputs) query.set("inputs", "1");
+  const draftSpelling = options.draftSpelling;
+  if (draftSpelling) query.set("spelling", draftSpelling);
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
   if (request.fresh || keyChangePending()) wordCache.delete(key);
   let pending = wordCache.get(key);
@@ -1092,13 +1187,21 @@ export function getWord(
     const started = performance.now();
     pending = (async () => {
       if (request.fresh && !snapshot) await waitForMaterialization(request);
+      if (draftSpelling) {
+        const pin = new URLSearchParams(query);
+        pin.delete("spelling");
+        return api<unknown>(`/words/${encodeURIComponent(id)}${pin.size ? "?" + pin : ""}`, {
+          ...request, method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ spelling: draftSpelling }),
+        }, limit);
+      }
       return api<unknown>(
         `/words/${encodeURIComponent(id)}${query.size ? `?${query}` : ""}`,
         request,
         limit,
       );
     })().then((value) => {
-      const word = validateWord(value, id);
+      const word = validateWord(value, id, query.has("spelling"));
       // A pinned read must answer for that pin. Otherwise its evidence
       // links would name another snapshot or view.
       if (
@@ -1456,7 +1559,8 @@ const KEY_CHANGES = new Set([
 ]);
 /**
  * A transfer, an acceptance or a compromise notice changes what the server
- * says about many words and keys. So every open tab drops all answers that it
+ * says about many words and keys. A conversion vote can affect several spellings.
+ * So every open tab drops all answers that it
  * keeps for a short time, when the home server accepts such a record of this
  * browser and again when the server shows it in its view.
  */
@@ -1466,18 +1570,19 @@ export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
 export const forgetHere = () => forgetters.forEach((forget) => forget());
 let tabs: BroadcastChannel | undefined;
 /** Connects this tab to the others. The app calls it once when it starts. */
-export function shareKeyChanges() {
+export function shareKeyChanges(check: () => void) {
   if (typeof BroadcastChannel === "undefined") return;
   tabs = new BroadcastChannel("jbovlacku-key-changes");
-  tabs.addEventListener("message", forgetHere);
+  tabs.addEventListener("message", ({ data }) => data === "saved" ? check() : forgetHere());
 }
 /** Changes of this tab that the server accepted and does not show yet. */
 let changesPending = 0;
+export const tellOtherTabs = () => tabs?.postMessage("saved");
 /** While it is true, a saved answer can be older than the server's view. */
 export const keyChangePending = () => changesPending > 0;
 /** Call after `rememberAcceptedReceipt` for each accepted record. */
-export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
-  if (!KEY_CHANGES.has(kind) || !localPeer(peer)) return;
+export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer, virtual = false) {
+  if ((!virtual && !KEY_CHANGES.has(kind)) || !localPeer(peer)) return;
   const forget = () => {
     forgetHere();
     tabs?.postMessage(null);
@@ -1487,7 +1592,7 @@ export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
   changesPending++;
   void waitForMaterialization(
     {},
-    { receipts: new Set([receipt]), signal: AbortSignal.timeout(60000) },
+    { receipts: new Set([receipt]), timeoutMs: 60000 },
   )
     .catch(() => {})
     .finally(() => {

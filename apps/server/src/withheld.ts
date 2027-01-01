@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { SqliteVectorStore } from "./semantic.ts";
@@ -58,9 +58,8 @@ async function removeUnusedCopies(
 
 /**
  * Remove the refused bodies from a data directory before the service opens it.
- * The references in the accepted rows go after every derived copy, so a start
- * that stops in the middle leaves them, and the next start does it all again.
- * The object files go last. Each start with rules looks for them.
+ * Keep accepted references until their derived copies are gone. A separate
+ * vector copy has its own restart marker. Each start checks the objects last.
  */
 export async function removeRefusedBodies(
   directory: string,
@@ -84,6 +83,27 @@ export async function removeRefusedBodies(
     if (refused.has(event.body_hash)) ids.push(id);
     else used.add(event.body_hash);
   }
+  // A separately restored index can still name bodies missing from the archive.
+  const path = join(directory, "semantic-vectors.sqlite");
+  if (existsSync(path)) {
+    const pending = path + ".rewrite";
+    const index = new SqliteVectorStore(path);
+    try {
+      const records = index.refusedRecords(refused);
+      if (records.length) {
+        // After deletion only this marker can tell a restart to clear free pages.
+        await writeFile(pending, "", { flush: true });
+        await syncDirectory(directory);
+        index.removeRecords(records);
+      }
+    } finally {
+      index.close();
+    }
+    if (ids.length || existsSync(pending)) {
+      await rewriteDatabase(path);
+      await rm(pending, { force: true });
+    }
+  }
   if (ids.length) {
     for (const name of ["package-parts", "evaluation-cache"])
       await rm(join(directory, name), { recursive: true, force: true });
@@ -93,17 +113,6 @@ export async function removeRefusedBodies(
     await syncDirectory(directory);
     coordinator.removeBodyCopies(ids);
     await rewriteDatabase(join(directory, "coordinator.sqlite"));
-    // Also an index that this server does not use now.
-    const path = join(directory, "semantic-vectors.sqlite");
-    if (existsSync(path)) {
-      const index = new SqliteVectorStore(path);
-      try {
-        index.removeRecords(ids);
-      } finally {
-        index.close();
-      }
-      await rewriteDatabase(path);
-    }
     await removeUnusedCopies(join(directory, "objects"), refused, [
       ...used,
       ...refused,

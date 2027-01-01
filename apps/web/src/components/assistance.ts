@@ -1,3 +1,4 @@
+import { onePress } from "../lib/double-press.ts";
 import { compactJson } from "../../../../packages/service/src/json.ts";
 import { placeSuggestionProblem } from "../../../../packages/core/src/place-assistance.ts";
 import { kindLabel } from "../model/types.ts";
@@ -253,6 +254,7 @@ async function consent(
     return true;
   return new Promise((resolve) => {
     const dialog = el("dialog", {
+      ...onePress,
       class: "sheet",
       "aria-labelledby": "ai-consent-title",
     });
@@ -1034,6 +1036,7 @@ export function assistanceAction(
           el("span", {}, text("AI", "ai-tag"), text(` ${options.label}`)),
           () => void start(),
           {
+            ...onePress,
             class: "btn btn-quiet",
             "aria-label": options.label,
             "data-ai-focus": "",
@@ -1062,6 +1065,7 @@ export function assistanceAction(
           "notice",
         ),
         button("Try again", () => void start(), {
+          ...onePress,
           class: "btn btn-quiet",
           "data-ai-focus": "",
         }),
@@ -1206,6 +1210,7 @@ export function assistanceAction(
     if (invalid && result.operation === "gismu-sources")
       panel.append(
         button("Request a new source suggestion", () => void start(), {
+          ...onePress,
           class: "btn btn-quiet",
         }),
       );
@@ -1216,6 +1221,7 @@ export function assistanceAction(
         invalid || !hasProposal ? null : accept,
         !hasProposal
           ? button("Try again", () => void start(), {
+              ...onePress,
               class: "btn btn-quiet",
               "data-ai-focus": "",
             })
@@ -1274,13 +1280,15 @@ export function assistanceAction(
         if (value.code === "billing_monthly_limit")
           message = `AI help is used up for this month on this server until ${retryDate(retryAt)}.`;
         else if (value.code === "billing_network_busy")
-          message = `Another AI task from your network still runs. Try again after ${retryTime(retryAt)}.`;
+          message = `Another AI task from your network still runs. Try again ${retryTime(retryAt)}, or sooner.`;
         else if (value.code === "billing_network_limit")
-          message = `AI help is not available for you until ${retryTime(retryAt)}.`;
+          message = `AI help is used up for your network ${retryTime(retryAt, true)}.`;
+        else if (value.code === "billing_session_limit")
+          message = `You used up AI help in this session ${retryTime(retryAt, true)}.`;
         else if (value.code === "billing_pending")
-          message = `AI help is busy for now on this server. Try again by ${retryTime(retryAt)} or sooner.`;
+          message = `AI help is busy for now on this server. Try again ${retryTime(retryAt)}, or sooner.`;
         else if (value.code === "billing_limit")
-          message = `AI help is used up for now on this server until ${retryTime(retryAt)}.`;
+          message = `AI help is used up for now on this server ${retryTime(retryAt, true)}.`;
       }
       throw Object.assign(new Error(message), {
         code: value.code,

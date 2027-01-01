@@ -478,7 +478,7 @@ for (const kind of ["word", "identity", "rafsi"] as const) {
       await expect(main).toContainText("book");
     } else if (kind === "identity") {
       await expect(main).toContainText(fingerprintText(data.identities.rootA));
-      await expect(main).toContainText("Root of the site's trust view");
+      await expect(main).toContainText("Root of the view used on this page");
     } else await expect(main).toContainText("Classic assignment.");
     expect(editorRequests).toEqual([]);
   });

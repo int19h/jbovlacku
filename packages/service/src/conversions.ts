@@ -11,7 +11,7 @@ import {
   type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
-  conversionSpelling,
+  conversionSpelling, conversionBases as baseSpellings,
   type MorphologyProfile,
 } from "../../morphology/src/index.ts";
 import type { MaterializedPackages } from "./packages.ts";
@@ -100,14 +100,9 @@ function baseCandidates(
           .map(([word]) => word),
       ),
     };
-  const bases = [...parsed.bases];
-  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
-  // words, so the exact rest of a phrase is a candidate too.
-  if (parsed.form === "phrase")
-    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
   return {
     conversion: parsed.conversion,
-    words: new Set(bases.map(lojbanWordId)),
+    words: new Set(baseSpellings(parsed, spelling).map(lojbanWordId)),
   };
 }
 
@@ -221,6 +216,65 @@ export function claimEvidenceMissing(evaluation: Evaluation, id: string): boolea
   );
 }
 
+const wordIndexes = new WeakMap<MaterializedPackages, Map<string, WordObject>>();
+export function wordsByEvent(packages: MaterializedPackages) {
+  let words = wordIndexes.get(packages);
+  if (!words) {
+    words = new Map(packages.entries.map(entry => [entry.event, entry.word]));
+    wordIndexes.set(packages, words);
+  }
+  return words;
+}
+
+function conversionBases(spelling: string | null, evaluation: Evaluation, packages: MaterializedPackages) {
+  const candidates =
+    spelling === null ? null : baseCandidates(spelling, evaluation, packages);
+  const index = publicationsByWord(evaluation.publications);
+  const selected = (word: string | null) =>
+    (index.get(word ?? "") ?? []).filter(selectedPublication);
+  // A word whose definitions all lack their bodies gives no group.
+  const kept = [...(candidates?.words ?? [])]
+    .map((word): [string, Publication[]] => [
+      word ?? "",
+      selected(word).filter(
+        (publication) =>
+          publication.kind === "definition.publish" &&
+          hasVirtual(evaluation, publication, candidates!.conversion),
+      ),
+    ])
+    .filter(([, list]) => list.some((base) => base.content_available))
+    .sort(byId)
+    .slice(0, MAX_CONVERSION_GROUPS);
+  return { candidates, kept };
+}
+
+// Only words in the evaluation enter this index, through search hits.
+const definitionCounts = new WeakMap<Evaluation, Map<string, number>>();
+
+/** Count All without constructing the virtual targets or reading bodies. */
+export function wordDefinitionCounter(evaluation: Evaluation, packages: MaterializedPackages) {
+  const byWord = publicationsByWord(evaluation.publications);
+  let counts = definitionCounts.get(evaluation);
+  if (!counts) {
+    counts = new Map();
+    definitionCounts.set(evaluation, counts);
+  }
+  return (word: string, spelling: string): number => {
+    let count = counts.get(word);
+    if (count !== undefined) return count;
+    const { kept } = conversionBases(spelling, evaluation, packages);
+    count = (byWord.get(word) ?? []).filter(
+      (publication) =>
+        publication.kind === "definition.publish" &&
+        selectedPublication(publication) &&
+        evaluation.receipts[publication.id]?.interpretation === "effective",
+    ).length;
+    for (const [, list] of kept) count += list.length;
+    counts.set(word, count);
+    return count;
+  };
+}
+
 /**
  * The selected publications of a word and, for a converted spelling, its
  * conversion groups and virtual definitions. It reads only the publications of
@@ -231,6 +285,13 @@ export interface UncountedRecords {
   definitions: string[];
   rafsi: string[];
 }
+export function conversionEvents(
+  spelling: string, evaluation: Evaluation, packages: MaterializedPackages,
+) {
+  const { kept: groups } = conversionBases(spelling, evaluation, packages);
+  return new Set(groups.flatMap(([, list]) => list.map(base => base.id)));
+}
+
 export function collectWord(
   id: string,
   spelling: string | null,
@@ -246,8 +307,6 @@ export function collectWord(
   groups: ConversionGroup[];
   virtuals: VirtualTarget[];
 } {
-  const candidates =
-    spelling === null ? null : baseCandidates(spelling, evaluation, packages);
   const index = publicationsByWord(evaluation.publications);
   const selected = (word: string | null) =>
     (index.get(word ?? "") ?? []).filter(selectedPublication);
@@ -282,26 +341,11 @@ export function collectWord(
   // The evaluation never gives a record both reasons.
   const excluded = withReason("outside_retained_history");
   const waiting = withReason("cutoff_pending");
-  // A word whose definitions all lack their bodies gives no group.
-  const kept = [...(candidates?.words ?? [])]
-    .map((word): [string, Publication[]] => [
-      word ?? "",
-      selected(word).filter(
-        (publication) =>
-          publication.kind === "definition.publish" &&
-          hasVirtual(evaluation, publication, candidates!.conversion),
-      ),
-    ])
-    .filter(([, list]) => list.some((base) => base.content_available))
-    .sort(byId)
-    .slice(0, MAX_CONVERSION_GROUPS);
+  const { candidates, kept } = conversionBases(spelling, evaluation, packages);
   if (!candidates || !kept.length)
     return { publications, excluded, waiting, groups: [], virtuals: [] };
   const { conversion } = candidates;
-  const ids = new Set(kept.flatMap(([, list]) => list.map((base) => base.id)));
-  const words = new Map<string, WordObject>();
-  for (const entry of packages.entries)
-    if (ids.has(entry.event)) words.set(entry.event, entry.word);
+  const words = wordsByEvent(packages);
   return {
     publications,
     excluded,

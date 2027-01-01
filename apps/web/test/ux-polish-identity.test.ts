@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   createIdentity,
+  hideTab,
   createSuccessor,
   guardLinuxWebKitEd25519,
   PASSPHRASE,
@@ -181,14 +182,12 @@ test("handover banner keeps the delivery link out of the sentence and follows de
   // Delivery from a second page of the same browser updates this banner
   // through the delivery notification, without any manual re-check.
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  await banner.getByRole("link", { name: "Not delivered" }).focus();
   const other = await page.context().newPage();
   await other.goto("/outbox");
   await other.getByRole("button", { name: "Try now" }).click();
   await expect(other.locator("#app > [role=status]")).toHaveText("Delivered.");
   await other.close();
-  const notDelivered = banner.getByRole("link", { name: "Not delivered" });
-  await notDelivered.focus();
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(banner).toContainText("Both events delivered.");
   await expect
     .poll(() =>
@@ -332,6 +331,7 @@ test("a failed list read keeps the banner, and the next read shows a delivery of
   context,
 }) => {
   const banner = await refusedBanner(page);
+  await hideTab(page); // Only the two explicit reads below should update this banner.
   await deliverFromOtherPage(page, context);
   await expect(banner).toContainText(/Acceptance:.*refused/);
   await page.evaluate(async () => {
@@ -853,3 +853,193 @@ test("key creation explains browser failures in plain words and recovers on the 
     page.getByRole("button", { name: "Download the new key's backup" }),
   ).toBeVisible();
 });
+
+test("key focus reaches the heading after creating a key", async ({ page }) => {
+  await createIdentity(page);
+  await expect(page.locator("main h1")).toBeFocused();
+});
+
+for (const label of ["Skip for now", "Download again"]) {
+  test(`key focus reaches the heading when a passing test removes ${label}`, async ({
+    page,
+  }) => {
+    const backup = await createIdentity(page);
+    await page.getByRole("button", { name: "Test the backup" }).click();
+    const form = page.getByRole("form", { name: "Test the backup" });
+    await form.getByLabel("Backup file").setInputFiles({
+      name: "backup.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await form.getByLabel("Backup passphrase").fill(PASSPHRASE);
+    await page.evaluate(() => {
+      const original = File.prototype.text;
+      File.prototype.text = async function () {
+        File.prototype.text = original;
+        await new Promise<void>((resolve) =>
+          Object.assign(window, { releaseKeyWork: resolve }),
+        );
+        return original.call(this);
+      };
+    });
+    await form.getByRole("button", { name: "Run the test" }).click();
+    await page.waitForFunction(() => "releaseKeyWork" in window);
+    const target = page.getByRole("button", { name: label, exact: true });
+    await target.focus();
+    await expect(target).toBeFocused();
+    await page.evaluate(() =>
+      (window as unknown as { releaseKeyWork: () => void }).releaseKeyWork(),
+    );
+    await expect(form).toHaveCount(0);
+    await expect(page.locator("main h1")).toBeFocused();
+  });
+}
+
+for (const move of [false, true]) {
+  test(`key focus after a slow unlock ${move ? "keeps the download control" : "reaches Unlocked after an arrow key"}`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    const passphrase = page.getByLabel("Passphrase", { exact: true });
+    await passphrase.fill(PASSPHRASE);
+    await page.evaluate(() => {
+      const original = crypto.subtle.decrypt.bind(crypto.subtle);
+      crypto.subtle.decrypt = async (...args) => {
+        await new Promise<void>((resolve) =>
+          Object.assign(window, { releaseKeyWork: resolve }),
+        );
+        return original(...args);
+      };
+    });
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await page.waitForFunction(() => "releaseKeyWork" in window);
+    const download = page.getByRole("button", {
+      name: "Download the encrypted backup",
+    });
+    if (move) await download.focus();
+    else await page.keyboard.press("ArrowLeft");
+    await page.evaluate(() =>
+      (window as unknown as { releaseKeyWork: () => void }).releaseKeyWork(),
+    );
+    const unlocked = page.getByText("Unlocked", { exact: true });
+    await expect(unlocked).toBeVisible();
+    await expect(move ? download : unlocked).toBeFocused();
+  });
+}
+
+test("pressing Skip for now focuses the key heading", async ({ page }) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Test the backup" }).press("Enter");
+  await page.getByRole("button", { name: "Skip for now" }).press("Enter");
+  await expect(
+    page.getByRole("form", { name: "Test the backup" }),
+  ).toBeHidden();
+  await expect(page.locator("main h1")).toBeFocused();
+});
+
+test("an unlock finishes after the reader leaves the key page", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  const passphrase = page.getByLabel("Passphrase", { exact: true });
+  await passphrase.fill(PASSPHRASE);
+  await page.evaluate(() => {
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    crypto.subtle.decrypt = async (...args) => {
+      crypto.subtle.decrypt = decrypt;
+      await new Promise<void>((resolve) =>
+        Object.assign(window, { finishUnlock: resolve }),
+      );
+      return decrypt(...args);
+    };
+  });
+  await passphrase.press("Enter");
+  await page.waitForFunction(() => "finishUnlock" in window);
+  await page.getByRole("link", { name: "jbovlacku" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.evaluate(() =>
+    (window as unknown as { finishUnlock: () => void }).finishUnlock(),
+  );
+  await expect(page.locator("header a[href='/identity']")).toContainText(
+    "key unlocked",
+  );
+  await expect(page.locator(".status")).toHaveText(
+    "Your key is unlocked for this session.",
+  );
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+for (const path of [
+  "leave the key page",
+  "skip the backup test",
+  "stay in the form",
+] as const) {
+  test(`a late key error has one live source when readers ${path}`, async ({
+    page,
+  }) => {
+    const backup = await createIdentity(page);
+    const testing = path === "skip the backup test";
+    const backupForm = page.getByRole("form", { name: "Test the backup" });
+    if (testing) {
+      await page.getByRole("button", { name: "Test the backup" }).click();
+      await backupForm
+        .getByLabel("Backup file")
+        .setInputFiles({
+          name: "backup.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(backup)),
+        });
+    } else {
+      await page.getByRole("button", { name: "Lock", exact: true }).click();
+    }
+    await (testing ? backupForm : page)
+      .getByLabel(testing ? "Backup passphrase" : "Passphrase", { exact: true })
+      .fill("wrong passphrase");
+    await page.evaluate(async (testing) => {
+      const { Session } = await import(String("/src/app/session.ts"));
+      const method = testing ? "testBackup" : "unlock";
+      const original = Session.prototype[method] as (
+        ...args: unknown[]
+      ) => Promise<void>;
+      Session.prototype[method] = async function (...args: unknown[]) {
+        await new Promise<void>((resolve) =>
+          addEventListener("test:finish-key-work", () => resolve(), {
+            once: true,
+          }),
+        );
+        return original.apply(this, args);
+      };
+    }, testing);
+    await page
+      .getByRole("button", {
+        name: testing ? "Run the test" : "Unlock",
+        exact: true,
+      })
+      .click();
+    if (testing) {
+      await page.getByRole("button", { name: "Skip for now" }).click();
+    } else if (path === "leave the key page") {
+      await page.locator(".wordmark").click();
+      await expect(page.locator("main h1")).not.toHaveText("Your key");
+    }
+    await page.evaluate(() => dispatchEvent(new Event("test:finish-key-work")));
+    const message = testing
+      ? "This file did not unlock with that passphrase."
+      : "That passphrase did not unlock the key.";
+    const copy = page.locator(".status");
+    const alert = page.getByRole("alert").filter({ hasText: message });
+    await expect(copy).toHaveText(message);
+    if (path === "stay in the form") {
+      await expect(alert).toBeVisible();
+      await expect(copy).toHaveAttribute("aria-live", "off");
+    } else {
+      await expect(alert).toHaveCount(0);
+      await expect(copy).toHaveAttribute("aria-live", "polite", {
+        timeout: 1000,
+      });
+    }
+  });
+}

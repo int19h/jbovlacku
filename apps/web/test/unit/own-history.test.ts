@@ -22,6 +22,7 @@ const {
   undoTrust,
   WORK_LIMIT,
 } = await import("../../src/data/history.ts");
+const { ownCheckVersion } = await import("../../src/data/store.ts");
 const { OwnState } = await import("../../src/app/context.ts");
 
 before(async () =>
@@ -102,13 +103,13 @@ function home(reader: Author) {
       manifest: {},
       packages: [],
     })),
-    "/api/v1/identity-heads/": logged(() =>
+    "/api/v1/identity-heads/": logged((url) =>
       state.historyDown
         ? down()
         : {
             snapshot: state.snapshot,
-            identity: reader.identity,
-            heads: frontier(state.events, reader.identity),
+            identity: key(url),
+            heads: frontier(state.events, key(url)),
             next: null,
           },
     ),
@@ -154,14 +155,16 @@ function frontier(events: Envelope[], issuer: string) {
 }
 /** The parts of the browser store that the history read uses. */
 function browser(reader: Author, saved: Envelope[] = []) {
-  const outbox: Envelope[] = [...saved];
-  const fetched = new Map<string, Envelope>();
+  const outbox = saved.filter((row) => !("ownCheck" in row));
+  const fetched = new Map(saved.filter((row) => "ownCheck" in row).map((row) => [row.id, row]));
   const meta = new Map<string, unknown>();
+  if (saved.length) meta.set(`own-load:${reader.identity}`, { complete: true });
+  const pageRows = new Map<string, Map<string, any>>();
   let writes = 0;
   const own = () => [...outbox, ...fetched.values()];
   const store = {
     get: async (name: string, key: string) =>
-      name === "heads" ? frontier(own(), reader.identity) : meta.get(key),
+      name === "heads" ? frontier(own(), key) : meta.get(key),
     put: async (_name: string, key: string, value: unknown) => {
       writes++;
       meta.set(key, value);
@@ -174,19 +177,26 @@ function browser(reader: Author, saved: Envelope[] = []) {
             identity: envelope.header.issuer,
             transport: JSON.stringify({ envelope, body: null }),
           })),
-    restoreServerOwn: async (issuer: string, events: Envelope[]) => {
-      for (const event of events) fetched.set(event.id, event);
-      return frontier(own(), issuer);
-    },
-    saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[]) => {
-      for (const event of events) fetched.set(event.id, event);
-      const next = { ...state, pending, complete: heads ? true : state.complete, revision: crypto.randomUUID() };
-      meta.set(`own-load:${issuer}`, next);
+    ownPages: async (scope: string, id?: string) => [...pageRows.get(scope)?.values() ?? []].filter((row) => !id || row.id === id),
+    saveOwnPages: async (scope: string, state: object, pending: unknown, events: any[]) => {
+      const rows = pageRows.get(scope) ?? new Map();
+      for (const event of events) rows.set(event.id, event);
+      pageRows.set(scope, rows);
+      const next = { ...state, pending };
+      meta.set(scope, next);
       return next;
     },
-    rememberOwn: async (_issuer: string, events: Envelope[]) => {
-      writes++;
-      for (const event of events) fetched.set(event.id, event);
+    saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[], _signal?: AbortSignal, pages?: { scope: string }) => {
+      const saved = pages ? pageRows.get("own-evidence") ?? new Map() : fetched;
+      for (const event of events) saved.set(event.id, event);
+      if (pages) {
+        pageRows.set("own-evidence", saved);
+        pageRows.delete(pages.scope);
+        meta.delete(pages.scope);
+      }
+      const next = { ...state, pending, complete: heads && !pages ? true : state.complete, revision: crypto.randomUUID() };
+      meta.set(`own-load:${issuer}`, next);
+      return next;
     },
   };
   const actorKey = `own-trust-actors:${reader.identity}`;
@@ -470,6 +480,7 @@ test("a partial online read lasts for one page", async () => {
   const server = home(current);
   server.events = [];
   const { own } = ownState(current, browser(current, current.events));
+  await own.history(true);
   const first = await own.trust();
   assert.equal(first?.history.snapshot, snapshot);
   assert.equal(first?.history.complete, false);
@@ -479,8 +490,15 @@ test("a partial online read lasts for one page", async () => {
   server.events = [...old.events, ...current.events];
   server.successors.set(old.identity, current.identity);
   own.navigated();
-  const second = await own.trust();
-  assert.equal(server.count("identity-heads/"), 2);
+  const second = await new Promise<Awaited<ReturnType<typeof own.trust>>>((resolve) => {
+    const check = async () => {
+      const value = await own.trust();
+      if (value?.complete) resolve(value);
+    };
+    own.subscribe(() => void check());
+    void check();
+  });
+  assert.equal(server.count("identity-heads/"), 3);
   assert.equal(second?.complete, true);
   assert.equal(second?.rows[0].heads[0].subject, subject(31));
 });
@@ -661,11 +679,51 @@ test("an identity page joins two keys of one person and saves only what a rule n
   assert.equal(server.count("identities/"), 0);
 });
 
+// Use the same headers as a verified local read without signing thousands of fixtures.
+function fillSaved(reader: Author, size: number) {
+  const base = reader.events.at(-1)!;
+  while (reader.events.length < size) {
+    const row = {
+      ...base, id: "jve1:" + reader.identity.slice(-32) + reader.events.length.toString(16).padStart(32, "0"),
+      header: { ...base.header, previous: [reader.events.at(-1)!.id] },
+      ownCheck: { version: ownCheckVersion, valid: true },
+    };
+    reader.events.push(row);
+  }
+}
+
+test("a signature must fit the entire group under the per-key limit", async () => {
+  const { Signer } = await import("../../src/app/actions.ts");
+  const reader = author(77);
+  reader.judge("bless");
+  fillSaved(reader, 16_383);
+  const local = browser(reader, reader.events);
+  const workingKey = await crypto.subtle.importKey("pkcs8",
+    Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 77)]),
+    "Ed25519", false, ["sign"]);
+  local.store.requireOwnRevision = async () => {};
+  local.store.queueGroup = async (rows: { transport: string }[]) => {
+    for (const row of rows) local.outbox.push(JSON.parse(row.transport).envelope);
+  };
+  const signer = new Signer({
+    backup: { identity: reader.identity }, workingKey, storageAvailable: true,
+    store: local.store, signingDisabled: async () => null, touch() {},
+  } as any, { holdAutomatic: () => ({ saved() {}, release() {} }) } as any, () => true);
+  const item = { action: { kind: "judgment.set", target, value: "clear" }, body: null };
+  await assert.rejects(signer.sign([item, item], []), /16384 events/);
+  (await signer.sign([item], [])).action.release();
+  await assert.rejects(signer.sign([item], []), /16384 events/);
+  assert.equal(local.outbox.length, 2);
+});
+
 /** An earlier key with `size` records before its transfer, and its successor. */
 function retiredKey(fill: number, size: number) {
   const old = author(fill);
   const current = author(fill + 1);
-  for (let i = 0; i < size; i++) old.judge(i % 2 ? "bless" : "clear");
+  if (size >= WORK_LIMIT) {
+    old.judge("bless");
+    fillSaved(old, size);
+  } else for (let i = 0; i < size; i++) old.judge(i % 2 ? "bless" : "clear");
   const transfer = old.sign({
     kind: "identity.transfer",
     successor: current.identity,
@@ -685,7 +743,9 @@ test("the work limit counts the records of each key on its own", async () => {
     server.events.push(event);
     return event;
   };
-  for (let i = 1; i < WORK_LIMIT; i++) add();
+  add();
+  fillSaved(current, WORK_LIMIT);
+  server.events.push(...current.events.slice(2));
   const local = browser(current, [...old.events, ...current.events]);
   const read = (offline: boolean, registers = true) =>
     loadOwnHistory(local.store, current.identity, { offline, registers });
@@ -700,7 +760,7 @@ test("the work limit counts the records of each key on its own", async () => {
   for (const registers of [true, false])
     await assert.rejects(
       read(true, registers),
-      /exceeds the browser work limit of 4096 events/,
+      /exceeds the browser work limit of 16384 events/,
     );
 });
 
@@ -739,15 +799,15 @@ test("a read keeps the records of an earlier key that it fetched before it ended
   t.after(() => (globalThis.fetch = send));
   let seen = 0;
   globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
-    if (String(args[0]).includes("/events/") && ++seen === 200)
+    if (String(args[0]).includes(`/identities/${encodeURIComponent(old.identity)}/activity`) && ++seen === 3)
       stop.abort(new DOMException("The deadline passed.", "TimeoutError"));
     return send(...args);
   }) as typeof fetch;
-  await assert.rejects(read(stop.signal));
+  await assert.rejects(read(stop.signal), /The deadline passed/);
   globalThis.fetch = send;
-  assert.equal(server.count("events/"), 200);
-  // Saved records of an earlier key prove no link to it.
-  assert.equal(local.meta.has(`own-continuity:${current.identity}`), false);
+  assert.equal(seen, 3);
+  // The signed link was confirmed before loading the earlier records.
+  assert.equal(local.meta.has(`own-continuity:${current.identity}`), true);
   const saved = await loadOwnHistory(local.store, current.identity, {
     offline: true,
     registers: true,
@@ -758,7 +818,7 @@ test("a read keeps the records of an earlier key that it fetched before it ended
   const second = await read();
   assert.equal(second.complete, true);
   assert.equal(second.events.size, old.events.length + current.events.length);
-  assert(server.count("events/") <= 205, `${server.count("events/")} requests`);
+  assert(server.count("events/") <= 2, `${server.count("events/")} requests`);
   const writes = local.writes();
   assert.equal((await read()).complete, true);
   assert(server.count("events/") <= 1);
@@ -844,4 +904,45 @@ test("one Undo press checks its row once, in proportion to the history", async (
     () => checks[0]({ ...history, complete: false }),
     /Nothing was signed/,
   );
+});
+
+test("late lookups match a separate walk from every valid judgment", async () => {
+  let seed = 72;
+  const pick = (n: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+  const reader = author(82);
+  const base = reader.judge("bless");
+  for (let round = 0; round < 40; round++) {
+    const events = new Map<string, Envelope>();
+    const invalidActions = new Set<string>();
+    const inherited = new Map([["16", "15"]]);
+    for (let i = 0; i < 32; i++) {
+      const id = String(i);
+      const start = i < 16 ? 0 : 16;
+      const previous = i === start ? [] : [...new Set([0, 1].map(() => String(start + pick(i - start))))];
+      const action = i === 16 ? { kind: "identity.accept", transfer: "15" }
+        : { kind: "judgment.set", target: String(pick(7)), value: ["bless", "curse", "clear"][pick(3)] };
+      if (i !== 16 && !pick(9)) invalidActions.add(id);
+      events.set(id, { ...base, id, header: { ...base.header, previous, action } });
+    }
+    const history = { events, invalidActions, inherited, identity: reader.identity,
+      frontier: [], storedHeads: [], complete: false, snapshot };
+    const result = deriveRegisters(history);
+    assert.equal(result.complete, false);
+    const follows = (id: string, ancestor: string): boolean =>
+      [...events.get(id)!.header.previous, inherited.get(id)].some(
+        (parent) => !!parent && (parent === ancestor || follows(parent, ancestor)),
+      );
+    for (let n = 0; n <= 7; n++) {
+      const id = String(n);
+      const writes = [...events.values()].filter((e) => !invalidActions.has(e.id) && e.header.action.target === id);
+      const heads = writes.filter((e) => !writes.some((other) => follows(other.id, e.id)));
+      const values = new Set(heads.map((e) => e.header.action.value));
+      const choice = result.judgments.get(id);
+      assert.deepEqual(choice, heads.length ? {
+        known: true, conflicted: values.size > 1, value: values.size > 1 ? null : heads[0].header.action.value,
+        events: heads.map((e) => e.id).sort(),
+      } : undefined);
+      assert.equal(result.judgments.get(id), choice);
+    }
+  }
 });

@@ -1,3 +1,4 @@
+import { allowRedraw } from "./readretry.ts";
 /**
  * Scores under the selected view mode. The site mode uses the server's word
  * response. The personal mode ranks the word locally from the server's public
@@ -7,6 +8,7 @@
 import { el, p, text, button, link } from "../lib/dom.ts";
 import type { App } from "../app/context.ts";
 import { navigate, type RenderContext } from "../app/router.ts";
+import { forgetWord } from "../data/api.ts";
 import { RankerError } from "../data/ranker.ts";
 import type { Calculation, ScoreRecord, WordResponse } from "../model/types.ts";
 
@@ -155,7 +157,7 @@ export function personalScoresNote(
       clearTimer();
       timer = setTimeout(() => {
         timer = null;
-        if (finished || !context.live()) return;
+        if (finished || !context.live() || context.viewRefused?.()) return;
         noteText.data = options.order
           ? `${PERSONAL_NOT_READY_REASON} ${options.order}`
           : PERSONAL_NOT_READY_REASON;
@@ -166,7 +168,8 @@ export function personalScoresNote(
     showUnavailable(reason, retry) {
       finished = true;
       clearTimer();
-      if (!context.live()) return;
+      if (context.viewRefused?.()) note.remove();
+      if (!context.live() || context.viewRefused?.()) return;
       const orderPart = options.order ? ` ${options.order}` : "";
       noteText.data = retry
         ? `${reason}${orderPart}`
@@ -261,3 +264,10 @@ export function offerRankingRetry(parent: HTMLElement, view: ViewScores, run: ()
 }
 
 export const inactivePair = "This pair is inactive because all claims or all definitions are retired.";
+
+export const retryWordScores = (context: RenderContext, wordKey: () => string | undefined) => async () => {
+  if (!(await allowRedraw(context))) return;
+  const key = wordKey();
+  if (key) forgetWord(key);
+  navigate(location.href, { replace: true });
+};

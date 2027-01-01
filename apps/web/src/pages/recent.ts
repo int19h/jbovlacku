@@ -1,9 +1,11 @@
 /** The recent submissions page. One request loads one part of the list. */
 import type { App } from "../app/context.ts";
+import { expandFocus } from "../app/focus.ts";
 import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
 import { identityLink } from "../components/attribution.ts";
 import { api } from "../data/api.ts";
 import { button, checkbox, disclosure, el, link } from "../lib/dom.ts";
+import { actsOn, redraw } from "../lib/redraw.ts";
 import { eventId, identityId, languageTag } from "../model/types.ts";
 
 const LIMIT = 65536;
@@ -161,7 +163,7 @@ function renderItem(item: Item) {
           " ",
           el("span", { class: "meta", text: item.language ?? "" }),
         );
-  return el(
+  return actsOn(el(
     "article",
     { class: "hit", tabindex: "-1", style: "overflow-wrap:anywhere" },
     heading,
@@ -182,7 +184,7 @@ function renderItem(item: Item) {
         ` at ${when.day} ${when.clock}:${when.seconds} UTC.`,
       ),
     ),
-  );
+  ), item.event);
 }
 
 export async function recentPage(route: Route, context: RenderContext, _app: App) {
@@ -197,7 +199,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   main.className = "surface-search";
   const above = el("div", { class: "meta", role: "status", "aria-live": "polite" });
   const below = el("div", {
-    class: "meta recent-pagination",
+    class: "meta pagination-end",
     role: "status",
     "aria-live": "polite",
   });
@@ -205,7 +207,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   let generation = 0;
   let busyAppend = false;
   let flight: AbortController | null = null;
-  let pressed: HTMLElement | null = null;
+  let moveFocus: (target: HTMLElement | null, holdHeight?: boolean) => void = () => {};
   /** Takes away the loading state of the request in flight. */
   let stopWaiting = () => {};
   const shown = new Set<string>();
@@ -217,21 +219,11 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const text = params.toString();
     return text ? `?${text}` : "";
   };
-  const note = (node: EventTarget | null) => {
-    pressed = node instanceof HTMLElement && document.activeElement === node ? node : null;
-  };
-  const moved = () => {
-    const active = document.activeElement;
-    const keep =
-      pressed !== null &&
-      (active === pressed || !(active instanceof Element) || active === document.body);
-    pressed = null;
-    return keep;
-  };
   const fail = (after: string | null) => {
-    const keep = moved();
+    const move = moveFocus;
+    moveFocus = () => {};
     const again = button("Try again", (event) => {
-      note(event.currentTarget);
+      moveFocus = expandFocus(event.currentTarget, after === null ? above : below, context.focus);
       void load(after, after === null ? "replace" : "append");
     });
     const message = el("p", {
@@ -243,15 +235,17 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const host = after === null ? above : below;
     if (after === null) host.replaceChildren(message, again);
     else host.replaceChildren(again, message);
-    if (keep) context.focus(again, { preventScroll: true });
+    move(again);
   };
   const finish = (
     next: string | null,
     added: number,
     first: HTMLElement | null,
     none: boolean,
+    append: boolean,
   ) => {
-    const keep = moved();
+    const move = moveFocus;
+    moveFocus = () => {};
     const empty = shown.size === 0 && next === null;
     const gap = added === 0 && next !== null;
     const notice = el("p", {
@@ -271,20 +265,20 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       next === null
         ? null
         : button("Show older submissions", (event) => {
-            note(event.currentTarget);
+            moveFocus = expandFocus(event.currentTarget, below, context.focus);
             void load(next, "append");
           });
     if (older) below.append(older);
     const target = first ?? older;
     if (!target) notice.tabIndex = -1;
-    if (keep) context.focus(target ?? notice, { preventScroll: true });
+    move(target ?? notice, append && shown.size > 0 && added === 0 && next === null);
   };
 
   async function load(after: string | null, mode: "replace" | "append") {
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
     const append = mode === "append";
-    const priorBottomHeight = append ? below.offsetHeight : 0;
+    if (!append) below.style.setProperty("--pagination-height", "");
     busyAppend = append;
     flight?.abort();
     stopWaiting();
@@ -338,21 +332,18 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       const none = !!all && !all.items.length && all.next === null;
       if (!context.live() || token !== generation) return;
       const nodes = parsed.items.map(renderItem);
-      if (append) list.append(...nodes);
-      else {
-        if (all !== null) context.closeReadNotice?.();
-        shown.clear();
-        list.replaceChildren(...nodes);
-      }
-      for (const row of parsed.items) shown.add(row.event);
-      // Keep the reading place when the last page replaces the older button.
-      below.style.setProperty(
-        "--recent-pagination-height",
-        append && shown.size && !nodes.length && parsed.next === null
-          ? `${priorBottomHeight}px`
-          : "",
+      if (!append && all !== null) context.closeReadNotice?.();
+      redraw(
+        list,
+        append ? [...list.childNodes, ...nodes] : nodes,
+        () => {
+          if (!append) shown.clear();
+          for (const row of parsed.items) shown.add(row.event);
+          const first = append ? nodes[0] : list.querySelector<HTMLElement>(":scope > article");
+          finish(parsed.next, parsed.items.length, first ?? null, none, append);
+        },
+        () => token === generation && context.live(),
       );
-      finish(parsed.next, parsed.items.length, nodes[0] ?? null, none);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
@@ -389,6 +380,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         }),
       ),
       button("Refresh", () => {
+        moveFocus = () => {};
         void load(null, "replace");
       }),
     ),

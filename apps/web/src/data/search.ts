@@ -11,6 +11,7 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import {
   entryContentUnits,
+  conversionWins,
   selectMatches,
   selectRafsiMatches,
   withSegmentation,
@@ -467,6 +468,8 @@ export function localSearch(
           : undefined,
         {
           ...childOptions,
+          conversions: !!compactViewMatches && options.conversions,
+          canConvert: options.includeRetired === undefined ? entry => (entry as PackageEntry).search_status === "active" : undefined,
           knownWord: (entry) => {
             const status = statusInView(entry.search_status);
             return (
@@ -491,9 +494,27 @@ export function localSearch(
       set.add(spelling);
     }
   };
-  for (const { entry, match, position, rafsi } of selected.rows) {
+  for (const { entry, match, position, rafsi, conversion } of selected.rows) {
     // Grouping one hit costs one unit, charged before the hit is grouped.
     limit.reserve(1, "search");
+    if (conversion) {
+      const word = { ...entry.word, spelling: conversion + " " + entry.word.spelling };
+      const id = wordId(word);
+      const old = grouped.get(id);
+      const status = entry.search_status === "retired" ? "retired" : "active";
+      if (conversionWins(match, { event: entry.event, status }, old)) {
+        grouped.set(id, {
+          word,
+          word_id: id,
+          match,
+          position,
+          definitions: [],
+          entries: [entry],
+          derived: { base: entry.event, base_word: entry.word, conversion, status },
+        });
+      }
+      continue;
+    }
     const id = wordId({ language: "jbo", spelling: entry.word.spelling });
     const status = useStatus ? statusInView(entry.search_status) : undefined;
     const preview = {
@@ -566,6 +587,7 @@ export function localSearch(
     limit.reserve(1, "search");
     return (
       matchRank(a.match) - matchRank(b.match) ||
+      Number(!!a.derived) - Number(!!b.derived) ||
       a.position - b.position ||
       (matchPattern
         ? comparePatternSpelling(a.word.spelling, b.word.spelling)

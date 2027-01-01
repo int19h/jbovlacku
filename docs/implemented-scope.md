@@ -42,7 +42,13 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
 `GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
-Word requests without `spelling` omit virtuals, and no browser page displays virtual definitions or signs a judgment on one yet.
+The signed definition page links to exact conversions under “Place conversions”.
+The browser verifies the signed base, computes the text and place mapping locally and shows the exact site or personal score when available.
+Word pages with a spelling show stored and converted definitions in one site or personal ranking.
+“Place conversions” on the word page uses the visible definitions. Each converted card links to its signed base and its permanent page.
+Personal rankings with spelling use separate jobs and results from plain reads.
+Readers can endorse, oppose or clear a conversion from either page. Before signing, the browser checks the conversion again against the same signed revision.
+All spellings share the judgment. Recent activity and the outbox link to the exact conversion. Retiring the base suspends the judgment, which the reader can still clear.
 
 ## Server and storage
 
@@ -153,7 +159,11 @@ A settled meaning update includes those lexical counts before its meaning count.
 Each expansion preserves keyboard focus. Search cards keep votes beside attribution and omit reviewer disclosures.
 Word pages fold snapshot and view IDs into Source and scores. In the site view the disclosure also holds the local score comparison. Reading language lists show names and omit the test tag unless it is active.
 Downloaded search packages permit local search without a request for each query. Version 3 packages carry authors, notes and rafsi for result rows.
-They store the exact spelling and the glosses of each permitted place conversion. Search still matches stored definitions only.
+They store the exact spelling and the glosses of each permitted place conversion. Server and saved searches find converted spellings and place glosses. A derived row links to the conversion and names its base.
+Only the server resolves an alias through a short rafsi claim. Pattern searches and the lujvo part picker keep stored matches only.
+The first writing step checks typed forms and nearby matches for conversions in the saved package or on the server with consent.
+Authors can open the exact conversion, edit its signed base with the relevant place in focus, or continue writing separately.
+The server check sends a typed conversion in the word request body. The draft stays in the browser.
 A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. Package manifests carry `Cache-Control: no-store`, and each part remains available for at least 60 minutes after the server last served a manifest that names it. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
 
 Local and server search share TypeScript morphology and match ranking. Compound cmavo match exact component sequences, contiguous runs, and ordered subsequences.
@@ -225,7 +235,7 @@ Settings can show Zbalermorna beside Latin headwords on word and search pages. A
 Remote lexical search, word pages, and downloaded language packages exclude definitions whose receipts are not effective.
 Word pages and language packages retain effective deprecated definitions.
 Remote search includes them through its retired-results filter and shows each publication's status.
-Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches also use their requested view.
+Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches accept pins for the server's view.
 The author of a native definition can retire and restore it from the word page and the definition page, also with a successor key after an accepted handover. One signed record settles a conflict between devices.
 The card shows the status to every reader and shows the author the saved choice, its delivery and the known result. Rafsi claims and imported definitions have no such controls yet.
 
@@ -244,7 +254,7 @@ Public identity pages show the signed profile, counts, and activity. Trust actio
 Private trust and Ignore controls apply each addition or removal in one storage transaction, so concurrent unrelated choices remain saved.
 A private choice saves the profile name on screen. The Trust page and the personal score details show that name with the fingerprint, and do not ask the server for the name of a person because of a private choice.
 The local key edits its public profile, with a signed preview of the name, biography, and HTTPS links under the format limits. A rafsi pair link opens the pair's word and rafsi from the local search packages.
-The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events for each key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so. After a handover, the events of each earlier key have the same limit of their own.
+The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 16,384 own events for each key and 64 concurrent branches. It refuses a signature that would take the key past the event limit. It also refuses to sign when the key has more than 64 branches. The browser groups judgments by target once per read and works out each choice when a page first asks for it. After a handover, the events of each earlier key have the same limit of their own.
 The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs or that another window signed.
 Stopped records stay in the browser until the author resumes delivery. The page describes retry reasons only for waiting records.
 Discard asks first and removes an unfinished stopped record only when no later local own record depends on it.
@@ -265,12 +275,15 @@ After reload, the browser schedules retries from saved outcomes and send marks. 
 If an envelope read fails, or its bytes do not parse, match or verify, the next attempt checks the receipt and envelope again and does not send. Only positive evidence ends the pending verification. A failed send-mark write after such evidence saves the evidence, and a later attempt rereads the row. A verified missing body, or a receipt for an envelope that does not match, permits an identical retry.
 One automatic pass runs at a time and sends one request at a time. Explicit actions do not wait for it.
 The header marker, the saved publication page, the outbox, the handover status and the line beside the judgment arrows draw from one delivery summary. They get rows and changes from the delivery engine without outbox reads of their own. They show a result that still needs saving, an unconfirmed outcome (including an unknown one), or a stopped record without promising an automatic lookup. Each signing action gives its records their first turn before automatic delivery starts for them. This includes a handover, a recovery and a compromise notice. The saved publication page shows one progress status during the first delivery, until a member fails or its result still needs saving. During its own Try now, the status stays until the last turn. After a failure, an automatic attempt changes only the lines of the records. Each action reports on every record that it names. After the last turn it reads each unfinished record again, so a receipt that another tab saved is in the report. A missing member or a record without recipients supplies no proof of delivery.
-When the server history read fails at the network level, times out, or answers 502, 503 or 504, the app signs from the history saved in the browser, provided it already holds an own event for the key and computes a non-empty parent list from it. A large error body keeps the 502, 503 or 504 status for this rule. The explicit setting “Sign from history saved in this browser only” has the same conditions. A key with no own event in the browser does not sign then; the page says that publishing needs a connection the first time this key publishes in this browser.
+When the server history read fails at the network level, times out, or answers 502, 503 or 504, signing can use complete saved history if the read reported no head still missing here. A large error body keeps the 502, 503 or 504 status for this rule. The setting “Sign from history saved in this browser only” also requires complete saved history. A key made here can sign its first record offline. A key restored on a fresh browser waits for a complete home server read.
 Publish and Try now attempt eligible unfinished recipients even when the browser reports offline. Resume must first save every pending result for its record. While the browser reports offline, an attempt asks for the receipt first. A network failure of that lookup keeps the stored outcome and any deadline from the response headers, so Try now leaves a refused record refused. A lookup that gets an error answer other than 404 is retried and never counts as a refusal; for a record that was never sent, an error answer or an answer without a usable receipt lets the send go ahead. Before each send, the browser stores a send mark with a random attempt ID, and a record that was not a first send becomes unknown with an attempt due, so a page closed during the send leaves a receipt lookup. The same transaction decides whether the attempt may send: not when the record is accepted or another attempt stored an outcome or mark meanwhile. An outcome replaces a mark when the mark is its own attempt's, when a valid receipt shows acceptance, or when its attempt read that mark and nothing changed after the read; a later attempt's new mark replaces it under the same read rule. A denied attempt writes nothing. Two tabs can still race in two narrow windows until one tab sends each record (issue #142); no signed work is lost. If the outbox shows a refusal after the server accepted the record, Try now retrieves the receipt. After a duplicate send, the outbox already shows delivery. A timeout or dropped connection during the send makes the outcome unknown, and the next attempt asks for the receipt first. Resume clears the stop and schedules the next attempt with or without a reported connection. Resume makes a refused outcome unknown so that the record is retried. Resume itself leaves every other outcome as it is, such as a header stored without its body; the attempt that follows applies the rules above.
 Saved publication pages keep receiving delivery updates after a reload and stop listening when the author leaves the page.
 Updates keep focus on delivery controls, and a press that already started on one works once. If its record finished during the press, it does nothing. Updates announce only short status changes, and no step of an automatic attempt after a failure. Try now stays disabled through the group retry and final refresh. On the Not delivered page, Try now of a record is not available while this tab works for that record.
 If storage cannot be read, the saved page keeps known records and offers Retry reading. It reports missing records only after a successful read.
 Delivered records leave the list but keep their receipts in retained history. With no waiting or stopped records, the page shows a short empty state.
+
+Open tabs check browser storage for saved judgments, trust choices, private rules, delivery status and the selected key. They check again when they come back into view.
+Personal scores and order, new public rows and counts, and forms for the selected key update when the reader opens the page again.
 
 Signing needs localhost or HTTPS. A plain HTTP address on another host supports reading only.
 
@@ -283,7 +296,7 @@ A word answer lists the definitions and rafsi claims that a transfer or a compro
 Search results, recent changes and saved packages leave both kinds of records out and do not say so. A rafsi page and a pair link find only words and pairs with a claim that counts. A package marks the rafsi list of a word as complete with `rafsi_complete` also when a claim of the word is cut off or waits.
 The page of a claim, a vote or a notice explains a cutoff from its receipt. A receipt is for the selected view of the server. If the reader chose another view, that page shows only the reason codes.
 A definition can also wait because an earlier record of its own key is missing. The word answer does not list it if it does not wait for a cutoff decision, and only its record page gives the reason code. The word page and the editor then say only that the server lists no definition in this view.
-A word answer for a converted spelling lists the records of that word itself. It does not list the source definitions of its conversions.
+A word answer with a spelling lists stored records and references to converted definitions separately. The browser uses the references to read the signed bases.
 
 Before lifecycle signatures, peer history scans include accepted records that still wait for evaluation.
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
@@ -327,7 +340,7 @@ The Lojban quotation guard preserves nested quotes and quoted closing markers.
 Mathematical expressions stay literal when the [finite operator guards](format.md#placeholder-conversion-during-import) recognize them.
 List pages schedule detail reads from the last successful observation, including retries for unresolved definitions. Only detail responses supply public signed evidence.
 Detail supplies no numeric author evidence or place keyword numbers or languages. The writer uses the definition language for glosses and reports that inference.
-Changes without a new timestamp can escape a list scan. The capture command is outside this implementation.
+The capture command saves the public responses and pins the journal run for offline import. Changes without a new timestamp can escape a list scan. An operator can request a fresh detail by ID.
 The importer records unknown rights by default. Both commands accept `--lensisku-public-domain` for the exact Lensisku origin.
 The run manifest records the choice. The notice covers new definitions, notes, glosses, and etymology and does not prove historical consent.
 Reused definitions keep their signed rights. Both commands propose `simple-routes-shun-v1` with `work` set to `200000`.
@@ -528,7 +541,7 @@ Accepted CgV names and borrowings carry a warning about current BPFK morphology 
 The Form, Type, and full editor screens report selected-kind mismatches as the author types.
 A mismatch blocks client signing unless the author selects a matching type, Other, or an explicit experimental classification.
 Dictionary admission keeps word shape outside record validity.
-The morphology package recognizes single place-conversion spellings and names their candidate base forms, while no page, endpoint, or wizard step uses that helper yet.
+The morphology package recognizes single place-conversion spellings and names their candidate base forms, which the word and search pages use.
 
 ## AI assistance
 
@@ -698,7 +711,10 @@ Offline browser meaning search remains unfinished. An unconfigured host reports 
 
 ## Ranking and views
 
-The site view is the server's selected signed view, and the Trust page can use another retained signed view by its event ID.
+The server's selected view is the only view in its `served_views` list.
+Public reads return HTTP 422 with `view_not_offered` for other views, including requests for older snapshots. The server checks the view before evaluation. Signed records, bodies and accepted history remain readable.
+The Trust page checks the list before it saves a signed view choice.
+A refusal names the view and offers one action to return to the server's view. Mine and its private choices stay saved.
 A signed view names `simple-routes-bounds-v1`, `simple-routes-shun-v1`, or `simple-routes-shun-f64-v1` as its calculation profile.
 The float profile supports admission, row preparation, propagation, decisions, and owned session word results in Rust.
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.

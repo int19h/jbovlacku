@@ -43,6 +43,16 @@ export type Task =
 type JsonObject = Record<string, any>;
 export const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+export function reportedCost(usage: JsonObject | null): number | null {
+  const fee = usage?.cost;
+  const upstream = usage?.cost_details?.upstream_inference_cost;
+  if (typeof fee !== "number" || !Number.isFinite(fee) || fee < 0) return null;
+  const total =
+    usage?.is_byok === true && Number.isFinite(upstream) && upstream >= 0
+      ? fee + upstream
+      : fee;
+  return Number.isFinite(total) ? total : fee;
+}
 export class AssistanceError extends Error {
   embeddingUsage?: EmbeddingUsage;
   retryAfterMs?: number;
@@ -1352,12 +1362,7 @@ export class InferenceRunner {
         }
         usage = isObject(value.usage) ? value.usage : null;
         compactField(entry, "usage", publicResponse(usage, key));
-        cost =
-          typeof usage?.cost === "number" &&
-          Number.isFinite(usage.cost) &&
-          usage.cost >= 0
-            ? usage.cost
-            : null;
+        cost = reportedCost(usage);
         entry.cost_usd = cost;
       } finally {
         // Every sent answer is settled here, once, also when the code above fails.

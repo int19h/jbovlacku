@@ -67,13 +67,13 @@ export default defineConfig({
     {
       name: "firefox-ux-word",
       testMatch:
-        /(?:ux-polish-word|judgment-history-intent|word-reading)\.test\.ts/,
+        /(?:ux-polish-word|judgment-history-intent|conversion-judgments|word-reading)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
       name: "firefox-offline",
       testMatch:
-        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load)\.test\.ts/,
+        /(?:offline-publish|receipt-retry|lifecycle|reading-trust|history-load|history-others)\.test\.ts/,
       grepInvert:
         /(?:lifecycle\.test\.ts (?!one planned handover gives each failed record one turn)|reading-trust\.test\.ts (?!a complete negative acceptance scan))/,
       use: { browserName: "firefox" },
@@ -81,7 +81,7 @@ export default defineConfig({
     {
       name: "firefox-ux",
       testMatch:
-        /(?:ux-regressions|ux-fixes|ai-budget|retire-presses)\.test\.ts/,
+        /(?:ux-regressions|ux-fixes|ai-budget|retire-presses|status-message)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
@@ -136,7 +136,7 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-polish",
-      testMatch: /(?:ux-polish-search|search-row|search-choice)\.test\.ts/,
+      testMatch: /(?:ux-polish-search|search-row|search-choice|search-errors|show-more|served-views)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
@@ -158,7 +158,7 @@ export default defineConfig({
     {
       name: "firefox-ux-trust",
       testMatch:
-        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-versions)\.test\.ts/,
+        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-versions|names-and-text|double-press)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {
