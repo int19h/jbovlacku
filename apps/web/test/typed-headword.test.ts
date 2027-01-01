@@ -1,3 +1,5 @@
+import { wordId } from "../../../packages/core/src/index.ts";
+import { deliver, Signatory, startCore } from "./retire-rig.ts";
 import { typeRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
@@ -197,8 +199,50 @@ for (const [spelling, kind] of [
 test("existing typed word offers its definitions and the ordinary add-definition path", async ({
   page,
 }) => {
+  await startCore();
+  const word = { language: "jbo" as const, spelling: "cafne" };
+  const content = [
+    [
+      1, " does ",
+      { word: { language: "jbo", spelling: "na" }, label: "not" },
+      " eat ", 2, ". ", { code: "citka" },
+    ],
+    ["Another paragraph."],
+  ];
+  const places = [1, 2].map((index) => ({
+    index, glosses: [], description: [], type_hints: [], defaults: [],
+    constraints: [], derivation: [],
+  }));
+  const record = new Signatory().sign(
+    { kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native" },
+    {
+      word, language: "en", text: content,
+      frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places, tail: null, constraints: [] },
+      operands: [], glosses: [], notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [], classification: { kind: "gismu", selmaho: [] },
+      labels: [], sources: [],
+      license: { expression: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", attribution: "" },
+      legacy: null,
+    },
+  );
+  await deliver(page, record);
+  const expected = "① does not eat ②. citka Another paragraph.";
+  const recordLink = `a[href="/definition/${encodeURIComponent(record.envelope.id)}"]`;
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cafne");
+  const remote = page.getByRole("region", { name: "Typed word", exact: true });
+  await remote.getByRole("button", { name: "Check this word on the server" }).click();
+  await page.getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true }).click();
+  await expect(remote.locator(recordLink)).toHaveText(expected);
   await packageDownload(page);
   await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cafne");
+  await expect(
+    page.getByRole("region", { name: "Typed word", exact: true })
+      .locator(recordLink),
+  ).toHaveText(expected);
   await page
     .getByLabel("Meaning", { exact: true })
     .fill("Another synthetic sense.");

@@ -1,3 +1,4 @@
+import { plainDefinitionText } from "../../../../../packages/service/src/plain-definition.ts";
 import { conversionBases } from "../../../../../packages/morphology/src/index.ts";
 import { CIRCLED, circledPlace } from "../../model/place-glyphs.ts";
 import {
@@ -568,16 +569,7 @@ export async function meaningPage(
             return {
               event,
               text: record.body
-                ? record.body.text
-                    .flat()
-                    .map((node) =>
-                      typeof node === "string"
-                        ? node
-                        : typeof node === "number"
-                          ? `place ${node}`
-                          : "",
-                    )
-                    .join("")
+                ? plainDefinitionText(record.body.text).replace(/\n/g, " ")
                 : "Definition unavailable. Open its record.",
             };
           } catch {
