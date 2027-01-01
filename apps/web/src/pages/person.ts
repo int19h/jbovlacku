@@ -355,7 +355,7 @@ export async function personPage(
         editor.scrollIntoView();
     } catch (error) {
       if (!context.live()) return;
-      main.append(editorLoadError(error));
+      main.append(editorLoadError(error, false, context));
     }
   }
   const view = await loadSiteView(context.signal, { snapshot: response.snapshot }, response.view).catch(() => null);
@@ -453,7 +453,7 @@ export async function personPage(
           await reportDialog(app, context, identity, name, report);
         } catch (error) {
           if (context.live() && report.isConnected)
-            reportError.append(editorLoadError(error));
+            reportError.append(editorLoadError(error, false, context));
         } finally {
           openingReport = false;
           report.disabled = !app.session.storageAvailable;
@@ -791,7 +791,8 @@ async function profileEditor(
   });
   const profileText = () => JSON.stringify([name.input.value, links.input.value, bio.input.value]);
   const initialText = profileText();
-  context.hasUnsavedChanges = () => section.isConnected && profileText() !== initialText;
+  let wasSaved = false;
+  context.hasUnsavedChanges = () => section.isConnected && !approval.saved() && (wasSaved || profileText() !== initialText);
   showSignedAddress(links.input, (typed) =>
     typed
       .split("\n")
@@ -953,7 +954,7 @@ async function profileEditor(
           success: "The profile is signed and published.",
           saved:
             "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-          committed: () => forgetProfile(key),
+          committed: () => { wasSaved = true; forgetProfile(key); },
           after: () => {
             if (section.isConnected) onSigned();
           },

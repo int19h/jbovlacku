@@ -551,6 +551,13 @@ for (const kind of ["report", "claim", "profile"] as const)
     const k = approvals[kind];
     await k.write(page);
     const successor = await handOver(page);
+    if (kind === "claim" || kind === "profile") {
+      await page.getByRole("button", { name: "Open this page again" }).click();
+      await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+      await page.getByRole("button", { name: "Keep editing" }).click();
+      await k.kept(page);
+      await expect(page.getByRole("button", { name: "Open this page again" })).toBeVisible();
+    }
     const before = (await saved(page)).length;
     const sign = page.getByRole("button", { name: k.sign, exact: true });
     await sign.click();
@@ -861,6 +868,41 @@ test("another tab learns of a key without replacing the form", async ({ page, co
   await expect(page.getByText("Open this page again")).toBeVisible();
   await expect(input).toHaveValue("Still entering this");
   await expect(input).toBeFocused();
+  await page.getByRole("button", { name: "Open this page again" }).click();
+  await page.getByRole("button", { name: "Leave without saving", exact: true }).click();
+  await expect(input).not.toBeVisible();
+});
+
+test("the key notice opens an empty rafsi claim without a question", async ({ page }) => {
+  test.setTimeout(180_000);
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await openInApp(page, "/claim/tadni");
+  await handOver(page);
+  await page.getByRole("button", { name: "Open this page again" }).click();
+  await expect(page.getByRole("button", { name: "Open this page again" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toHaveCount(0);
+  await expect(page.getByLabel("Rafsi spelling")).toHaveValue("");
+});
+
+test("the key notice protects either part of a rafsi claim", async ({ page }) => {
+  test.setTimeout(180_000);
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await openInApp(page, "/claim/tadni");
+  const spelling = page.getByLabel("Rafsi spelling");
+  const rationale = page.getByRole("textbox", { name: "Rationale" });
+  await spelling.fill("tad");
+  await handOver(page);
+  const reopen = page.getByRole("button", { name: "Open this page again" });
+  await reopen.click();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(spelling).toHaveValue("tad");
+  await spelling.fill("");
+  await rationale.fill("A reason");
+  await reopen.click();
+  await page.getByRole("button", { name: "Leave without saving", exact: true }).click();
+  await expect(rationale).toHaveText("");
 });
 
 for (const hidden of [false, true])
@@ -1032,3 +1074,50 @@ test("a key change during decryption explains why the judgment stopped", async (
   await expect(status(page)).toContainText("in another tab");
   expect(await saved(page)).toHaveLength(before);
 });
+
+for (const kind of ["claim", "profile"] as const) for (const mode of ["busy", "saved", "edited"] as const) {
+  test(`the key notice explains signing and recognizes a saved ${kind}, mode = ${mode}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await createIdentity(page);
+    await establishOwnHistory(page);
+    const k = approvals[kind];
+    await k.write(page);
+    await handOver(page);
+    await expect(page.getByRole("button", { name: "Open this page again" })).toBeVisible();
+    await press(page, k.sign);
+    await expect(k.reason(page)).toContainText("in another tab");
+    await press(page, k.again);
+    const history = await holdHistory(page);
+    const delivery = await holdDelivery(page);
+    try {
+      await press(page, k.sign);
+      await unlockNow(page);
+      await history.asked;
+      const reopen = page.getByRole("button", { name: "Open this page again" });
+      if (mode === "busy") {
+        await reopen.click();
+        await expect(status(page)).toHaveText("Please wait until signing finishes.");
+      }
+      history.release();
+      await expect.poll(() => delivery.sent.length).toBeGreaterThan(0);
+      await press(page, k.again);
+      await expect(status(page)).toHaveText(ALREADY);
+      if (mode === "edited") {
+        if (kind === "claim") {
+          await page.getByLabel("Rafsi spelling").fill("");
+          await page.getByRole("textbox", { name: "Rationale" }).fill("");
+        } else await page.getByLabel("Name", { exact: true }).fill("");
+        await reopen.click();
+        await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+        await press(page, "Keep editing");
+      } else {
+        await reopen.click();
+        await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toHaveCount(0);
+        await expect(reopen).toHaveCount(0);
+      }
+    } finally {
+      history.release();
+      delivery.refuse();
+    }
+  });
+}

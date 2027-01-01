@@ -1,3 +1,4 @@
+import { allowRedraw } from "./readretry.ts";
 /**
  * Scores under the selected view mode. The site mode uses the server's word
  * response. The personal mode ranks the word locally from the server's public
@@ -265,7 +266,7 @@ export function offerRankingRetry(parent: HTMLElement, view: ViewScores, run: ()
 export const inactivePair = "This pair is inactive because all claims or all definitions are retired.";
 
 export const retryWordScores = (context: RenderContext, wordKey: () => string | undefined) => async () => {
-  if ((await context.allowRedraw?.()) === false || !context.live()) return;
+  if (!(await allowRedraw(context))) return;
   const key = wordKey();
   if (key) forgetWord(key);
   navigate(location.href, { replace: true });

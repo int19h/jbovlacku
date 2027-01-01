@@ -1,3 +1,4 @@
+import { allowRedraw } from "../components/readretry.ts";
 /**
  * Planned handover: a fresh successor key, its backup and backup test, the
  * old key's complete known history from every configured peer, a preview of
@@ -610,7 +611,7 @@ export async function handoverPage(
     if (lostSight()) {
       historyBox.append(
         p("Could not verify the transfer.", "notice"),
-        button("Try again", () => location.reload(), { class: "btn" }),
+        button("Try again", async () => { if (await allowRedraw(context)) location.reload(); }, { class: "btn" }),
       );
       limitToRecovery();
       return;
