@@ -1074,3 +1074,50 @@ test("a key change during decryption explains why the judgment stopped", async (
   await expect(status(page)).toContainText("in another tab");
   expect(await saved(page)).toHaveLength(before);
 });
+
+for (const kind of ["claim", "profile"] as const) for (const mode of ["busy", "saved", "edited"] as const) {
+  test(`the key notice explains signing and recognizes a saved ${kind}, mode = ${mode}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await createIdentity(page);
+    await establishOwnHistory(page);
+    const k = approvals[kind];
+    await k.write(page);
+    await handOver(page);
+    await expect(page.getByRole("button", { name: "Open this page again" })).toBeVisible();
+    await press(page, k.sign);
+    await expect(k.reason(page)).toContainText("in another tab");
+    await press(page, k.again);
+    const history = await holdHistory(page);
+    const delivery = await holdDelivery(page);
+    try {
+      await press(page, k.sign);
+      await unlockNow(page);
+      await history.asked;
+      const reopen = page.getByRole("button", { name: "Open this page again" });
+      if (mode === "busy") {
+        await reopen.click();
+        await expect(status(page)).toHaveText("Please wait until signing finishes.");
+      }
+      history.release();
+      await expect.poll(() => delivery.sent.length).toBeGreaterThan(0);
+      await press(page, k.again);
+      await expect(status(page)).toHaveText(ALREADY);
+      if (mode === "edited") {
+        if (kind === "claim") {
+          await page.getByLabel("Rafsi spelling").fill("");
+          await page.getByRole("textbox", { name: "Rationale" }).fill("");
+        } else await page.getByLabel("Name", { exact: true }).fill("");
+        await reopen.click();
+        await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+        await press(page, "Keep editing");
+      } else {
+        await reopen.click();
+        await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toHaveCount(0);
+        await expect(reopen).toHaveCount(0);
+      }
+    } finally {
+      history.release();
+      delivery.refuse();
+    }
+  });
+}

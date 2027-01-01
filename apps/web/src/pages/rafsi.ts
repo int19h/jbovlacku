@@ -615,7 +615,8 @@ export async function claimPage(
     rows: 3,
     hint: "Optional. Why this assignment.",
   });
-  context.hasUnsavedChanges = () => !!(rafsi.input.value || plainText(rationale.input.value));
+  let wasSaved = false;
+  context.hasUnsavedChanges = () => !approval.saved() && (wasSaved || !!(rafsi.input.value || plainText(rationale.input.value)));
   const competition = el("div", {
     "aria-live": "polite",
     style: "margin:8px 0",
@@ -781,6 +782,7 @@ export async function claimPage(
             saved:
               "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
             committed: () => {
+              wasSaved = true;
               if (typeof claim.action.word === "string")
                 forgetWord(claim.action.word);
             },

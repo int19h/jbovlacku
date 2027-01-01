@@ -45,7 +45,7 @@ function retryReading(context: RenderContext, label?: string): HTMLButtonElement
   const control = button(label ?? "Retry reading", async () => {
     control.disabled = true;
     try {
-      if ((await context.allowRedraw?.()) !== false && context.live()) {
+      if (await allowRedraw(context)) {
         const meaning = context.main.classList.contains("surface-search") ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {};
         redraw({ ...meaning, [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
       }
@@ -113,10 +113,15 @@ export async function restorePlace(context: RenderContext, update: PageUpdate, p
 const GAP = "Some parts may be missing.";
 const OLD = "The dictionary has changed since this page was loaded. Some parts of the page did not load.";
 
-export function guardRedraw(context: RenderContext, signing: () => boolean) {
+export async function allowRedraw(context: RenderContext): Promise<boolean> {
+  return (await context.allowRedraw?.()) !== false && context.live();
+}
+
+export function guardRedraw(context: RenderContext, signing: () => boolean, announce: (message: string) => void) {
   const { main } = context;
   context.allowRedraw = async () => {
-    if (signing() || document.querySelector("dialog[open]")) return false;
+    if (document.querySelector("dialog[open]")) return false;
+    if (signing()) { announce("Please wait until signing finishes."); return false; }
     if (!context.hasUnsavedChanges?.()) return true;
     return await confirmSheet(context, {
       title: "Leave without saving?",
@@ -124,7 +129,7 @@ export function guardRedraw(context: RenderContext, signing: () => boolean) {
       confirm: "Leave without saving",
       cancel: "Keep editing",
       fallbackFocus: main,
-    }) && !signing();
+    }) && (!signing() || (announce("Please wait until signing finishes."), false));
   };
 }
 
@@ -233,13 +238,14 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
     const line = show();
     if (line.textContent) line.textContent = OLD;
     const updatePage = context.updateOldPage = async () => {
-      if (updating || signing() || document.querySelector("dialog[open]")) return;
+      if (updating || document.querySelector("dialog[open]")) return;
+      if (signing()) { await allowRedraw(context); return; }
       updating = true;
       const moved = watchPlace(signal);
       try {
         const manifest = await getManifest({ signal });
         const preservePlace = !moved.signal.aborted;
-        if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
+        if (signal.aborted || !(await allowRedraw(context)) || signal.aborted) return;
         const rows = entries(main);
         const visible = (row: Element) => {
           const { top, bottom } = row.getBoundingClientRect();

@@ -1,3 +1,4 @@
+import { allowRedraw } from "../components/readretry.ts";
 /** Your key: the local identity, backup test, lock state, and key lifecycle entry points. */
 import { onePress } from "../lib/double-press.ts";
 import {
@@ -267,7 +268,7 @@ export async function identityPage(
   if (keyCheckError)
     lifecycle.append(
       p("Could not check this key.", "notice"),
-      button("Try again", async () => { if ((await context.allowRedraw?.()) !== false && context.live()) location.reload(); }, { class: "btn" }),
+      button("Try again", async () => { if (await allowRedraw(context)) location.reload(); }, { class: "btn" }),
     );
   if (disabled) lifecycle.append(p(disabled, "notice"));
   const seenTransfers = new Set<string>();

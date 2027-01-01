@@ -54,6 +54,7 @@ import {
   watchPlace,
   watchReads,
   guardRedraw,
+  allowRedraw,
 } from "./components/readretry.ts";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -139,7 +140,7 @@ function watchTabs({ store, session, delivery, own, shell }: App, currentPage: (
           : "Another tab selected a key after this page opened."),
         button("Open this page again", async () => {
           const context = getContext();
-          if (context && (await context.allowRedraw?.()) !== false && context.live()) navigate(location.href, { replace: true });
+          if (context && await allowRedraw(context)) navigate(location.href, { replace: true });
         }, { class: "btn" }));
       shell.notices.append(keyNotice);
     }
@@ -397,12 +398,12 @@ async function start() {
     };
     if (route.segments[0] === "identity") context.hasUnsavedChanges = () => [...main.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("form input, form textarea")].some((field) => field.value !== field.defaultValue);
     activeContext = context;
-    guardRedraw(context, () => signer.signing > 0);
+    guardRedraw(context, () => signer.signing > 0, app.announce);
     serverReadEvents.addEventListener("unoffered-view", (event) => {
       const view = (event as CustomEvent<string>).detail;
       if (!context.live() || route.segments[0] === "trust" || viewNotice) return;
       const back = button("Back to the server's view", async () => {
-        if ((await context.allowRedraw?.()) === false || !context.live()) return;
+        if (!(await allowRedraw(context))) return;
         try {
           if (session.preferences.view) await session.setPreferences({ view: null });
         } catch {

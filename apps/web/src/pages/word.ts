@@ -1,3 +1,4 @@
+import { allowRedraw } from "../components/readretry.ts";
 import { kindLabel } from "../model/types.ts";
 /**
  * The word page: headword, composition, rafsi line, language tabs, and one
@@ -216,7 +217,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       ? new Promise<void>((resolve) => released.push(resolve))
       : Promise.resolve();
   const rerender = async (dropRecords = false) => {
-    if ((await context.allowRedraw?.()) === false || !context.live()) return;
+    if (!(await allowRedraw(context))) return;
     if (dropRecords) clearRecordCache();
     const url = new URL(location.href);
     url.searchParams.set("fresh", "1");
