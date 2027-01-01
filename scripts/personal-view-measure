@@ -616,7 +616,7 @@ async function runProductUiTrial(options) {
           a.remove();
         });
         await page
-          .getByText("This is a local prototype. It is not a public service.")
+          .getByRole("heading", { name: "Source and notices", exact: true })
           .waitFor({ timeout: 15000 });
         await delay(300);
       };

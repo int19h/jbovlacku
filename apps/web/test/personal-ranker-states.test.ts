@@ -844,7 +844,7 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       // Navigate away to /about before cukta's ranking finishes.
       await navigateInApp(p, "/about");
       await expect(
-        p.getByText("This is a local prototype. It is not a public service."),
+        p.getByRole("heading", { name: "Source and notices", exact: true }),
       ).toBeVisible();
       await settle(p);
       const aboutHtmlBefore = await p.locator("main").innerHTML();
@@ -879,7 +879,7 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       // Navigate away and let /about finish its own /capabilities read before tracking.
       await navigateInApp(p, "/about");
       await expect(
-        p.getByText("This is a local prototype. It is not a public service."),
+        p.getByRole("heading", { name: "Source and notices", exact: true }),
       ).toBeVisible();
       await settle(p);
 

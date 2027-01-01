@@ -105,7 +105,6 @@ export async function aboutPage(
         target: "_blank",
       }),
     ),
-    p("This is a local prototype. It is not a public service.", "meta"),
   );
   if (location.hash === "#source") {
     sourceHeading.tabIndex = -1;

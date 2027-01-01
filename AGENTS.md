@@ -2,7 +2,7 @@
 
 Use the [development guide](docs/development.md) for workspace, tooling, tests, and review requirements.
 The [format specification](docs/format.md) and [frontend specification](docs/frontend.md) define target behavior.
-The [implemented scope](docs/implemented-scope.md) describes what the prototype does today. Do not claim that a target feature exists before its tests pass.
+The [implemented scope](docs/implemented-scope.md) describes what the software does today. Do not claim that a target feature exists before its tests pass.
 
 ## Scope and shared files
 
@@ -38,7 +38,7 @@ Do not interpret review approval as permission to merge, deploy, or release.
 Expressly authorized private GitHub issues and pull requests remain development work.
 The publication restriction covers live dictionary contributions and public deployment.
 
-Run prototype tests locally with disposable keys, synthetic account evidence, and mocked inference providers.
+Run tests locally with disposable keys, synthetic account evidence, and mocked inference providers.
 Do not change real Lensisku accounts or use production bindings during local tests.
 Keep the `AGPL-3.0-only` software license separate from dictionary content rights and third-party notices.
 Follow the [contribution rights](docs/format.md#remaining-body-fields) for new submissions and imported source content.

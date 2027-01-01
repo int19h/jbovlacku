@@ -1,4 +1,4 @@
-name: Prototype tests
+name: Jbovlacku tests
 
 on:
   push:
@@ -23,7 +23,7 @@ env:
   JVC_BROWSER_JOBS: chromium firefox webkit
 
 concurrency:
-  group: prototype-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

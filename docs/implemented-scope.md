@@ -1,6 +1,6 @@
 # Implemented scope
 
-This document records what the prototype implements today. The specifications, starting with the [format specification](format.md) and the [frontend specification](frontend.md), define the target product. A behavior belongs here only after its tests pass.
+This document records what the software implements today. The specifications, starting with the [format specification](format.md) and the [frontend specification](frontend.md), define the target product. A behavior belongs here only after its tests pass.
 
 Each section describes the implemented behavior of one area, with its known limits and unfinished parts. The last section lists further target features that have no implementation and are not named elsewhere in this document.
 
@@ -900,7 +900,7 @@ The development guide lists local tests. Their scope does not establish full spe
 
 ## Target features without an implementation
 
-The transfer editor, wizard meaning search, and Lensisku cross-posting remain target features.
+The transfer editor, meaning search in the authoring wizard, and cross-posting to Lensisku remain target features.
 
 The complete `jvc` command catalog in the format specification remains a target interface.
 The [development guide](development.md) describes the implemented native commands.

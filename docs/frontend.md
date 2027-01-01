@@ -1,7 +1,7 @@
 # Jbovlacku web frontend
 
 This specification defines target behavior for the web app and Node server.
-The [implemented scope](implemented-scope.md) describes what the prototype does today.
+The [implemented scope](implemented-scope.md) describes what the software does today.
 The [repository specification](format.md) defines signed events, structured content, identity continuity, and ranking.
 Its field names and authority rules take precedence over illustrative interface copy here.
 The [UI design](ui-design.md) defines the visual system and twelve screen layouts.
@@ -2001,7 +2001,7 @@ After the signatures are saved the page says “This browser switched from A to 
 A saved notice uses its id and the same delivery summary. The headline is “Notice {state}.” A learned notice with no saved row says “A theft notice exists for K. Ordinary actions with K are disabled.” The address of the notice page names one key. The list, the counts, and the approval use one preview.
 
 It retains the new encrypted key and the acceptance event for retry.
-If new evidence withdraws known continuity, show that change and the responsible event IDs. Recompute inherited judgments and trust.
+If new evidence withdraws known continuity, show that change and the responsible event IDs. In the site view, the home server recomputes inherited judgments and trust.
 The old key remains available for archive access or a compromise notice, but ordinary actions from it are disabled.
 No grace-period undo appears in the interface.
 
@@ -2653,7 +2653,7 @@ For import-derived virtuals, ordinary word responses include selected bases only
 Virtuals of unselected imports appear in none of `definitions`, `virtuals`, `virtual_statuses`, `layers`, `scores`, or `unavailable_scores`.
 An explicit descriptor lookup still reports an unselected base as unavailable under the base-state table.
 A word response has `virtuals` and `virtual_statuses` exactly when the request has `spelling`. They are empty for a word without conversions.
-In a search response, virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
+Search responses require virtual references and candidate fields. Rebuild saved data if those fields are absent.
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
@@ -3445,4 +3445,4 @@ Release scenarios must cover these additional cases:
 18. Read and revise definitions with omitted optional fields, including nested place and formation fields, without changing retained signed bodies.
 19. Keep explicit old records readable and preserve their IDs. Refuse invalid present values and missing required evidence.
 
-The [prototype plan](prototype-plan.md) defines implementation stages. The [handover cases](handover-cases.md) define required account-control outcomes.
+The [release checklist](release-checklist.md) lists the steps before a public release. The [handover cases](handover-cases.md) define required account-control outcomes.

@@ -163,7 +163,7 @@ The sixteen-actor probe needs 4.598 seconds natively and 8.119 seconds in WebAss
 A separate coprime-denominator test proves oracle containment and makes a 64-bit resource cap return an error.
 Larger varied-weight graphs and real community graphs remain unmeasured.
 
-Run these commands from the prototype worktree:
+Run these commands from the repository root:
 
 ```sh
 CARGO_TARGET_DIR=target/rank CARGO_BUILD_JOBS=2 cargo test -p jvc-rank --release --locked
