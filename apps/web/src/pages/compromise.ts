@@ -44,7 +44,7 @@ import {
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers, lifecycleProgress, saveAndDeliver } from "./handover.ts";
+import { configuredPeers, lifecycleProgress, pauseControls, saveAndDeliver } from "./handover.ts";
 import {
   describeTransport,
   labelIndex,
@@ -814,7 +814,7 @@ export async function compromisePage(
       recipients: JSON.stringify(configuredPeers(app).recipients),
     };
     if (sign) sign.textContent = "Checking the known history…";
-    let signing = false;
+    let resume: (() => void) | undefined;
     let navigated = false;
     let returnFocus = false;
     const showHistory = async (fresh: {
@@ -934,14 +934,8 @@ export async function compromisePage(
         }
         return;
       }
-      signing = true;
+      resume = pauseControls(main);
       if (sign) sign.textContent = "Signing…";
-      for (const node of main.querySelectorAll("input, button, select")) {
-        if (node === sign) continue;
-        if (node === document.activeElement && sign)
-          sign.focus({ preventScroll: true });
-        (node as HTMLInputElement).disabled = true;
-      }
       const recipients = JSON.parse(copy.recipients) as ReturnType<
         typeof configuredPeers
       >["recipients"];
@@ -962,7 +956,7 @@ export async function compromisePage(
       );
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!signing) {
+      if (!resume) {
         if (noticeApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -973,18 +967,17 @@ export async function compromisePage(
       noticeApproval.end(attempt);
       if (!context.live() || navigated || formClosed || !noticeApproval.idle())
         return;
-      if (signing || !sign?.isConnected) {
+      if (resume) {
+        resume();
+        acknowledge = approveEmpty = false;
+      }
+      if (resume || !sign?.isConnected) {
         renderActions();
-        focusIfBody(listBox, actionBox, keyField.input);
+        focusIfBody(actionBox, listBox, keyField.input);
       } else {
         sign.textContent = "Sign the notice";
         sign.disabled = !noticeApproval.holds(noticeFacts());
-        if (
-          returnFocus &&
-          !sign.disabled &&
-          document.activeElement === document.body
-        )
-          sign.focus({ preventScroll: true });
+        if (returnFocus && !sign.disabled) focusIfBody(sign);
       }
     }
   };

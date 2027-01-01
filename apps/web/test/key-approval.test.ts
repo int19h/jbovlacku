@@ -493,3 +493,68 @@ test("recovery ignores a withdrawn approval and a changed file", async ({
   );
   await expectWithdrawn(page, 60000, 4000);
 });
+
+for (const kind of ["handover", "recovery", "theft"] as const)
+  test(`a failed save allows a fresh approval for ${kind} on the same page`, async ({ page }) => {
+    let old: string;
+    let selected: string;
+    const pass = page.getByLabel("Successor backup passphrase");
+    if (kind === "handover") {
+      const data = await openHandover(page);
+      old = data.old.identity;
+      selected = data.successor;
+    } else if (kind === "recovery") {
+      const data = await transferFixture(page);
+      old = data.old.identity;
+      selected = data.successor.identity;
+      await page.goto("/identity/transfer");
+      await page.getByLabel("Successor backup file").setInputFiles({
+        name: "successor.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(data.successor)),
+      });
+      await pass.fill(PASSPHRASE);
+    } else {
+      old = selected = (await createIdentity(page)).identity;
+      await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+      await page.getByRole("link", { name: /^Report ed25519 / }).click();
+    }
+    const current = () => page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().get("keys", "selected")).identity;
+    });
+    const boxes = page.getByRole("checkbox");
+    const sign = page.getByRole("button", {
+      name: /^Sign (the handover|one recovery acceptance|the notice)$/,
+    });
+    await expect(boxes).toHaveCount(kind === "handover" ? 3 : 2);
+    for (const box of await boxes.all()) await box.check();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = put.apply(this, args);
+        if (this.name === "outbox") {
+          IDBObjectStore.prototype.put = put;
+          request.addEventListener("success", () => this.transaction.abort());
+        }
+        return request;
+      };
+    });
+    await sign.click();
+    await expect(status(page)).toHaveText("Could not save. Nothing was sent.");
+    expect(await current()).toBe(old);
+    if (kind === "recovery") {
+      await expect(pass).toHaveValue("");
+      await expect(pass).toBeFocused();
+      await pass.fill(PASSPHRASE);
+    } else await expect(boxes.first()).toBeFocused();
+    if (kind === "theft") await expect(page.getByLabel("Which key")).toBeEnabled();
+    await expect(sign).toBeDisabled();
+    for (const box of await boxes.all()) {
+      await expect(box).not.toBeChecked();
+      await box.check();
+    }
+    await sign.click();
+    await expect(status(page)).toContainText(kind === "theft" ? "saved a theft notice" : "This browser switched from");
+    expect(await current()).toBe(selected);
+  });
