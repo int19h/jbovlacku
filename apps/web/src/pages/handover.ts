@@ -53,8 +53,11 @@ export function pauseControls(box: HTMLElement) {
   const controls = box.querySelectorAll<
     HTMLInputElement | HTMLButtonElement | HTMLSelectElement
   >("input:enabled, button:enabled, select:enabled");
+  const links = box.querySelectorAll<HTMLAnchorElement>("a[href]:not([inert])");
+  for (const link of links) link.inert = true;
   for (const control of controls) control.disabled = true;
   return () => {
+    for (const link of links) link.inert = false;
     for (const control of controls) control.disabled = false;
   };
 }
@@ -1048,7 +1051,7 @@ export async function handoverPage(
     const successorBackup = successor.backup;
     sign.textContent = "Checking the known history…";
     let ran = false;
-    let signing = false;
+    let resume: (() => void) | undefined;
     let navigated = false;
     let returnFocus = false;
     const showChanged = (fresh: Gathered | null, message: string) => {
@@ -1118,10 +1121,8 @@ export async function handoverPage(
           }
           return;
         }
-        signing = true;
+        resume = pauseControls(main);
         sign.textContent = "Signing…";
-        pauseControls(approveBox);
-        approveBox.querySelector("a")!.inert = true;
         const recipients = JSON.parse(copy.recipients) as Record<
           string,
           SavedRecipient
@@ -1167,7 +1168,7 @@ export async function handoverPage(
       }
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!signing) {
+      if (!resume) {
         if (handoverApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -1182,7 +1183,8 @@ export async function handoverPage(
         !navigated &&
         handoverApproval.idle()
       ) {
-        if (signing) {
+        if (resume) {
+          resume();
           resetApprovals();
           renderApprove();
           focusIfBody(approveBox);

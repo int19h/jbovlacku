@@ -529,17 +529,26 @@ for (const kind of ["handover", "recovery", "theft"] as const)
     });
     await expect(boxes).toHaveCount(kind === "handover" ? 3 : 2);
     for (const box of await boxes.all()) await box.check();
-    await page.evaluate(() => {
+    // Intercept the first outbox write of each transaction.
+    const onWrite = (abort: boolean) => page.evaluate((abort) => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (...args) {
         const request = put.apply(this, args);
         if (this.name === "outbox") {
           IDBObjectStore.prototype.put = put;
-          request.addEventListener("success", () => this.transaction.abort());
+          request.addEventListener("success", () => {
+            if (abort) return this.transaction.abort();
+            document.body.dataset.saving = "yes";
+            const keepOpen = () => {
+              if (document.body.dataset.saving) this.get(request.result).onsuccess = keepOpen;
+            };
+            keepOpen();
+          });
         }
         return request;
       };
-    });
+    }, abort);
+    await onWrite(true);
     await sign.click();
     await expect(status(page)).toHaveText("Could not save. Nothing was sent.");
     expect(await current()).toBe(old);
@@ -554,7 +563,22 @@ for (const kind of ["handover", "recovery", "theft"] as const)
       await expect(box).not.toBeChecked();
       await box.check();
     }
+    const control = kind === "handover"
+      ? page.getByRole("button", { name: "Test the backup" })
+      : kind === "theft" ? page.getByRole("link", { name: "Cancel", exact: true }) : pass;
+    const target = await control.elementHandle();
+    await onWrite(false);
     await sign.click();
+    await expect(page.locator("body")).toHaveAttribute("data-saving", "yes");
+    try {
+      await target!.focus();
+      const reached = await target!.evaluate((node) => document.activeElement === node);
+      await page.keyboard.press("Enter");
+      expect(reached).toBe(false);
+      await expect(status(page)).not.toContainText("Nothing was signed.");
+    } finally {
+      await page.evaluate(() => { delete document.body.dataset.saving; });
+    }
     await expect(status(page)).toContainText(kind === "theft" ? "saved a theft notice" : "This browser switched from");
     expect(await current()).toBe(selected);
   });
