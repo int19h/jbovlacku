@@ -113,6 +113,21 @@ export async function restorePlace(context: RenderContext, update: PageUpdate, p
 const GAP = "Some parts may be missing.";
 const OLD = "The dictionary has changed since this page was loaded. Some parts of the page did not load.";
 
+export function guardRedraw(context: RenderContext, signing: () => boolean) {
+  const { main } = context;
+  context.allowRedraw = async () => {
+    if (signing() || document.querySelector("dialog[open]")) return false;
+    if (!context.hasUnsavedChanges?.()) return true;
+    return await confirmSheet(context, {
+      title: "Leave without saving?",
+      lines: ["This page will read again. Unsaved changes will be lost."],
+      confirm: "Leave without saving",
+      cancel: "Keep editing",
+      fallbackFocus: main,
+    }) && !signing();
+  };
+}
+
 /** Watch for startup answers while this opening can show a notice. */
 export function watchReads(context: RenderContext, notices: HTMLElement, signing: () => boolean, includeOld = true) {
   const { main } = context;
@@ -137,17 +152,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
     opened = performance.now();
   };
   let used = false;
-  context.allowRedraw = async () => {
-    if (signing() || document.querySelector("dialog[open]")) return false;
-    if (!context.hasUnsavedChanges?.()) return true;
-    return await confirmSheet(context, {
-      title: "Leave without saving?",
-      lines: ["This page will read again. Unsaved changes will be lost."],
-      confirm: "Leave without saving",
-      cancel: "Keep editing",
-      fallbackFocus: main,
-    }) && !signing();
-  };
+
   const show = () => {
     if (notice) return notice.querySelector("p")!;
     const signal = noticeSignal();

@@ -53,6 +53,7 @@ import {
   restorePlace,
   watchPlace,
   watchReads,
+  guardRedraw,
 } from "./components/readretry.ts";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -74,7 +75,7 @@ function lazyPage(load: () => Promise<Page>): Page {
     } catch (error) {
       if (!context.live()) return;
       context.title("This page did not load");
-      const notice = editorLoadError(error, true);
+      const notice = editorLoadError(error, true, context);
       context.main.append(notice);
       const heading = notice.querySelector("h1")!;
       heading.tabIndex = -1;
@@ -116,7 +117,7 @@ function unavailable(title: string, message: string): Page {
   };
 }
 /** Other tabs send hints. Only a read of the shared store can change this page. */
-function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number, coreReady: Promise<boolean>) {
+function watchTabs({ store, session, delivery, own, shell }: App, currentPage: () => number, coreReady: Promise<boolean>, getContext: () => RenderContext | undefined) {
   if (!session.storageAvailable) return () => {};
   let keyNotice: HTMLElement | undefined;
   let overlay = store.overlay().then((value) => JSON.stringify(value), () => null);
@@ -136,7 +137,10 @@ function watchTabs({ store, session, delivery, own, shell }: App, currentPage: (
         p(key
           ? "Another tab changed the key in the header without changing the forms already open here."
           : "Another tab selected a key after this page opened."),
-        button("Open this page again", () => navigate(location.href, { replace: true }), { class: "btn" }));
+        button("Open this page again", async () => {
+          const context = getContext();
+          if (context && (await context.allowRedraw?.()) !== false && context.live()) navigate(location.href, { replace: true });
+        }, { class: "btn" }));
       shell.notices.append(keyNotice);
     }
     const next = JSON.stringify(await store.overlay());
@@ -328,7 +332,8 @@ async function start() {
     trustPage,
   ]);
   let revision = 0;
-  const clearKeyNotice = watchTabs(app, () => revision, coreReady);
+  let activeContext: RenderContext | undefined;
+  const clearKeyNotice = watchTabs(app, () => revision, coreReady, () => activeContext);
   let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
@@ -390,10 +395,14 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
+    if (route.segments[0] === "identity") context.hasUnsavedChanges = () => [...main.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("form input, form textarea")].some((field) => field.value !== field.defaultValue);
+    activeContext = context;
+    guardRedraw(context, () => signer.signing > 0);
     serverReadEvents.addEventListener("unoffered-view", (event) => {
       const view = (event as CustomEvent<string>).detail;
       if (!context.live() || route.segments[0] === "trust" || viewNotice) return;
       const back = button("Back to the server's view", async () => {
+        if ((await context.allowRedraw?.()) === false || !context.live()) return;
         try {
           if (session.preferences.view) await session.setPreferences({ view: null });
         } catch {

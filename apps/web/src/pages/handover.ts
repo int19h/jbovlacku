@@ -168,7 +168,7 @@ export async function handoverPage(
     main.append(
       noticeAction(
         "Could not check this key.",
-        button("Try again", () => location.reload(), { class: "btn" }),
+        button("Try again", async () => { if ((await context.allowRedraw?.()) !== false && context.live()) location.reload(); }, { class: "btn" }),
       ),
     );
     return;
@@ -596,7 +596,7 @@ export async function handoverPage(
     if (lostSight()) {
       historyBox.append(
         p("Could not verify the transfer.", "notice"),
-        button("Try again", () => location.reload(), { class: "btn" }),
+        button("Try again", async () => { if ((await context.allowRedraw?.()) !== false && context.live()) location.reload(); }, { class: "btn" }),
       );
       limitToRecovery();
       return;

@@ -58,7 +58,7 @@ import {
 import { scoreSlot } from "../components/judgment.ts";
 import { pairTarget } from "../components/choice-description.ts";
 import { uncountedClaims } from "../components/cutoff.ts";
-import { renderRichText } from "../model/richtext.ts";
+import { plainText, renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
   comparePatternSpelling,
@@ -602,7 +602,7 @@ export async function claimPage(
     hint: "NFC spelling, at most 64 bytes. Syntax analysis is an attributed tool result, not an admission rule.",
   });
   const editor = await import("../components/rich-field.ts").catch((error) => {
-    if (context.live()) main.append(editorLoadError(error));
+    if (context.live()) main.append(editorLoadError(error, false, context));
     return null;
   });
   if (!editor) return;
@@ -615,6 +615,7 @@ export async function claimPage(
     rows: 3,
     hint: "Optional. Why this assignment.",
   });
+  context.hasUnsavedChanges = () => !!(rafsi.input.value || plainText(rationale.input.value));
   const competition = el("div", {
     "aria-live": "polite",
     style: "margin:8px 0",

@@ -355,7 +355,7 @@ export async function personPage(
         editor.scrollIntoView();
     } catch (error) {
       if (!context.live()) return;
-      main.append(editorLoadError(error));
+      main.append(editorLoadError(error, false, context));
     }
   }
   const view = await loadSiteView(context.signal, { snapshot: response.snapshot }, response.view).catch(() => null);
@@ -453,7 +453,7 @@ export async function personPage(
           await reportDialog(app, context, identity, name, report);
         } catch (error) {
           if (context.live() && report.isConnected)
-            reportError.append(editorLoadError(error));
+            reportError.append(editorLoadError(error, false, context));
         } finally {
           openingReport = false;
           report.disabled = !app.session.storageAvailable;
