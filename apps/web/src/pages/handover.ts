@@ -48,6 +48,20 @@ import type { Envelope } from "../model/types.ts";
 import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
 
+/** Restore only the controls that were available before signing. */
+export function pauseControls(box: HTMLElement) {
+  const controls = box.querySelectorAll<
+    HTMLInputElement | HTMLButtonElement | HTMLSelectElement
+  >("input:enabled, button:enabled, select:enabled");
+  const links = box.querySelectorAll<HTMLAnchorElement>("a[href]:not([inert])");
+  for (const link of links) link.inert = true;
+  for (const control of controls) control.disabled = true;
+  return () => {
+    for (const link of links) link.inert = false;
+    for (const control of controls) control.disabled = false;
+  };
+}
+
 /** The configured peers as saved addresses and request peers. */
 export function configuredPeers(app: App): {
   recipients: Record<string, SavedRecipient>;
@@ -791,7 +805,7 @@ export async function handoverPage(
         recipients: JSON.stringify(configuredPeers(app).recipients),
       };
       submit.textContent = "Checking the known history…";
-      let signing = false;
+      let resume: (() => void) | undefined;
       let navigated = false;
       let returnFocus = false;
       try {
@@ -849,15 +863,9 @@ export async function handoverPage(
           }
           return;
         }
-        signing = true;
+        resume = pauseControls(form);
         pass.input.value = "";
         submit.textContent = "Signing…";
-        for (const node of form.querySelectorAll("input, button")) {
-          if (node === submit) continue;
-          if (node === document.activeElement)
-            submit.focus({ preventScroll: true });
-          (node as HTMLInputElement).disabled = true;
-        }
         const recipients = JSON.parse(copy.recipients) as Record<
           string,
           SavedRecipient
@@ -891,7 +899,7 @@ export async function handoverPage(
         if (!context.live() || isAbort(error)) return;
         if (!recoveryApproval.owns(attempt)) return;
         app.announce(
-          signing
+          resume
             ? error instanceof LifecycleConflictError
               ? CONFLICT
               : SAVE_FAILED
@@ -900,13 +908,12 @@ export async function handoverPage(
       } finally {
         recoveryApproval.end(attempt);
         if (submit.isConnected && context.live() && !navigated && recoveryApproval.idle()) {
-          refresh();
-          if (
-            returnFocus &&
-            !submit.disabled &&
-            document.activeElement === document.body
-          )
-            submit.focus({ preventScroll: true });
+          if (resume) {
+            resume();
+            clearRecovery();
+            focusIfBody(pass.input);
+          } else refresh();
+          if (returnFocus && !submit.disabled) focusIfBody(submit);
         }
       }
     });
@@ -1044,7 +1051,7 @@ export async function handoverPage(
     const successorBackup = successor.backup;
     sign.textContent = "Checking the known history…";
     let ran = false;
-    let signing = false;
+    let resume: (() => void) | undefined;
     let navigated = false;
     let returnFocus = false;
     const showChanged = (fresh: Gathered | null, message: string) => {
@@ -1114,18 +1121,8 @@ export async function handoverPage(
           }
           return;
         }
-        signing = true;
+        resume = pauseControls(main);
         sign.textContent = "Signing…";
-        for (const node of approveBox.querySelectorAll("input, button")) {
-          if (node === sign) continue;
-          if (node === document.activeElement)
-            sign.focus({ preventScroll: true });
-          (node as HTMLInputElement).disabled = true;
-        }
-        for (const node of approveBox.querySelectorAll("a")) {
-          node.addEventListener("click", (event) => event.preventDefault());
-          node.tabIndex = -1;
-        }
         const recipients = JSON.parse(copy.recipients) as Record<
           string,
           SavedRecipient
@@ -1171,7 +1168,7 @@ export async function handoverPage(
       }
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!signing) {
+      if (!resume) {
         if (handoverApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -1186,15 +1183,17 @@ export async function handoverPage(
         !navigated &&
         handoverApproval.idle()
       ) {
-        sign.textContent = "Sign the handover";
-        const enabled = handoverApproval.holds(handoverFacts());
-        if (document.activeElement !== sign || enabled) sign.disabled = !enabled;
-        if (
-          returnFocus &&
-          !sign.disabled &&
-          document.activeElement === document.body
-        )
-          sign.focus({ preventScroll: true });
+        if (resume) {
+          resume();
+          resetApprovals();
+          renderApprove();
+          focusIfBody(approveBox);
+        } else {
+          sign.textContent = "Sign the handover";
+          const enabled = handoverApproval.holds(handoverFacts());
+          if (document.activeElement !== sign || enabled) sign.disabled = !enabled;
+          if (returnFocus && !sign.disabled) focusIfBody(sign);
+        }
       }
     }
   };
