@@ -12,10 +12,9 @@ import {
 import { waitFor } from "./fixtures/wait-for.ts";
 import {
   estimateInferenceCost,
-  INFERENCE_CORRECTION_BYTES,
+  inferenceAnswerAllowance,
+  INFERENCE_FEEDBACK_BYTES,
   INFERENCE_RESPONSE_BYTES,
-  INFERENCE_RESPONSE_BYTES_PER_TOKEN,
-  INFERENCE_RESPONSE_OVERHEAD_BYTES,
   INFERENCE_MAX_OUTPUT_TOKENS,
   INFERENCE_INITIAL_REQUEST_BYTES,
   INFERENCE_GENERATED_FRAME_BYTES,
@@ -126,7 +125,7 @@ function maximumCorrection() {
   return encoded;
 }
 
-test("a full response with reasoning and tool arguments stays inside the admission reservation without reported cost", async () => {
+test("oversized corrections stop before an unknown charge can exceed the reservation", async () => {
   let turn = 0;
   let settled = 0;
   let reservation = 0;
@@ -182,7 +181,10 @@ test("a full response with reasoning and tool arguments stays inside the admissi
     cookie: session.headers.get("set-cookie")!.split(";")[0],
     "x-csrf-token": ((await session.json()) as any).csrf,
   };
-  const accepted = (await route("/assist", headers, draft()))!;
+  const accepted = (await route("/assist", headers, {
+    ...draft(),
+    operation: "definition",
+  }))!;
   assert.equal(accepted.status, 202);
   const { job } = (await accepted.json()) as any;
   await waitFor(
@@ -190,11 +192,13 @@ test("a full response with reasoning and tool arguments stays inside the admissi
     "The reserved charge did not settle.",
   );
   const result = (await (await route(`/jobs/${job}`, headers))!.json()) as any;
-  assert.equal(result.state, "completed");
-  assert.equal(result.result.log.answers, 3);
-  assert.equal(result.result.log.cost_usd, null);
+  assert.equal(result.state, "failed");
+  assert.equal(result.error.code, "billing_request_too_large");
+  assert.equal(result.error.log.answers, 2);
+  assert.equal(result.error.log.cost_usd, null);
+  assert.equal(turn, 2);
   assert.equal(latest.entries[0].active, false);
-  // Three sent answers count their worst case, and the rest of the reservation is free.
+  // The sent answers count their worst case, and the rest of the reservation is free.
   assert.equal(latest.entries[0].reservedUsd, 0);
   assert.ok(settled > 0);
   assert.ok(
@@ -203,35 +207,7 @@ test("a full response with reasoning and tool arguments stays inside the admissi
   );
 });
 
-test("the estimator reserves the full correction allowance on each later attempt", async () => {
-  const provider = config();
-  const spec: TaskCase = { task: "type", input: "A traveler." };
-  let firstBytes = 0;
-  provider.fetch = (async (_url, init) => {
-    firstBytes = new TextEncoder().encode(String(init?.body)).byteLength;
-    return Response.json(completion({ word_type: "gismu", reason: "A root." }));
-  }) as typeof fetch;
-  await new InferenceRunner(
-    provider,
-    newLog("type", provider, "fixture"),
-    AbortSignal.timeout(2000),
-  ).run(spec);
-  assert.equal(
-    estimateInferenceCost(provider, spec),
-    [0, 1, 2].reduce(
-      (sum, prior) =>
-        sum +
-        inferenceTurnCost(
-          provider,
-          firstBytes + prior * INFERENCE_CORRECTION_BYTES,
-          taskMaxTokens(provider, spec.task),
-        ),
-      0,
-    ),
-  );
-});
-
-test("generated frames reserve full response descriptions in later task requests", async () => {
+test("generated frames reserve room for accepted descriptions in later requests", async () => {
   let turn = 0;
   const provider = config({
     maxTokens: 128,
@@ -249,7 +225,7 @@ test("generated frames reserve full response descriptions in later task requests
     }) as typeof fetch,
   });
   const request = { ...draft(), operation: "places-glosses" as const };
-  const description = "D".repeat(220000);
+  const description = '"汉ি'.repeat(50);
   const actual = structuredClone(request);
   actual.current.frame = frame(description);
   const estimatedGenerated = estimateAssistanceCost(request, [], provider);
@@ -265,6 +241,8 @@ test("generated frames reserve full response descriptions in later task requests
     AbortSignal.timeout(5000),
     newLog(request.operation, provider, "generated-frame-fixture"),
     () => {},
+    undefined,
+    estimatedGenerated,
   );
   assert.equal(
     (result.proposals[0].value as any).places[0].description[0][0],
@@ -324,62 +302,6 @@ test("network spending configuration uses fixed defaults and validates overrides
   }
 });
 
-test("each task uses its studied output cap for all answers and its reservation", async () => {
-  const caps: Record<TaskCase["task"], number> = {
-    glosses: 4096,
-    hints: 8192,
-    mappings: 6144,
-    sources: 8192,
-    type: 2048,
-    components: 2048,
-    "cmavo-class": 2048,
-    definition: 6144,
-    places: 2048,
-  };
-  for (const [task, cap] of Object.entries(caps)) {
-    const spec: TaskCase = {
-      task: task as TaskCase["task"],
-      input: "A traveler.",
-      language: "en",
-      check: () => ["Correct this answer."],
-    };
-    let turns = 0;
-    let firstBytes = 0;
-    const provider = config({
-      fetch: (async (_url, init) => {
-        const body = String(init?.body);
-        assert.equal(JSON.parse(body).max_tokens, cap, task);
-        if (!turns++) firstBytes = new TextEncoder().encode(body).byteLength;
-        return Response.json(completion({}));
-      }) as typeof fetch,
-    });
-    await assert.rejects(
-      new InferenceRunner(
-        provider,
-        newLog(task, provider, "caps"),
-        AbortSignal.timeout(2000),
-      ).run(spec),
-      { code: "invalid_answer" },
-    );
-    assert.equal(turns, 3, task);
-    const expected = [0, 1, 2].reduce(
-      (total, prior) =>
-        total +
-        (2 *
-          ((firstBytes + prior * INFERENCE_CORRECTION_BYTES) *
-            provider.inputPrice +
-            cap * provider.outputPrice)) /
-          1000000,
-      0,
-    );
-    assert.equal(estimateInferenceCost(provider, spec), expected, task);
-    assert.equal(
-      taskMaxTokens({ ...provider, maxTokens: 128 }, spec.task),
-      128,
-    );
-  }
-});
-
 test("explicit output limits accept the ceiling and reject values above it at startup", () => {
   const configured = (value: string) =>
     providerConfig(
@@ -422,7 +344,12 @@ test("every output limit respects the ceiling and its response planning envelope
           "places",
         ] as const) {
           const cap = taskMaxTokens(
-            { reasoningEffort, decisionReports, maxTokens },
+            {
+              model: "openai/gpt-6-luna",
+              reasoningEffort,
+              decisionReports,
+              maxTokens,
+            },
             task,
           );
           assert.ok(
@@ -432,11 +359,10 @@ test("every output limit respects the ceiling and its response planning envelope
           largest = Math.max(largest, cap);
         }
   assert.equal(largest, INFERENCE_MAX_OUTPUT_TOKENS);
-  assert.equal(INFERENCE_RESPONSE_BYTES_PER_TOKEN, 12);
-  assert.equal(INFERENCE_RESPONSE_OVERHEAD_BYTES, 4096);
-  const envelope =
-    largest * INFERENCE_RESPONSE_BYTES_PER_TOKEN +
-    INFERENCE_RESPONSE_OVERHEAD_BYTES;
+  const envelope = inferenceAnswerAllowance(
+    config({ maxTokens: largest }),
+    "type",
+  );
   assert.equal(envelope, 249856);
   assert.ok(envelope <= INFERENCE_RESPONSE_BYTES);
 });
@@ -454,10 +380,10 @@ test("effort caps, decision reports, and explicit overrides agree across request
     "places",
   ];
   const caps = {
-    low: [2304, 2816, 4608, 5120, 2048, 2048, 2048, 6144, 2048],
-    medium: [4096, 8192, 6144, 8192, 2048, 2048, 2048, 6144, 2048],
-    high: [4864, 10240, 12288, 17408, 4352, 4352, 4352, 13056, 4352],
-    xhigh: [11520, 10496, 14336, 24576, 6144, 6144, 6144, 18432, 6144],
+    low: [1024, 1024, 1024, 1536, 1024, 1024, 1024, 1024, 1024],
+    medium: [1024, 1536, 1792, 3328, 2304, 2304, 2304, 1024, 2048],
+    high: [1536, 2560, 3072, 5632, 3328, 3072, 3072, 2048, 2560],
+    xhigh: [1536, 2048, 5120, 8192, 6656, 5632, 3584, 2560, 5120],
   };
   for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh"])
     for (const reports of [false, true])
@@ -538,16 +464,9 @@ test("effort caps, decision reports, and explicit overrides agree across request
           assert.equal(turns, 3, label);
           for (let i = 0; i < 6; i += 2)
             assert.equal(charges[i + 1], charges[i], label);
-          const reservation = [0, 1, 2].reduce(
-            (sum, prior) =>
-              sum +
-              inferenceTurnCost(
-                provider,
-                firstBytes + prior * INFERENCE_CORRECTION_BYTES,
-                cap,
-              ),
-            0,
-          );
+          const correction = 12 * cap + 4096 + INFERENCE_FEEDBACK_BYTES;
+          const reservation =
+            3 * inferenceTurnCost(provider, firstBytes + correction, cap);
           assert.equal(
             estimateInferenceCost(provider, spec),
             reservation,
@@ -784,8 +703,8 @@ test("blank prices and blank provider names stop the enabled configuration, and 
         undefined,
       );
     }
-  assert.equal(configure({}).inputPrice, 0.1);
-  assert.equal(configure({}).outputPrice, 0.2);
+  assert.equal(configure({}).inputPrice, 0.125);
+  assert.equal(configure({}).outputPrice, 0.5);
   assert.equal(configure({ JVC_AI_INPUT_PRICE: "0" }).inputPrice, 0);
   assert.equal(configure({ JVC_AI_OUTPUT_PRICE: "0" }).outputPrice, 0);
   assert.equal(configure({ JVC_AI_INPUT_PRICE: "0.3" }).inputPrice, 0.3);

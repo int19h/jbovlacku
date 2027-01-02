@@ -276,10 +276,10 @@ test("an active reservation alone has no promised retry before its costs are kno
 test("a running settled charge gives no early promise and its terminal charge uses its actual window", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const gate = deferred();
-  const secondTurn = deferred();
   let calls = 0;
   const provider = config({
     timeoutMs: 5000,
+    inputPrice: 0.97,
     networkHourlyBudgetUsd: 1,
     fetch: (async () => {
       if (++calls === 1) {
@@ -287,14 +287,13 @@ test("a running settled charge gives no early promise and its terminal charge us
         value.choices[0].message.tool_calls[0].function.arguments = "{}";
         return Response.json(value);
       }
-      secondTurn.resolve();
       await gate.promise;
       return Response.json(completion(0.001));
     }) as typeof fetch,
   } as any);
   const app = fixture(provider);
   const first = await accepted(app, "first", false);
-  await secondTurn.promise;
+  await waitFor(() => calls === 2, "The second turn was not sent.");
   const response = (await app.route(
     "/assist",
     await app.session("second"),
@@ -547,26 +546,24 @@ test("pending answers that raise charges or lose cost reporting receive no early
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   for (const laterCost of [0.4, null]) {
     const gate = deferred();
-    const secondTurn = deferred();
     let calls = 0;
     const provider = config({
       timeoutMs: 5000,
-      hourlyBudgetUsd: 0.7,
-      networkHourlyBudgetUsd: 0.7,
+      hourlyBudgetUsd: 0.25,
+      networkHourlyBudgetUsd: 0.25,
       fetch: (async () => {
         if (++calls === 1) {
           const value = completion(0.1);
           value.choices[0].message.tool_calls[0].function.arguments = "{}";
           return Response.json(value);
         }
-        secondTurn.resolve();
         await gate.promise;
         return Response.json(completion(laterCost));
       }) as typeof fetch,
     });
     const app = fixture(provider);
     const first = await accepted(app, "first", false);
-    await secondTurn.promise;
+    await waitFor(() => calls === 2, "The second turn was not sent.");
     const headers = await app.session("second");
     const response = (await app.route("/assist", headers, draft(), "second"))!;
     t.mock.timers.tick(2000);
@@ -613,7 +610,8 @@ test("restart keeps an interrupted reservation until the stored deadline plus it
   );
   const first = await accepted(original, "192.0.2.1", false);
   const interrupted = structuredClone(saved);
-  const restarted = fixture(config({ hourlyBudgetUsd: 0.7 }), {
+  const hourlyBudgetUsd = 1.5 * estimateAssistanceCost(draft(), [], config());
+  const restarted = fixture(config({ hourlyBudgetUsd }), {
     budgetStore: {
       load: async () => interrupted,
       save: async (value) => {

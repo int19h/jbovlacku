@@ -45,8 +45,13 @@ const inferenceProvider = createHttpServer(async (request, response) => {
       );
       return;
     }
-    assert.deepEqual(body.provider.only, ["meta"]);
-    assert.equal(body.reasoning.effort, "medium");
+    assert.equal(body.model, "openai/gpt-6-luna");
+    assert.deepEqual(body.provider.only, ["openai"]);
+    assert.equal(body.reasoning.effort, "xhigh");
+    assert.deepEqual(body.provider.max_price, {
+      prompt: 0.125,
+      completion: 0.5,
+    });
     assert.deepEqual(body.usage, { include: true });
     const answer =
       body.messages.length === 2
@@ -150,10 +155,12 @@ async function start(
       JVC_AI_ENABLED: aiEnabled ? "enabled" : "disabled",
       JVC_AI_BASE_URL: inferenceUrl,
       JVC_AI_KEY_FILE: inferenceKeyPath,
-      JVC_AI_MODEL: "meta/muse-spark-1.3-contributor",
-      JVC_AI_PROVIDER_ROUTE: "meta",
+      JVC_AI_OUTPUT_PRICE: undefined,
+      JVC_AI_INPUT_PRICE: undefined,
+      JVC_AI_REASONING_EFFORT: undefined,
+      JVC_AI_PROVIDER_ROUTE: undefined,
+      JVC_AI_MODEL: undefined,
       JVC_AI_PROVIDER_NAME: "Local test provider",
-      JVC_AI_REASONING_EFFORT: "medium",
       JVC_AI_EMBEDDING_MODEL: invalidEmbedding ? "" : "qwen/qwen3-embedding-8b",
       JVC_AI_EMBEDDING_PROVIDER_ROUTE: invalidEmbedding ? "" : "nebius",
       JVC_AI_EMBEDDING_INPUT_PRICE: invalidEmbedding ? "" : "0.01",

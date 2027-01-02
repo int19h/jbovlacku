@@ -23,6 +23,7 @@ import {
   promptVersion,
   sourceLanguages,
   estimateInferenceCost,
+  inferenceAnswerAllowance,
   normalizeClientNetwork,
   INFERENCE_GENERATED_FRAME_BYTES,
   abortable,
@@ -819,7 +820,7 @@ export function estimateAssistanceCost(
       : placeKeys(request.current.frame);
     // A generated frame can use the full output allowance. Its descriptions
     // pass through two JSON string layers in the following task requests.
-    const extra = generated ? INFERENCE_GENERATED_FRAME_BYTES : 0;
+    const extra = generated ? inferenceAnswerAllowance(config, "places") : 0;
     const common = { input, word: request.current.spelling || undefined };
     cases.push({
       spec: { ...common, task: "glosses", keys: ["word", ...keys] },
@@ -1109,6 +1110,7 @@ export async function runAssistance(
     related: [],
     entries: new Map(),
   },
+  reservedUsd?: number,
 ): Promise<AssistResult> {
   checkComponentContext(request, context);
   if (
@@ -1120,7 +1122,13 @@ export async function runAssistance(
       "billing_limit",
       "The complete inference job exceeds the configured budget.",
     );
-  const runner = new InferenceRunner(config, log, signal, progress);
+  const runner = new InferenceRunner(
+    config,
+    log,
+    signal,
+    progress,
+    reservedUsd,
+  );
   const input = caseText(request, context);
   const proposals: AssistResult["proposals"] = [];
   const explanations: string[] = [];
@@ -3171,6 +3179,7 @@ export class AssistanceService {
                 this.settleCost(id, reported, estimated),
             },
             context,
+            estimate,
           );
           this.taskWork.add(work);
           void work.finally(() => this.taskWork.delete(work));
@@ -3253,6 +3262,7 @@ export class AssistanceService {
     request: AssistRequest,
     config: ProviderConfig,
     context: ContextDefinition[],
+    reservedUsd: number,
   ) {
     const started = this.now();
     let log: InferenceLog | undefined;
@@ -3283,6 +3293,7 @@ export class AssistanceService {
           job.progress = { task, attempt, max_attempts: 3 };
         },
         dictionary,
+        reservedUsd,
       );
       signal.throwIfAborted();
       job.state = "completed";

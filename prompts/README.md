@@ -156,6 +156,4 @@ Signed sources can keep `word_ipa` independently.
 - The AI never suggests the retired tags `entity`, `mass`, or `tuple`.
 - In `sources`, the pronunciation lets speakers of the language check the word later. The stress mark in `word_ipa` is informational. Only `sounds` is scored.
 
-## Tested configuration
-
-The prompts were tuned with Muse Spark 1.3 through OpenRouter. Medium reasoning gave the best balance of quality and cost.
+See the [AI configuration](../docs/development.md#optional-ai-assistance) for the default model and its output limits.

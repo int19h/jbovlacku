@@ -425,9 +425,9 @@ test("retry sends exact problems, keeps full exchange, and removes encrypted rea
   assert.equal(log.answers, 2);
   assert.equal(log.corrections, 1);
   assert.equal(log.cost_usd, 0.002);
-  assert.deepEqual(requests[0].provider.only, ["meta"]);
+  assert.deepEqual(requests[0].provider.only, ["openai"]);
   assert.equal(requests[0].provider.allow_fallbacks, false);
-  assert.equal(requests[0].reasoning.effort, "medium");
+  assert.equal(requests[0].reasoning.effort, "xhigh");
   assert.equal(requests[0].tool_choice, "auto");
   assert.deepEqual(requests[0].usage, { include: true });
   assert.deepEqual(requests[1].usage, { include: true });

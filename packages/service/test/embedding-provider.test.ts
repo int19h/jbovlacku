@@ -82,7 +82,7 @@ test("embedding configuration pins the model and route with a separate input pri
     inputPrice: 0.01,
     inputPrices: { "siliconflow/fp8": 0.04 },
   });
-  assert.equal(defaults.inputPrice, 0.1);
+  assert.equal(defaults.inputPrice, 0.125);
   assert.equal(
     prepareEmbedding([bytes("a"), bytes("b")], defaults).estimatedUsd,
     0.00064,

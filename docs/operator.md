@@ -454,8 +454,8 @@ Without a trusted proxy setting, the server uses the address of the connection.
 If a proxy makes those connections, all visitors through it share one network allowance.
 
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
-The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
-When a network already runs an AI task, its second task starts only if the hourly server limit then still has room for ordinary help with places for another network (about 1.81 USD at the default prices).
+When a network already runs an AI task, its second task must leave room in the hour for ordinary help with places from another network.
+The service reserves about 0.24 USD for that help at the default prices.
 The server refuses the second task if it would leave too little room. Try again when the first task ends, or sooner if other work has finished. The page suggests a retry time. Other limits can still apply.
 A low hourly limit can restrict each network to one AI task at a time, even if help with places is disabled.
 One very large request can still make others wait when much of the hour is already used.
@@ -468,18 +468,24 @@ Keep the default of four on a public server. With one or two places, one author 
 Set a separate spending limit for the API key in the provider console, under its API key or billing limit page.
 The server calculates costs from its configured prices, and the provider limit still stops spending if those prices do not match.
 
-Model and embedding prices are configuration variables (`JVC_AI_INPUT_PRICE`, `JVC_AI_OUTPUT_PRICE`, and `JVC_AI_EMBEDDING_INPUT_PRICE`).
-If you change the model or route, update its prices before you enable AI assistance.
-At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 7 USD hourly server limit.
-If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
-From about 2.3 times the default prices, the largest request also passes the 10 USD limit for 24 hours, so raise `JVC_AI_DAILY_BUDGET_USD` too.
-When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.
+The default model is `openai/gpt-6-luna` on `openai` with `xhigh` reasoning.
+The input price is 0.125 USD per million tokens. The output price is 0.5 USD per million tokens.
+To change models, set `JVC_AI_MODEL`, `JVC_AI_PROVIDER_ROUTE`, and `JVC_AI_REASONING_EFFORT`.
+Set `JVC_AI_INPUT_PRICE` and `JVC_AI_OUTPUT_PRICE` for the route. Use the highest input rate, including cache writes.
+For example, use `openai/gpt-6.1-terra`, `openai`, `medium`, 1.25, and 5.
+
+The reservation covers three turns per task. Each turn counts the request bytes, 1,024 formatting tokens, and the output limit.
+It also counts one correction per turn on average and includes any new frame in later turns. See the [reservation formula](development.md#optional-ai-assistance).
+The largest startup probe reserves about 1.41 USD at the default model and prices.
+With the example settings above, ordinary help with places still starts under the default limits. Large requests can exceed the 7 USD hourly limit.
+When the byte-limit probe exceeds the smallest server limit, startup logs `ai_limit_small`.
 
 Each call tells the provider to refuse a price above the configured one.
 If the configured prices are too low, the provider refuses every AI request, so check them first when all requests fail.
 An empty model price, provider name, route, or model name stops startup while AI assistance is enabled.
 
-A running request holds its full worst case. When it ends, only the answers that the server sent still count.
+A running job holds its reservation. Before each call, the server makes sure that the remaining reservation covers that call.
+When the job ends, only the calls that the server sent still count.
 An answer counts its reported cost, or its own worst case if the cost stays unknown.
 The server adds the upstream charge only when the answer says that it used your own upstream key and gives that charge.
 If the answer omits that charge, the ledger can count only the fee from the provider that routes the call.
