@@ -887,7 +887,7 @@ Use mocked providers before real inference tests.
 AI assistance is off by default. The Node service runs assistance jobs.
 Each action needs an explicit browser request. The provider key stays on the server.
 The provider uses the configured base URL plus `/chat/completions`. Clients cannot supply a provider URL or model.
-The tested configuration uses `meta/muse-spark-1.3-contributor`, the `meta` route only, and `medium` reasoning.
+The default is `openai/gpt-6-luna` on the `openai` route with `xhigh` reasoning.
 The service forbids provider redirects and fallback routes. It sends one `submit_answer` tool and checks every answer locally.
 Every request uses `tool_choice: "auto"`. The tested provider supports only that choice.
 The answer still requires one valid `submit_answer` call. A missing call counts as a failed answer and receives correction instructions.
@@ -901,16 +901,16 @@ The Node server accepts these variables:
 | `JVC_AI_BASE_URL`                  | Provider base URL. The default is `https://openrouter.ai/api/v1`. Use HTTPS, or HTTP on loopback for a local provider.                                               |
 | `JVC_AI_KEY_FILE`                  | Path to the server-held provider key. Node reads the file for each model turn.                                                                                       |
 | `JVC_AI_PROVIDER_NAME`             | Public provider name. The default is `OpenRouter`. Capability metadata uses this name and the route, without the private endpoint URL.                               |
-| `JVC_AI_MODEL`                     | Model name. The default is `meta/muse-spark-1.3-contributor`.                                                                                                        |
-| `JVC_AI_PROVIDER_ROUTE`            | Single permitted route. The default is `meta`.                                                                                                                       |
-| `JVC_AI_REASONING_EFFORT`          | Reasoning level. The default is `medium`.                                                                                                                            |
+| `JVC_AI_MODEL`                     | Model name. The default is `openai/gpt-6-luna`.                                                                                                        |
+| `JVC_AI_PROVIDER_ROUTE`            | Single permitted route. The default is `openai`.                                                                                                                       |
+| `JVC_AI_REASONING_EFFORT`          | Reasoning level. The default is `xhigh`.                                                                                                                            |
 | `JVC_AI_OPERATIONS`                | Comma-separated permitted operations. The default contains all six operations below. An empty value disables every operation.                                        |
 | `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                    |
-| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.            |
+| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces the automatic limit. The permitted range is 128 through 20,480.            |
 | `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time. |
 | `JVC_AI_CONCURRENCY`               | Maximum AI tasks that run at the same time. Embedding requests have the same number of places of their own. The default is four. Node permits one through four.      |
-| `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.10.                                                                                                    |
-| `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.20.                                                                                                   |
+| `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.125.                                                                                                    |
+| `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.5.                                                                                                   |
 | `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                           |
 | `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.        |
 | `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.        |
@@ -951,102 +951,55 @@ Restrict the Node listener to that proxy. Requests from untrusted peers or witho
 The address used for a quota is the IPv4 address or the IPv6 /64 prefix. IPv4-mapped IPv6 addresses use the IPv4 bucket.
 Spending and retained-job limits also count each IPv6 /48. Prefix changes within one /48 do not create more spending shares or retained slots.
 
-The operator sets input and output prices separately in USD per million tokens.
-The defaults come from [OpenRouter's Muse Spark 1.3 Contributor page](https://openrouter.ai/meta/muse-spark-1.3-contributor), read on October 22, 2026.
-That page lists 0.10 USD for input and 0.20 USD for output on the Meta route.
-If the model or route changes, update both prices before enabling assistance.
-Each call tells the provider to refuse a price above these configured prices, because the spending count is right only up to them.
-If the real price is higher than the configured price, the provider refuses every request until you update the price.
-An empty model price, provider name, route, or model name stops startup while AI assistance is enabled. An explicit price of zero is accepted.
-`JVC_AI_MAX_PRICE` lowers that ceiling further when it is below a configured price. It does not set the reservation prices.
-An optional `JVC_AI_MAX_COST_USD` sets an additional admission ceiling for one complete job. It has no default.
+The input and output prices are in USD per million tokens. The input price must cover the highest rate, including cache writes.
+To change models, set `JVC_AI_MODEL`, `JVC_AI_PROVIDER_ROUTE`, and `JVC_AI_REASONING_EFFORT`.
+Set both `JVC_AI_INPUT_PRICE` and `JVC_AI_OUTPUT_PRICE` for that route.
+For example, `openai/gpt-6.1-terra` on `openai` at `medium` uses 1.25 for input and 5 for output.
 
-A reservation is a cost estimate held before job admission.
-The service constructs each possible task's actual initial provider request, including its prompt and tool schema.
-Let `B` be that request's UTF-8 byte count. Each byte counts as one input token.
-Let `M` be the task output cap, `Pi` the input price, and `Po` the output price.
-The response cap is `R = 262,144` bytes. The feedback allowance is `F = 32 × 512 × 6 + 4,096 = 102,400` bytes.
-The correction bound is `C = 2R + F = 626,688` bytes. It includes echoed reasoning, tool arguments, and escaped feedback.
-For tasks after a generated frame, add `G = 2R + 4,096 = 528,384` bytes. Other tasks use `G = 0`.
-Each task reserves three possible answers with a safety margin of two:
+Each call asks the provider to refuse prices above those in the configuration. `JVC_AI_MAX_PRICE` can lower this price ceiling.
+An empty model price, provider name, route, or model name stops startup while AI assistance is enabled. An explicit price of zero is accepted.
+`JVC_AI_MAX_COST_USD` can set a separate admission ceiling for one job. It has no default.
+
+A reservation holds part of the spending allowance before a job starts.
+The service counts the UTF-8 bytes of the initial request, including its prompt and tool schema.
+A byte-based tokenizer can use one token per byte. The estimate adds 1,024 tokens for the provider's message and tool formatting.
+
+For each task, let `B` be the initial request bytes, `M` the output limit, and `Pi` and `Po` the input and output prices.
+Let `C` be `4 × M + 4,096` bytes for the echoed answer and `102,400` bytes for the correction message and its feedback.
+The feedback can contain 32 problems of 512 UTF-16 units each. JSON can use six bytes per unit.
+For tasks that follow a generated frame, let `G` be `4 × places_output_limit + 4,096` bytes. Otherwise, `G` is zero.
+The estimate allows for escaped strings, message fields, and generated frame fields. The server removes encrypted reasoning before any echo.
 
 ```text
-reservation(task) = 2 × sum(a = 0..2) [ (B + G + aC) × Pi + M × Po ] / 1,000,000
+reservation(task) = 3 × ((B + G + C + 1,024) × Pi + M × Po) / 1,000,000
 reservation(job) = sum(reservation(task))
 ```
 
-Without `JVC_AI_MAX_TOKENS`, the service selects the automatic limits below. Completion counts include the provider's reported reasoning tokens.
-The automatic limits come from the tested model, `meta/muse-spark-1.3-contributor`.
-A different `JVC_AI_MODEL` needs new evidence or an explicit `JVC_AI_MAX_TOKENS` within the permitted range.
-The medium limits retain the measured margin for medium effort with decision reports disabled.
-For each studied task, another effort uses `ceil(observed_effort × medium_limit / observed_medium / 256) × 256`.
-This preserves that task's margin before the global ceiling and rounds upward to 256 tokens.
+A task sends up to three requests. It includes zero, one, and two earlier answers, respectively, for an average of one correction per request.
+Before each call, the service prices the actual request bytes, the formatting allowance, and the full output limit.
+If this amount exceeds the job's remaining reservation, the service stops before it sends that call.
+This check covers larger echoes or frames.
 
-| Task       | Observed low | Observed medium | Observed high | Observed xhigh |
-| ---------- | -----------: | --------------: | ------------: | -------------: |
-| `glosses`  |        1,697 |           3,044 |         3,583 |          8,387 |
-| `hints`    |        2,189 |           6,603 |         8,223 |          8,365 |
-| `mappings` |        2,663 |           3,657 |         7,244 |          8,420 |
-| `sources`  |        3,488 |           5,687 |        11,973 |         17,053 |
+Output limits include reasoning tokens. Every model uses the same limits for each task and effort.
+Each limit is at least twice the measured maximum for that effort, up to the 20,480-token ceiling.
+The places-chain records group several tasks, so their maximum also sets a floor for the follow-up tasks.
 
-The low, medium, and high observations come from `spark-v19-panel/ledger.jsonl`, under conditions `c08`, `c10`, and `c09` respectively.
-Its SHA-256 is `9cec7aa76febcd5dcb0e0271c625613c2057e49de136c4ed90bd38377b4a1323`.
-Each condition includes 17 successful rows per core task and 132 successful source rows. Probe rows are excluded.
-The xhigh observations come from `new-cases-v7/ledger.jsonl`, condition `c11`, with earlier prompts.
-Its SHA-256 is `fe6ec750a544e9ac4d42ddae4595b497f577a112f17c8e7ccc60f67153ae52f8`.
-It includes nine successful transport responses per core task across eight cases, plus 72 source responses.
+| Task | Low | Medium | High | Xhigh |
+| --- | ---: | ---: | ---: | ---: |
+| `glosses` | 1,536 | 2,816 | 3,840 | 7,680 |
+| `hints` | 1,536 | 2,816 | 3,840 | 7,680 |
+| `mappings` | 1,536 | 2,816 | 4,608 | 7,936 |
+| `sources` | 1,536 | 5,120 | 8,704 | 18,944 |
+| `type` | 1,024 | 3,072 | 5,120 | 10,496 |
+| `components` | 1,536 | 3,328 | 4,608 | 9,216 |
+| `cmavo-class` | 1,024 | 3,584 | 4,608 | 6,912 |
+| `definition` | 1,024 | 1,536 | 3,072 | 4,864 |
+| `places` | 1,536 | 2,816 | 3,840 | 7,680 |
 
-The xhigh hints maximum of 8,365 ended at the output limit without a complete answer. It is a lower bound on required output.
-Completed xhigh hints reached 8,075 tokens. The automatic limit uses the larger observation with the medium margin.
-These archived evidence artifacts remain outside the application repository. The hashes identify the exact evidence used for these limits.
-
-The five editor tasks have one accepted medium observation each, with decision reports disabled.
-Their maxima are 1,552 for type, 1,376 for components, 1,174 for cmavo class, 3,996 for definition, and 1,017 for places.
-The source is `ai-smoke-r2-AstIZS/summary.json`, SHA-256 `5343faf31b442f0bfcb1023023cd7708e245dd76f0b168f93f2c6e18bb9a91ae`.
-Their medium limits exceed those observations by at least 24 percent. Other efforts lack direct editor measurements.
-Low editor effort keeps the medium limits. Higher editor effort scales them by the largest studied effort-to-medium ratio, rounded upward to 256 tokens.
-Those ratios are `11973 / 5687` for high and `17053 / 5687` for xhigh.
-
-| Task          | Low limit | Medium limit | High limit | Xhigh limit |
-| ------------- | --------: | -----------: | ---------: | ----------: |
-| `glosses`     |     2,304 |        4,096 |      4,864 |      11,520 |
-| `hints`       |     2,816 |        8,192 |     10,240 |      10,496 |
-| `mappings`    |     4,608 |        6,144 |     12,288 |      14,336 |
-| `sources`     |     5,120 |        8,192 |     17,408 |      20,480 |
-| `type`        |     2,048 |        2,048 |      4,352 |       6,144 |
-| `components`  |     2,048 |        2,048 |      4,352 |       6,144 |
-| `cmavo-class` |     2,048 |        2,048 |      4,352 |       6,144 |
-| `definition`  |     6,144 |        6,144 |     13,056 |      18,432 |
-| `places`      |     2,048 |        2,048 |      4,352 |       6,144 |
-
-Efforts `none` and `minimal` use the low limits without direct measurements. The provider still receives the requested effort unchanged.
-Decision reports double each automatic limit, with a ceiling of 20,480. The factor of two is an unmeasured allowance for written reports.
-An explicit `JVC_AI_MAX_TOKENS` replaces this entire calculation, including the report factor. It applies unchanged to every task and effort.
-Node defaults omit this override. These observations and extrapolations do not guarantee completion for every future request.
-
-Every automatic and explicit output limit stays at or below 20,480 tokens, including limits with decision reports disabled.
-Startup refuses an explicit value above 20,480 and names the permitted range. Direct configuration also cannot send a larger limit.
-This ceiling protects the 262,144-byte response allowance. The allowance counts raw provider data, including encrypted reasoning, before private-log filtering.
-
-Archived responses show encrypted reasoning entries that grow in steps. These four common large steps appear in the studied response files:
-
-| Encrypted entry bytes | Responses | Reasoning tokens | Largest compact response bytes |
-| --------------------: | --------: | ---------------: | -----------------------------: |
-|                22,144 |       190 |   1,509 to 3,421 |                         25,100 |
-|                43,989 |       127 |   2,938 to 6,219 |                         47,641 |
-|                87,680 |        42 |  5,859 to 11,784 |                         91,508 |
-|               175,061 |         3 | 14,767 to 16,686 |                        178,378 |
-
-The source files are `spark-v19-panel/runs/c08`, `c09`, and `c10`, plus `new-cases-v7/runs/c11`.
-The largest stored response is `new-cases-v7/runs/c11/sources-v7-transparency--portuguese.json`.
-Its SHA-256 is `769b9b540207364a02bf40a07ded0cbce7900235b41f355e079fda3a76bdad85`.
-Its provider response occupies 178,378 bytes as compact UTF-8 JSON. It reports 17,053 completion tokens, including 16,686 reasoning tokens.
-
-Near the ceiling, the planning allowance uses 12 bytes per output token plus 4,096 bytes for other response fields.
-At 20,480 tokens, that allowance is 249,856 bytes, with 12,288 bytes below the response limit.
-This extrapolates the largest observed step. It does not establish a universal per-turn relationship between tokens and bytes.
-Some smaller archived turns exceed that ratio because the encrypted entries grow in steps. Across 645 stored responses, the largest compact response is 178,378 bytes.
-The independent raw response limit still stops unexpected larger responses. A different model also needs evidence for its response encoding.
+Efforts `none` and `minimal` use the low column. Decision reports use the same limits.
+Set `JVC_AI_MAX_TOKENS` to override the automatic limits.
+In 28 raw responses from the two tested models, long answers used about 17 to 20 bytes per output token, mostly for encrypted reasoning.
+Short answers included a few kilobytes of fixed fields. The 512 KiB read limit leaves room above 409,600 bytes at the 20,480-token ceiling.
 
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
@@ -1061,22 +1014,14 @@ IPv6 requests count against both their /64 and /48 allowances. One IPv4 address 
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.
 A private random key remains stable across restarts.
 
-The initial provider request is bounded at 2,097,152 bytes before any generated-frame allowance.
-Generated-frame follow-up tasks add at most `G` bytes to that bound.
-A conservative four-task ceiling uses the largest task cap for every task and adds `G` to all three follow-up tasks:
-
-```text
-ceiling = 4 × 6 × ((2,097,152 + 626,688) × 0.10 + 20,480 × 0.20) / 1,000,000
-        + 3 × 6 × 528,384 × 0.10 / 1,000,000
-        = 7.5866112 USD
-```
-
-Actual requests at the 262,144-byte body limit and 131,072-byte context limit reserve at most 4.31 USD at the default prices.
-Every enabled operation fits within the 7 USD server hourly default at each effort, with reports enabled or disabled.
-This includes a generated frame with glosses, hints, and mappings, and an explicit maximum override of 20,480.
-The exact reservation depends on the actual prompts, input, and tool schemas. Model prices remain separate from spending allowances.
-Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only. Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
-If the largest byte-limit reservation exceeds the smallest server allowance, startup logs `ai_limit_small`.
+The initial provider request has a byte limit of 2,097,152. The service allows extra bytes for a generated frame.
+At the default prices, a typical root word with a new frame reserves about 0.23 USD.
+The largest startup probe combines a request at the 262,144-byte body limit and 131,072-byte context limit with a full task chain.
+It reserves about 1.39 USD at the defaults, or 1.60 USD with a 20,480-token override.
+The full provider-request byte limit gives an upper estimate of 3.44 USD for a job at the default settings.
+Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only.
+Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
+If the byte-limit probe exceeds the smallest server allowance, startup logs `ai_limit_small`.
 
 A request above any server allowance or `JVC_AI_MAX_COST_USD` returns `billing_request_too_large` without `Retry-After`.
 Its message explains that waiting cannot help. Make the request smaller or raise the server allowance.
@@ -1086,10 +1031,10 @@ For settled hourly or daily charges of the server, `billing_limit` uses the earl
 When only the allowance or hourly job limit of the caller's network is used up, the code is `billing_network_limit`. When only the hourly job limit of one session is used up, the code is `billing_session_limit`.
 When active work holds a server allowance, `billing_pending` sets `Retry-After` from the active deadline or the projected window expiry.
 The server logs one `ai_budget` event when a server limit is first reached in its window, and one when paid calls resume.
-The service never reduces `max_tokens` to spend a remainder. Accepted jobs finish even if reported costs exceed their reservations.
+The service never reduces `max_tokens` to spend a remainder. A reported charge counts in full, even if it exceeds the reservation.
 
 Each reported turn cost replaces that turn's estimate when the job settles.
-If a sent answer reports no cost, it counts its worst case: twice the price of its sent bytes and its full output allowance.
+If the provider reports no cost, the service counts the sent request bytes, the 1,024-token formatting allowance, and the full output limit.
 The log leaves unknown provider usage unknown. A provider error with a valid reported cost counts that cost, including zero.
 If a cancellation, timeout, provider error or transport failure leaves the cost unknown, the turn counts its worst case.
 While a job runs, admission counts the larger of its complete reservation and accumulated charges.
@@ -1240,24 +1185,16 @@ Mocked tests run two complete indexes of 59,129 inputs each, retain 8,192 assist
 The ledger keeps its existing row limit and uses local SQLite storage.
 These estimates require accurate operator prices. They do not guarantee charges from an untested compatible provider.
 
-The log bounds use separate size allowances. The initial request allowance is `B = 2,097,152` bytes before generated-frame additions.
-The HTTP body permits 262,144 bytes, and loaded definition context permits 131,072 bytes.
-A generated initial frame comes from a response of at most 262,144 bytes.
-Existing frames permit 256 places. A compound permits 64 components, each with at most 256 supplied place indices.
-The mapping legend groups indices by spelling. The tool schema does not repeat the permitted names for every answer key.
-The feedback allowance is `F = 102,400` bytes. The correction allowance is `C = 2 × 262,144 + F = 626,688` bytes.
-
-An individual provider response has a 256 KiB limit. Each job reserves at most 64 MiB for its serialized inference log.
-Before a provider turn, the service reserves space for that request, the complete bounded response, and its displayed log fields.
+The byte limits for storing the inference log are separate from the spending estimate.
+The service counts raw response bytes as it reads and cancels the read above 512 KiB.
+After filtering encrypted reasoning and credentials, it caps the visible response at 256 KiB. It omits the response text if it cannot parse the JSON.
+The initial provider request has a 2 MiB limit. Follow-up requests with a generated frame can add 528,384 bytes for the frame and JSON escaping.
+Each job has a 64 MiB limit for its serialized log. Before a call, the service counts the request and reserves room for the response, feedback, and metadata.
+It allows up to 256 KiB each for the filtered response, usage, tool calls, answer text, and reasoning summary.
 If the next turn cannot fit, the job fails with `log_limit` before it sends that turn.
-The request allowance is `4 × (3B + 3C)`, about 31.17 MiB for all twelve turns.
-Five response copies per turn add 15 MiB. Four exchange headers and their initial text add at most 8 MiB.
-The 64 MiB limit leaves room for feedback, checks, usage, and log metadata above these 54.17 MiB allowances.
-Generated-frame follow-up tasks add at most `12G = 6,340,608` bytes across request copies and exchange headers.
-The combined allowance remains below 61 MiB and leaves room within the 64 MiB limit.
-These are serialized bounds. They are not a JavaScript heap bound.
+These limits apply to serialized data. The server needs separate memory for active requests and dictionary state.
 Request snapshots share immutable messages and tool schemas. Exchange text shares the initial request strings.
-Raw response fields and correction metadata stay as compact JSON and expand one field at a time when read.
+Filtered response fields and correction metadata stay as compact JSON and expand one field at a time when read.
 Job reads stream JSON rather than build one complete response string. Admission counts each completed attempt without serializing the whole log again.
 Node retains at most four private logs. Their fully serialized size totals at most 256 MiB.
 The compact shared representation uses less memory. Wasm, dictionary state, an active provider response, and serialization still need separate headroom.

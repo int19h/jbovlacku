@@ -301,82 +301,40 @@ const operations = [
   "definition",
   "places-glosses",
 ];
-export const INFERENCE_RESPONSE_BYTES = 262144;
-// Plan the ceiling envelope from the largest observed encrypted blob step:
-// 175061 bytes at 14767 reasoning tokens. Use 12 bytes per token plus 4096 bytes.
-// This near-ceiling extrapolation does not bound every smaller response.
-export const INFERENCE_RESPONSE_BYTES_PER_TOKEN = 12;
-export const INFERENCE_RESPONSE_OVERHEAD_BYTES = 4096;
+export const INFERENCE_RESPONSE_BYTES = 512 * 1024;
+export const INFERENCE_VISIBLE_RESPONSE_BYTES = 256 * 1024;
 export const INFERENCE_MAX_OUTPUT_TOKENS = 20480;
 export const INFERENCE_INITIAL_REQUEST_BYTES = 2097152;
 export const INFERENCE_GENERATED_FRAME_BYTES =
-  2 * INFERENCE_RESPONSE_BYTES + 4096;
+  2 * INFERENCE_VISIBLE_RESPONSE_BYTES + 4096;
 export const INFERENCE_FEEDBACK_BYTES = 32 * 512 * 6 + 4096;
-export const INFERENCE_CORRECTION_BYTES =
-  2 * INFERENCE_RESPONSE_BYTES + INFERENCE_FEEDBACK_BYTES;
+const INFERENCE_INPUT_OVERHEAD_TOKENS = 1024;
 export const INFERENCE_LOG_BYTES = 64 * 1024 * 1024;
-// Medium caps keep the margins from the prompt studies and local live checks.
-const mediumTaskTokenCaps: Record<Task, number> = {
-  glosses: 4096,
-  hints: 8192,
-  mappings: 6144,
-  sources: 8192,
-  type: 2048,
-  components: 2048,
-  "cmavo-class": 2048,
-  definition: 6144,
-  places: 2048,
-};
-// Completion counts include reasoning. The xhigh study uses earlier prompts.
-const studiedOutputMaxima = {
-  low: { glosses: 1697, hints: 2189, mappings: 2663, sources: 3488 },
-  medium: { glosses: 3044, hints: 6603, mappings: 3657, sources: 5687 },
-  high: { glosses: 3583, hints: 8223, mappings: 7244, sources: 11973 },
-  xhigh: { glosses: 8387, hints: 8365, mappings: 8420, sources: 17053 },
-};
-type StudiedTask = keyof typeof studiedOutputMaxima.medium;
-type StudiedEffort = keyof typeof studiedOutputMaxima;
-const taskTokenCaps = Object.fromEntries(
-  Object.entries(studiedOutputMaxima).map(([effort, maxima]) => {
-    // The five editor tasks have only medium observations. Keep those caps at
-    // lower effort and use the largest observed growth ratio at higher effort.
-    const editorRatio = Math.max(
-      1,
-      ...Object.entries(maxima).map(
-        ([task, count]) =>
-          count / studiedOutputMaxima.medium[task as StudiedTask],
-      ),
-    );
-    return [
-      effort,
-      Object.fromEntries(
-        Object.entries(mediumTaskTokenCaps).map(([task, cap]) => {
-          const ratio = Object.hasOwn(maxima, task)
-            ? maxima[task as StudiedTask] /
-              studiedOutputMaxima.medium[task as StudiedTask]
-            : editorRatio;
-          return [task, Math.ceil((cap * ratio) / 256) * 256];
-        }),
-      ) as Record<Task, number>,
-    ];
-  }),
-) as Record<StudiedEffort, Record<Task, number>>;
+const LUNA = "openai/gpt-6-luna";
+// Include the places-chain maxima for its follow-up tasks because the ledger
+// groups their outputs under one family.
+const taskTokenCaps = {
+  glosses: [1536, 2816, 3840, 7680],
+  hints: [1536, 2816, 3840, 7680],
+  mappings: [1536, 2816, 4608, 7936],
+  sources: [1536, 5120, 8704, 18944],
+  type: [1024, 3072, 5120, 10496],
+  components: [1536, 3328, 4608, 9216],
+  "cmavo-class": [1024, 3584, 4608, 6912],
+  definition: [1024, 1536, 3072, 4864],
+  places: [1536, 2816, 3840, 7680],
+} satisfies Record<Task, number[]>;
 export function taskMaxTokens(
-  config: Pick<
-    ProviderConfig,
-    "maxTokens" | "reasoningEffort" | "decisionReports"
-  >,
+  config: Pick<ProviderConfig, "maxTokens" | "reasoningEffort">,
   task: Task,
 ): number {
   if (config.maxTokens !== undefined)
     return Math.min(INFERENCE_MAX_OUTPUT_TOKENS, config.maxTokens);
-  const effort = ["none", "minimal"].includes(config.reasoningEffort)
-    ? "low"
-    : (config.reasoningEffort as StudiedEffort);
-  return Math.min(
-    INFERENCE_MAX_OUTPUT_TOKENS,
-    taskTokenCaps[effort][task] * (config.decisionReports ? 2 : 1),
+  const level = Math.max(
+    0,
+    ["low", "medium", "high", "xhigh"].indexOf(config.reasoningEffort),
   );
+  return taskTokenCaps[task][level];
 }
 type ProviderEnv = Partial<
   Record<
@@ -451,7 +409,7 @@ export function providerConfig(
     .filter(Boolean);
   if (configured.some((name) => !operations.includes(name)))
     throw new Error("Unknown AI operation.");
-  const effort = env.JVC_AI_REASONING_EFFORT ?? "medium";
+  const effort = env.JVC_AI_REASONING_EFFORT ?? "xhigh";
   if (!["none", "minimal", "low", "medium", "high", "xhigh"].includes(effort))
     throw new Error("Unknown AI reasoning effort.");
   let maxTokens: number | undefined;
@@ -510,8 +468,8 @@ export function providerConfig(
   );
   return {
     baseUrl: baseUrl.replace(/\/$/, ""),
-    model: env.JVC_AI_MODEL ?? "meta/muse-spark-1.3-contributor",
-    route: env.JVC_AI_PROVIDER_ROUTE ?? "meta",
+    model: env.JVC_AI_MODEL ?? LUNA,
+    route: env.JVC_AI_PROVIDER_ROUTE ?? "openai",
     providerName: env.JVC_AI_PROVIDER_NAME ?? "OpenRouter",
     reasoningEffort: effort,
     key,
@@ -524,8 +482,8 @@ export function providerConfig(
         ? undefined
         : number("JVC_AI_MAX_COST_USD", 0, 0.000001, 10000),
     maxPrice,
-    inputPrice: number("JVC_AI_INPUT_PRICE", 0.1, 0, 1000),
-    outputPrice: number("JVC_AI_OUTPUT_PRICE", 0.2, 0, 1000),
+    inputPrice: number("JVC_AI_INPUT_PRICE", 0.125, 0, 1000),
+    outputPrice: number("JVC_AI_OUTPUT_PRICE", 0.5, 0, 1000),
     embedding,
     embeddingDisabledReason,
     hourlyBudgetUsd,
@@ -966,8 +924,22 @@ function publicResponse(
   return result;
 }
 /** Keep untrusted response graphs as JSON bytes. Reads preserve their public shape. */
-function compactField(target: object, field: string, value: unknown): void {
+function compactField(
+  target: object,
+  field: string,
+  value: unknown,
+  maxBytes?: number,
+): void {
   const encoded = compactJson(value);
+  if (
+    maxBytes !== undefined &&
+    new TextEncoder().encode(encoded).byteLength > maxBytes
+  )
+    throw new AssistanceError(
+      502,
+      "provider_size",
+      "The visible provider response exceeded the byte limit.",
+    );
   Object.defineProperty(target, field, {
     enumerable: true,
     configurable: true,
@@ -1177,34 +1149,42 @@ function prepareInference(
     );
   return { ...prepared, tool, bytes };
 }
-/** Each UTF-8 request byte reserves one input token. The safety margin is two. */
+// An answer can add text, tool arguments, and reasoning data to later prompts.
+// Allow for JSON escaping and response metadata. The runner checks actual bytes.
+export function inferenceAnswerAllowance(
+  config: ProviderConfig,
+  task: Task,
+): number {
+  return 4 * taskMaxTokens(config, task) + 4096;
+}
+/** Byte-based upper estimate for a byte-tokenized provider. */
 export function inferenceTurnCost(
   config: ProviderConfig,
   requestBytes: number,
   outputTokens: number,
 ): number {
   return (
-    (2 *
-      (requestBytes * config.inputPrice + outputTokens * config.outputPrice)) /
+    ((requestBytes + INFERENCE_INPUT_OVERHEAD_TOKENS) * config.inputPrice +
+      outputTokens * config.outputPrice) /
     1000000
   );
 }
-/** Reserve three answers, with full responses and bounded feedback for corrections. */
 export function estimateInferenceCost(
   config: ProviderConfig,
   spec: TaskCase,
   extraInputBytes = 0,
 ): number {
   const initialBytes = prepareInference(config, spec).bytes + extraInputBytes;
-  return [0, 1, 2].reduce(
-    (total, priorAnswers) =>
-      total +
-      inferenceTurnCost(
-        config,
-        initialBytes + priorAnswers * INFERENCE_CORRECTION_BYTES,
-        taskMaxTokens(config, spec.task),
-      ),
-    0,
+  const correction =
+    inferenceAnswerAllowance(config, spec.task) + INFERENCE_FEEDBACK_BYTES;
+  // The three turns have zero, one and two earlier answers.
+  return (
+    3 *
+    inferenceTurnCost(
+      config,
+      initialBytes + correction,
+      taskMaxTokens(config, spec.task),
+    )
   );
 }
 export class InferenceRunner {
@@ -1217,6 +1197,7 @@ export class InferenceRunner {
     public log: InferenceLog,
     private signal: AbortSignal,
     private progress: (task: Task, attempt: number) => void = () => {},
+    private remainingUsd = Infinity,
   ) {}
   async run(spec: TaskCase, extraInputAllowance = 0): Promise<JsonObject> {
     const { files, system, input, messages, tool } = prepareInference(
@@ -1241,21 +1222,27 @@ export class InferenceRunner {
       this.signal.throwIfAborted();
       this.progress(spec.task, attempt);
       const body = inferenceBody(this.config, messages, tool, spec.task);
+      const bodyBytes = encodeSize(body);
       const turnEstimate = inferenceTurnCost(
         this.config,
-        encodeSize(body),
+        bodyBytes,
         taskMaxTokens(this.config, spec.task),
       );
-      // Reserve space for the complete bounded response and the visible fields
-      // that also appear separately in the log. Never discard an admitted turn.
+      if (turnEstimate > this.remainingUsd + 1e-12)
+        throw new AssistanceError(
+          429,
+          "billing_request_too_large",
+          "The next AI request exceeds the budget for this job. Make the request smaller or continue by hand.",
+        );
+      // The response and four displayed fields each fit within the visible limit.
       const logLimit = Math.min(
         this.config.maxLogBytes ?? INFERENCE_LOG_BYTES,
         INFERENCE_LOG_BYTES,
       );
       if (
         this.logBytes +
-          encodeSize(body) +
-          5 * INFERENCE_RESPONSE_BYTES +
+          bodyBytes +
+          5 * INFERENCE_VISIBLE_RESPONSE_BYTES +
           INFERENCE_FEEDBACK_BYTES +
           8192 >
         logLimit
@@ -1342,7 +1329,7 @@ export class InferenceRunner {
         try {
           value = JSON.parse(raw) as JsonObject;
         } catch {
-          entry.response = publicResponse(raw, key);
+          // The raw text cannot be filtered reliably without parsing it.
           unknown("The provider returned invalid JSON.");
           throw new AssistanceError(
             502,
@@ -1350,8 +1337,6 @@ export class InferenceRunner {
             "The provider returned invalid JSON.",
           );
         }
-        visible = publicResponse(value, key) as JsonObject;
-        compactField(entry, "response", visible);
         if (!isObject(value)) {
           unknown("The provider response must contain a JSON object.");
           throw new AssistanceError(
@@ -1361,11 +1346,19 @@ export class InferenceRunner {
           );
         }
         usage = isObject(value.usage) ? value.usage : null;
-        compactField(entry, "usage", publicResponse(usage, key));
         cost = reportedCost(usage);
         entry.cost_usd = cost;
+        visible = publicResponse(value, key) as JsonObject;
+        compactField(
+          entry,
+          "response",
+          visible,
+          INFERENCE_VISIBLE_RESPONSE_BYTES,
+        );
+        compactField(entry, "usage", publicResponse(usage, key));
       } finally {
         // Every sent answer is settled here, once, also when the code above fails.
+        this.remainingUsd -= cost ?? turnEstimate;
         await this.config.onCost?.(cost, turnEstimate);
       }
       this.log.input_tokens = sum(

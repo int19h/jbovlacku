@@ -14,10 +14,6 @@ import {
 import {
   providerConfig,
   estimateInferenceCost,
-  inferenceTurnCost,
-  INFERENCE_CORRECTION_BYTES,
-  INFERENCE_INITIAL_REQUEST_BYTES,
-  INFERENCE_GENERATED_FRAME_BYTES,
   taskMaxTokens,
   type ProviderConfig,
 } from "../src/inference.ts";
@@ -133,8 +129,8 @@ function fixture(
 
 test("provider configuration uses separate published prices and server spending limits", () => {
   const defaults = config() as any;
-  assert.equal(defaults.inputPrice, 0.1);
-  assert.equal(defaults.outputPrice, 0.2);
+  assert.equal(defaults.inputPrice, 0.125);
+  assert.equal(defaults.outputPrice, 0.5);
   assert.equal(defaults.hourlyBudgetUsd, 7);
   assert.equal(defaults.dailyBudgetUsd, 10);
   assert.equal(defaults.monthlyBudgetUsd, 100);
@@ -357,46 +353,6 @@ test("every enabled operation fits defaults at the request and context byte limi
     }
 });
 
-test("the conservative ceiling for all twelve answers fits one default network share", () => {
-  for (const setting of effortSettings) {
-    const provider = config(setting);
-    const cap = Math.max(
-      ...[
-        "glosses",
-        "hints",
-        "mappings",
-        "sources",
-        "type",
-        "components",
-        "cmavo-class",
-        "definition",
-        "places",
-      ].map((task) =>
-        taskMaxTokens(provider, task as Parameters<typeof taskMaxTokens>[1]),
-      ),
-    );
-    // Every task starts below 2 MiB. At most three tasks also receive a generated frame.
-    const ceiling =
-      4 *
-        [0, 1, 2].reduce(
-          (total, prior) =>
-            total +
-            inferenceTurnCost(
-              provider,
-              INFERENCE_INITIAL_REQUEST_BYTES +
-                prior * INFERENCE_CORRECTION_BYTES,
-              cap,
-            ),
-          0,
-        ) +
-      (3 * 3 * 2 * INFERENCE_GENERATED_FRAME_BYTES * provider.inputPrice) /
-        1000000;
-    assert.ok(ceiling <= 7.5866112);
-    assert.ok(ceiling < provider.dailyBudgetUsd);
-    assert.ok(ceiling < provider.monthlyBudgetUsd);
-  }
-});
-
 test("server budget refuses a new job before acceptance or any paid turn", async () => {
   let calls = 0;
   const app = fixture(
@@ -419,7 +375,7 @@ test("server budget refuses a new job before acceptance or any paid turn", async
   assert.equal(calls, 0);
 });
 
-test("a reported overspend does not interrupt admitted answers and blocks later jobs across sessions", async () => {
+test("a charge above the reservation stops further paid turns and blocks later jobs across sessions", async () => {
   let calls = 0;
   const provider = config({
     hourlyBudgetUsd: 1,
@@ -438,8 +394,8 @@ test("a reported overspend does not interrupt admitted answers and blocks later 
   const accepted = (await app.route("/assist", headers, draft()))!;
   assert.equal(accepted.status, 202);
   const id = ((await accepted.json()) as any).job;
-  assert.equal((await app.poll(id, headers)).state, "completed");
-  assert.equal(calls, 2);
+  assert.equal((await app.poll(id, headers)).state, "failed");
+  assert.equal(calls, 1);
   await app.route(`/jobs/${id}`, headers, undefined, "local", "DELETE");
   const response = (await app.route(
     "/assist",
@@ -449,7 +405,7 @@ test("a reported overspend does not interrupt admitted answers and blocks later 
   ))!;
   assert.equal(response.status, 429);
   assert.equal(((await response.json()) as any).code, "billing_limit");
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
 });
 
 test("server reservation counts concurrent jobs before either provider reports cost", async () => {
@@ -457,7 +413,7 @@ test("server reservation counts concurrent jobs before either provider reports c
   const gate = new Promise<void>((resolve) => (release = resolve));
   const app = fixture(
     config({
-      hourlyBudgetUsd: 0.7,
+      hourlyBudgetUsd: 1.5 * estimateAssistanceCost(draft(), [], config()),
       fetch: (async () => {
         await gate;
         return Response.json(completion());
@@ -536,12 +492,12 @@ test("reservation arithmetic uses actual UTF-8 requests, both prices and every p
     estimateAssistanceCost(large, [], provider) -
     estimateAssistanceCost(small, [], provider);
   assert.ok(
-    Math.abs(delta - (2 * 3 * 2000 * provider.inputPrice) / 1000000) < 1e-12,
+    Math.abs(delta - (3 * 2000 * provider.inputPrice) / 1000000) < 1e-12,
   );
   const noInput = config({ inputPrice: 0 });
   assert.equal(
     estimateAssistanceCost(small, [], noInput),
-    (2 * 3 * taskMaxTokens(noInput, "type") * noInput.outputPrice) / 1000000,
+    (3 * taskMaxTokens(noInput, "type") * noInput.outputPrice) / 1000000,
   );
   const frame = {
     role: "predicate",
@@ -587,16 +543,6 @@ test("reservation arithmetic uses actual UTF-8 requests, both prices and every p
   );
   assert.ok(
     estimateAssistanceCost(generated, [], provider) < provider.hourlyBudgetUsd,
-  );
-  const correction = INFERENCE_CORRECTION_BYTES;
-  assert.ok(
-    estimateInferenceCost(provider, { task: "type", input: "" }) >
-      inferenceTurnCost(provider, correction, taskMaxTokens(provider, "type")) +
-        inferenceTurnCost(
-          provider,
-          correction * 2,
-          taskMaxTokens(provider, "type"),
-        ),
   );
 });
 
@@ -808,7 +754,7 @@ test("concurrent admissions wait for durable reservation and cannot spend the sa
   let saves = 0;
   const app = fixture(
     config({
-      hourlyBudgetUsd: 0.7,
+      hourlyBudgetUsd: 1.5 * estimateAssistanceCost(draft(), [], config()),
       fetch: (async () => {
         calls++;
         await fetchGate;

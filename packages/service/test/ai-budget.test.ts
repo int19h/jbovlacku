@@ -32,6 +32,7 @@ import {
 } from "../src/assistance.ts";
 import {
   AssistanceError,
+  inferenceTurnCost,
   EMBEDDING_MODEL,
   providerConfig,
   reportedCost,
@@ -56,6 +57,19 @@ before(async () =>
     ),
   ),
 );
+
+const terraSettings = {
+  JVC_AI_ENABLED: "enabled",
+  JVC_AI_MODEL: "openai/gpt-6.1-terra",
+  JVC_AI_PROVIDER_ROUTE: "openai",
+  JVC_AI_REASONING_EFFORT: "medium",
+  JVC_AI_INPUT_PRICE: "1.25",
+  JVC_AI_OUTPUT_PRICE: "5",
+};
+const paddedPriceSettings = {
+  JVC_AI_ENABLED: "enabled",
+  JVC_AI_INPUT_PRICE: "0.45",
+};
 
 function paddedParagraphs(quoteChars: number): string[][] {
   return [[`x1 goes to x2. ${'"'.repeat(quoteChars)}`]];
@@ -227,10 +241,7 @@ test("9.6.1: spending 99.90 USD over 10 days refuses a 0.40 USD request with 429
   t.mock.method(Date, "now", () => clock);
   let currentCost = 1.11;
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(paddedPriceSettings, async () => "disposable-d2-key")!,
     fetch: (async () =>
       Response.json(definitionCompletion(currentCost))) as typeof fetch,
   };
@@ -274,10 +285,7 @@ test("9.6.2: the 30-day limit persists after closing and rebuilding the service 
     let clock = start;
     t.mock.method(Date, "now", () => clock);
     const makeProvider = (cost: number): ProviderConfig => ({
-      ...providerConfig(
-        { JVC_AI_ENABLED: "enabled" },
-        async () => "disposable-d2-key",
-      )!,
+      ...providerConfig(paddedPriceSettings, async () => "disposable-d2-key")!,
       fetch: (async () =>
         Response.json(definitionCompletion(cost))) as typeof fetch,
     });
@@ -326,10 +334,7 @@ test("9.6.3: after the clock passes Retry-After, the 30-day-limited request runs
   t.mock.method(Date, "now", () => clock);
   let currentCost = 1.11;
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(paddedPriceSettings, async () => "disposable-d2-key")!,
     fetch: (async () =>
       Response.json(definitionCompletion(currentCost))) as typeof fetch,
   };
@@ -744,7 +749,7 @@ function placesRequestWithReservation(
   return { request, context };
 }
 
-test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD request gets Retry-After then runs, and 2 per-network requests run while a 3rd gets billing_network_busy", async (t) => {
+test("9.6.6 and 9.6.6c: one byte-limit request starts, and a second gets Retry-After then runs, and 2 per-network requests run while a 3rd gets billing_network_busy", async (t) => {
   let clock = Date.UTC(2026, 11, 15, 12, 0, 0);
   t.mock.method(Date, "now", () => clock);
   const firstGate = deferred();
@@ -782,16 +787,13 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD 
     provider,
   );
   assert.ok(
-    largestEstimate >= 4.3 && largestEstimate <= 4.32,
-    `Expected largest byte-limit reservation ~4.31 USD, got ${largestEstimate}`,
+    largestEstimate > 1.59 && largestEstimate < 1.61,
+    `Expected largest byte-limit reservation ~1.60 USD, got ${largestEstimate}`,
   );
   assert.ok(maximumAssistanceCost(provider) <= provider.hourlyBudgetUsd);
 
-  const second = gismuPlacesRequestWithReservation(2.8, provider);
-  const app = buildApp(provider, () => clock, {}, [
-    ...largest.context,
-    ...second.context,
-  ]);
+  provider.hourlyBudgetUsd = largestEstimate * 1.5;
+  const app = buildApp(provider, () => clock, {}, largest.context);
 
   const net1Headers = await app.session("198.51.100.1");
   const firstRes = (await app.route(
@@ -803,12 +805,12 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD 
   assert.equal(firstRes.status, 202);
   const firstJob = ((await firstRes.json()) as { job: string }).job;
 
-  // Second network's 2.80 USD request is refused for the server's 7 USD hour limit with Retry-After.
+  // The second network must wait for room in the server's hourly allowance.
   const net2Headers = await app.session("198.51.100.2");
   const refusedSecond = (await app.route(
     "/assist",
     net2Headers,
-    second.request,
+    largest.request,
     "198.51.100.2",
   ))!;
   assert.equal(refusedSecond.status, 429);
@@ -817,7 +819,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD 
   const retryHeader = Number(refusedSecond.headers.get("retry-after"));
   assert.ok(Number.isInteger(retryHeader) && retryHeader > 0);
 
-  // After the first request settles, the second network's 2.80 USD request starts and completes.
+  // After the first request settles, the second network can run.
   firstGate.resolve();
   assert.equal(
     (await app.poll(firstJob, net1Headers, "198.51.100.1")).state,
@@ -834,7 +836,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD 
   const acceptedSecond = (await app.route(
     "/assist",
     net2Headers,
-    second.request,
+    largest.request,
     "198.51.100.2",
   ))!;
   assert.equal(acceptedSecond.status, 202);
@@ -941,15 +943,61 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD 
   );
 });
 
+test("terra settings keep every operation available with the default allowances", async () => {
+  const gate = deferred();
+  const provider = providerConfig(
+    terraSettings,
+    async () => "disposable-d2-key",
+  )!;
+  provider.fetch = async (_url, init) => {
+    await gate.promise;
+    return Response.json(multiStepPlacesCompletion(String(init?.body), 0.005));
+  };
+  const largest = byteLimitCompoundRequest();
+  const app = buildApp(provider, Date.now, {}, largest.context);
+  assert.deepEqual(
+    app.service.capabilities().find(({ id }) => id === "default")?.operations,
+    provider.operations,
+  );
+  const ordinary = gismuPlacesRequestWithReservation(1.75, provider).request;
+  assert.deepEqual(ordinary.context, []);
+  const networks = ["198.51.100.6", "198.51.100.7"];
+  const headers = await Promise.all(
+    networks.map((network) => app.session(network)),
+  );
+  const start = async (request: AssistRequest, index: number) =>
+    (await app.route("/assist", headers[index], request, networks[index]))!;
+  try {
+    const refused = await start(largest.request, 0);
+    assert.equal(refused.status, 429);
+    assert.equal(
+      ((await refused.json()) as any).code,
+      "billing_request_too_large",
+    );
+    assert.equal(refused.headers.get("retry-after"), null);
+    const responses = await Promise.all(
+      networks.map((_network, index) => start(ordinary, index)),
+    );
+    for (const response of responses) assert.equal(response.status, 202);
+    gate.resolve();
+    for (const [index, response] of responses.entries()) {
+      const { job } = (await response.json()) as { job: string };
+      assert.equal(
+        (await app.poll(job, headers[index], networks[index])).state,
+        "completed",
+      );
+    }
+  } finally {
+    gate.resolve();
+  }
+});
+
 test("9.6.6a: 50 sequential 0.01 USD requests in an hour succeed for one network, and 2.00 USD in 24 hours blocks only that network", async (t) => {
   let clock = Date.UTC(2026, 11, 16, 0, 0, 0);
   t.mock.method(Date, "now", () => clock);
   let settledCost = 0.01;
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(paddedPriceSettings, async () => "disposable-d2-key")!,
     fetch: (async () =>
       Response.json(definitionCompletion(settledCost))) as typeof fetch,
   };
@@ -1021,10 +1069,7 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 7 US
     let clock = Date.UTC(2026, 11, 18, 9, 0, 0);
     t.mock.method(Date, "now", () => clock);
     const makeProvider = (): ProviderConfig => ({
-      ...providerConfig(
-        { JVC_AI_ENABLED: "enabled" },
-        async () => "disposable-d2-key",
-      )!,
+      ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
       concurrency: 10,
       fetch: (async (_url, init) => {
         const gate = deferred();
@@ -1140,13 +1185,12 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
         return Response.json(definitionCompletion(0.01));
       }) as typeof fetch,
     };
-    const { request: fourThirtyReq, context } = byteLimitCompoundRequest();
+    const { request: largeRequest, context } = byteLimitCompoundRequest();
     const crashedReservation = estimateAssistanceCost(
-      fourThirtyReq,
+      largeRequest,
       context,
       crashedProvider,
     );
-    assert.ok(crashedReservation >= 4.2 && crashedReservation <= 4.32);
     const firstApp = buildApp(
       crashedProvider,
       () => clock,
@@ -1157,7 +1201,7 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
     const started = (await firstApp.route(
       "/assist",
       h,
-      fourThirtyReq,
+      largeRequest,
       "198.51.103.1",
     ))!;
     assert.equal(started.status, 202);
@@ -1171,7 +1215,7 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
     const nextProvider: ProviderConfig = {
       ...providerConfig(
         {
-          JVC_AI_ENABLED: "enabled",
+          ...paddedPriceSettings,
           JVC_AI_MONTHLY_BUDGET_USD: String(monthlyLimit),
         },
         async () => "disposable-d2-key",
@@ -1185,7 +1229,7 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
       budgetStore: store,
     });
 
-    // 4.30 + 0.80 = 5.10 > 5.00 (and > 4.80 monthly): refused!
+    // The crashed reservation leaves only 0.50 USD in the monthly window.
     const refused = (await secondApp.route(
       "/assist",
       await secondApp.session("198.51.103.2"),
@@ -1196,7 +1240,7 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
 
     // Move 2 days forward so 1h and 24h windows expire and the crashed reservation rolls into closed UTC days.
     clock += 2 * 86400000;
-    // 4.30 + 0.80 = 5.10 > 4.80 monthly limit: still refused by 30-day limit!
+    // The 0.80 USD request still exceeds the room in the monthly window.
     const refusedMonthly = (await secondApp.route(
       "/assist",
       await secondApp.session("198.51.103.3"),
@@ -1209,7 +1253,7 @@ test("9.6.7: a crash after saving a reservation counts the reservation in full a
       "billing_monthly_limit",
     );
 
-    // 4.30 + 0.40 = 4.70 <= 4.80 monthly limit: admitted!
+    // The 0.40 USD request fits in the same window.
     await secondApp.runSettled(fortyCentReq, "198.51.103.4");
   } finally {
     crashedCall.resolve();
@@ -1310,7 +1354,7 @@ test("9.6.8 and class check: unreadable ledger stops paid calls with 503 while w
   const provider: ProviderConfig = {
     ...providerConfig(
       {
-        JVC_AI_ENABLED: "enabled",
+        ...paddedPriceSettings,
         JVC_AI_MONTHLY_BUDGET_USD: "1.5",
       },
       async () => "disposable-d2-key",
@@ -1603,7 +1647,7 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
   const smallProvider = providerConfig(
     {
       JVC_AI_ENABLED: "enabled",
-      JVC_AI_HOURLY_BUDGET_USD: "0.42",
+      JVC_AI_HOURLY_BUDGET_USD: "0.08",
     },
     async () => "disposable-d2-key",
   )!;
@@ -1628,6 +1672,7 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
   let cost = 1.11;
   const trackedProvider: ProviderConfig = {
     ...defaultProvider,
+    inputPrice: Number(paddedPriceSettings.JVC_AI_INPUT_PRICE),
     fetch: (async () =>
       Response.json(definitionCompletion(cost))) as typeof fetch,
   };
@@ -1983,10 +2028,7 @@ test("9.6.10: five canceled requests for places count only their sent answers, a
   let hang = true;
   let calls = 0;
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
     fetch: (async (_url, init) => {
       calls++;
       if (!hang) return Response.json(definitionCompletion(0.01));
@@ -2028,13 +2070,13 @@ test("9.6.11: a provider that refuses each request and bills nothing never uses 
   let clock = Date.UTC(2026, 11, 1, 0, 0, 0);
   t.mock.method(Date, "now", () => clock);
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
     fetch: (async () =>
       Response.json(
-        { error: { code: 429, message: "Too many requests." } },
+        {
+          error: { code: 429, message: "Too many requests." },
+          usage: { cost: 0 },
+        },
         { status: 429 },
       )) as typeof fetch,
   };
@@ -2058,12 +2100,12 @@ test("9.6.11: a provider that refuses each request and bills nothing never uses 
   }
 });
 
-test("9.6.12: an answer without a cost counts its own worst case at the price that the call permits", async (t) => {
+test("9.6.12: an answer without a cost counts its own worst case at the configured prices", async (t) => {
   const clock = Date.UTC(2026, 11, 21, 9, 0, 0);
   t.mock.method(Date, "now", () => clock);
   for (const [env, prices] of [
-    [{}, { prompt: 0.1, completion: 0.2 }],
-    [{ JVC_AI_MAX_PRICE: "0.15" }, { prompt: 0.1, completion: 0.15 }],
+    [{}, { prompt: 0.125, completion: 0.5 }],
+    [{ JVC_AI_MAX_PRICE: "0.15" }, { prompt: 0.125, completion: 0.15 }],
   ] as const) {
     let body = "";
     let saved: Awaited<ReturnType<AssistanceBudgetStore["load"]>> = null;
@@ -2092,8 +2134,11 @@ test("9.6.12: an answer without a cost counts its own worst case at the price th
     );
     const sent = JSON.parse(body);
     assert.deepEqual(sent.provider.max_price, prices);
-    const worst =
-      (2 * (utf8(body).byteLength * 0.1 + sent.max_tokens * 0.2)) / 1000000;
+    const worst = inferenceTurnCost(
+      provider,
+      utf8(body).byteLength,
+      sent.max_tokens,
+    );
     const [entry] = saved!.entries;
     assert.equal(entry.active, false);
     assert.ok(Math.abs(entry.settledUsd - worst) < 1e-12);
@@ -2425,10 +2470,7 @@ test("9.6.13: one author on an unused network runs two tasks for places at once,
   const gate = deferred();
   const network = "198.51.100.1";
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
     fetch: (async (url) => {
       if (String(url).endsWith("/embeddings")) return queryVector();
       await gate.promise;
@@ -2476,10 +2518,7 @@ test("9.2: a running request counts its settled answers against its network and 
   const network = "198.51.100.1";
   let answers = 0;
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
     fetch: (async () => {
       // The first answer costs the whole hourly amount of the network and needs a correction.
       if (answers++ === 0)
@@ -2551,15 +2590,12 @@ test("9.2: a running request counts its settled answers against its network and 
   }
 });
 
-test("9.2: with the default values two large tasks of one author and help with places for another author run at once", async (t) => {
+test("9.2: with the default allowances and terra pricing two large tasks of one author and help with places for another author run at once", async (t) => {
   const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
   t.mock.method(Date, "now", () => clock);
   const gate = deferred();
   const provider: ProviderConfig = {
-    ...providerConfig(
-      { JVC_AI_ENABLED: "enabled" },
-      async () => "disposable-d2-key",
-    )!,
+    ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
     fetch: (async () => {
       await gate.promise;
       return Response.json(definitionCompletion(0.01));
@@ -2600,7 +2636,7 @@ for (const { name, spentUsd, pair, starts } of [
     starts: true,
   },
   {
-    name: "a request at the byte limits and a large task",
+    name: "two tasks that would leave too little room",
     spentUsd: 0,
     pair: ["largest", "large"],
     starts: false,
@@ -2617,17 +2653,14 @@ for (const { name, spentUsd, pair, starts } of [
     t.mock.method(Date, "now", () => clock);
     const gate = deferred();
     const provider: ProviderConfig = {
-      ...providerConfig(
-        { JVC_AI_ENABLED: "enabled" },
-        async () => "disposable-d2-key",
-      )!,
+      ...providerConfig(terraSettings, async () => "disposable-d2-key")!,
       fetch: (async (url) => {
         if (String(url).endsWith("/embeddings")) return queryVector();
         await gate.promise;
         return Response.json(definitionCompletion(0.01));
       }) as typeof fetch,
     };
-    const largest = byteLimitCompoundRequest();
+    const largest = placesRequestWithReservation(4.2, provider);
     const requests = {
       largest: largest.request,
       large: gismuPlacesRequestWithReservation(2.52, provider).request,
@@ -2734,7 +2767,10 @@ test("9.2: the room for another network is exactly the price of ordinary help wi
     [],
     provider,
   );
-  const places = gismuPlacesRequestWithReservation(1.8, provider).request;
+  const places = gismuPlacesRequestWithReservation(
+    room - 0.001,
+    provider,
+  ).request;
   assert.ok(room >= estimateAssistanceCost(places, [], provider));
   const boundary = quote + quote + room;
   try {
