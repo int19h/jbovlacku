@@ -998,8 +998,8 @@ The places-chain records group several tasks, so their maximum also sets a floor
 
 Efforts `none` and `minimal` use the low column. Decision reports use the same limits.
 Set `JVC_AI_MAX_TOKENS` to override the automatic limits.
-All 48 stored router responses fit within four bytes per output token plus 4,096 bytes. The largest was 4,491 bytes.
-The estimate projects 86,016 bytes at 20,480 tokens. The service measures the raw response against its separate 262,144-byte limit.
+In 28 raw responses from the two tested models, long answers used about 17 to 20 bytes per output token, mostly for encrypted reasoning.
+Short answers included a few kilobytes of fixed fields. The 512 KiB read limit leaves room above 409,600 bytes at the 20,480-token ceiling.
 
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
@@ -1186,12 +1186,15 @@ The ledger keeps its existing row limit and uses local SQLite storage.
 These estimates require accurate operator prices. They do not guarantee charges from an untested compatible provider.
 
 The byte limits for storing the inference log are separate from the spending estimate.
-A provider response has a 256 KiB limit. Each job has a 64 MiB limit for its serialized log.
-Before a call, the service makes sure that the log can hold the request, the bounded response, and the displayed log fields.
+The service counts raw response bytes as it reads and cancels the read above 512 KiB.
+After filtering encrypted reasoning and credentials, it caps the visible response at 256 KiB. It omits the response text if it cannot parse the JSON.
+The initial provider request has a 2 MiB limit. Follow-up requests with a generated frame can add 528,384 bytes for the frame and JSON escaping.
+Each job has a 64 MiB limit for its serialized log. Before a call, the service counts the request and reserves room for the response, feedback, and metadata.
+It allows up to 256 KiB each for the filtered response, usage, tool calls, answer text, and reasoning summary.
 If the next turn cannot fit, the job fails with `log_limit` before it sends that turn.
 These limits apply to serialized data. The server needs separate memory for active requests and dictionary state.
 Request snapshots share immutable messages and tool schemas. Exchange text shares the initial request strings.
-Raw response fields and correction metadata stay as compact JSON and expand one field at a time when read.
+Filtered response fields and correction metadata stay as compact JSON and expand one field at a time when read.
 Job reads stream JSON rather than build one complete response string. Admission counts each completed attempt without serializing the whole log again.
 Node retains at most four private logs. Their fully serialized size totals at most 256 MiB.
 The compact shared representation uses less memory. Wasm, dictionary state, an active provider response, and serialization still need separate headroom.

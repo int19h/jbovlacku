@@ -301,11 +301,12 @@ const operations = [
   "definition",
   "places-glosses",
 ];
-export const INFERENCE_RESPONSE_BYTES = 262144;
+export const INFERENCE_RESPONSE_BYTES = 512 * 1024;
+export const INFERENCE_VISIBLE_RESPONSE_BYTES = 256 * 1024;
 export const INFERENCE_MAX_OUTPUT_TOKENS = 20480;
 export const INFERENCE_INITIAL_REQUEST_BYTES = 2097152;
 export const INFERENCE_GENERATED_FRAME_BYTES =
-  2 * INFERENCE_RESPONSE_BYTES + 4096;
+  2 * INFERENCE_VISIBLE_RESPONSE_BYTES + 4096;
 export const INFERENCE_FEEDBACK_BYTES = 32 * 512 * 6 + 4096;
 const INFERENCE_INPUT_OVERHEAD_TOKENS = 1024;
 export const INFERENCE_LOG_BYTES = 64 * 1024 * 1024;
@@ -923,8 +924,22 @@ function publicResponse(
   return result;
 }
 /** Keep untrusted response graphs as JSON bytes. Reads preserve their public shape. */
-function compactField(target: object, field: string, value: unknown): void {
+function compactField(
+  target: object,
+  field: string,
+  value: unknown,
+  maxBytes?: number,
+): void {
   const encoded = compactJson(value);
+  if (
+    maxBytes !== undefined &&
+    new TextEncoder().encode(encoded).byteLength > maxBytes
+  )
+    throw new AssistanceError(
+      502,
+      "provider_size",
+      "The visible provider response exceeded the byte limit.",
+    );
   Object.defineProperty(target, field, {
     enumerable: true,
     configurable: true,
@@ -1219,8 +1234,7 @@ export class InferenceRunner {
           "billing_request_too_large",
           "The next AI request exceeds the budget for this job. Make the request smaller or continue by hand.",
         );
-      // Reserve space for the complete bounded response and the visible fields
-      // that also appear separately in the log. Never discard an admitted turn.
+      // The response and four displayed fields each fit within the visible limit.
       const logLimit = Math.min(
         this.config.maxLogBytes ?? INFERENCE_LOG_BYTES,
         INFERENCE_LOG_BYTES,
@@ -1228,7 +1242,7 @@ export class InferenceRunner {
       if (
         this.logBytes +
           bodyBytes +
-          5 * INFERENCE_RESPONSE_BYTES +
+          5 * INFERENCE_VISIBLE_RESPONSE_BYTES +
           INFERENCE_FEEDBACK_BYTES +
           8192 >
         logLimit
@@ -1315,7 +1329,7 @@ export class InferenceRunner {
         try {
           value = JSON.parse(raw) as JsonObject;
         } catch {
-          entry.response = publicResponse(raw, key);
+          // The raw text cannot be filtered reliably without parsing it.
           unknown("The provider returned invalid JSON.");
           throw new AssistanceError(
             502,
@@ -1323,8 +1337,6 @@ export class InferenceRunner {
             "The provider returned invalid JSON.",
           );
         }
-        visible = publicResponse(value, key) as JsonObject;
-        compactField(entry, "response", visible);
         if (!isObject(value)) {
           unknown("The provider response must contain a JSON object.");
           throw new AssistanceError(
@@ -1334,9 +1346,16 @@ export class InferenceRunner {
           );
         }
         usage = isObject(value.usage) ? value.usage : null;
-        compactField(entry, "usage", publicResponse(usage, key));
         cost = reportedCost(usage);
         entry.cost_usd = cost;
+        visible = publicResponse(value, key) as JsonObject;
+        compactField(
+          entry,
+          "response",
+          visible,
+          INFERENCE_VISIBLE_RESPONSE_BYTES,
+        );
+        compactField(entry, "usage", publicResponse(usage, key));
       } finally {
         // Every sent answer is settled here, once, also when the code above fails.
         this.remainingUsd -= cost ?? turnEstimate;

@@ -12,9 +12,9 @@ import {
 import { waitFor } from "./fixtures/wait-for.ts";
 import {
   estimateInferenceCost,
-  inferenceAnswerAllowance,
   INFERENCE_FEEDBACK_BYTES,
   INFERENCE_RESPONSE_BYTES,
+  INFERENCE_VISIBLE_RESPONSE_BYTES,
   INFERENCE_MAX_OUTPUT_TOKENS,
   INFERENCE_INITIAL_REQUEST_BYTES,
   INFERENCE_GENERATED_FRAME_BYTES,
@@ -115,12 +115,12 @@ function maximumCorrection() {
     "",
   );
   value.choices[0].message.reasoning_details[0].summary = "R".repeat(
-    INFERENCE_RESPONSE_BYTES - JSON.stringify(value).length,
+    INFERENCE_VISIBLE_RESPONSE_BYTES - JSON.stringify(value).length,
   );
   const encoded = JSON.stringify(value);
   assert.equal(
     new TextEncoder().encode(encoded).byteLength,
-    INFERENCE_RESPONSE_BYTES,
+    INFERENCE_VISIBLE_RESPONSE_BYTES,
   );
   return encoded;
 }
@@ -320,7 +320,7 @@ test("explicit output limits accept the ceiling and reject values above it at st
     });
 });
 
-test("output limits respect the ceiling and a response at the planned size fits", async () => {
+test("output limits respect the ceiling", () => {
   let largest = 0;
   for (const reasoningEffort of [
     "none",
@@ -356,26 +356,148 @@ test("output limits respect the ceiling and a response at the planned size fits"
         largest = Math.max(largest, cap);
       }
   assert.equal(largest, INFERENCE_MAX_OUTPUT_TOKENS);
-  const provider = config({ maxTokens: largest });
-  const envelope = inferenceAnswerAllowance(provider, "definition");
-  assert.equal(envelope, 86016);
-  assert.ok(envelope <= INFERENCE_RESPONSE_BYTES);
+});
+
+test("a ceiling-sized encrypted answer fits through correction and frame suggestions", async () => {
+  const maxTokens = INFERENCE_MAX_OUTPUT_TOKENS;
+  const encrypted = "ciphertext-canary-" + "R".repeat(20 * maxTokens);
+  const answers = [
+    {},
+    { places: [{ description: "A traveler." }], reason: "The traveler acts." },
+    {
+      word: { gloss: "travel", sense: "act of travel" },
+      x1: { gloss: "traveler", sense: "" },
+    },
+    { x1: [{ type: "agent", reason: "The traveler acts." }] },
+  ];
+  let calls = 0;
+  const provider = config({
+    maxTokens,
+    maxLogBytes: 2 * 1024 * 1024,
+    fetch: async (_url, init) => {
+      assert.ok(!String(init?.body).includes("ciphertext-canary"));
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.max_tokens, maxTokens);
+      if (calls === 1) assert.equal(request.messages.length, 4);
+      if (calls === 2) assert.equal(request.messages.length, 2);
+      const {
+        choices: [choice],
+      } = completion(answers[calls++]);
+      const body = JSON.stringify({
+        choices: [
+          {
+            ...choice,
+            message: {
+              ...choice.message,
+              reasoning_details: [
+                { type: "reasoning.encrypted", data: encrypted },
+              ],
+            },
+          },
+        ],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: maxTokens,
+          cost: 0.01,
+        },
+      });
+      assert.ok(Buffer.byteLength(body) > 20 * maxTokens);
+      return new Response(body);
+    },
+  });
+  const request = { ...draft(), operation: "places-glosses" as const };
+  const log = newLog(request.operation, provider, "encrypted-ceiling");
+  await runAssistance(
+    request,
+    provider,
+    [],
+    AbortSignal.timeout(5000),
+    log,
+    () => {},
+  );
+  assert.equal(calls, answers.length);
+  assert.equal(log.output_tokens, answers.length * maxTokens);
+  assert.equal(log.cost_usd, 0.04);
+  assert.ok(!JSON.stringify(log).includes("ciphertext-canary"));
+});
+
+test("the raw response limit cancels an oversized stream before it ends", async () => {
+  const chunk = new Uint8Array(65536);
+  let reads = 0;
+  let canceled = false;
+  const provider = config({
+    fetch: async () =>
+      new Response(
+        new ReadableStream(
+          {
+            pull(controller) {
+              reads++;
+              controller.enqueue(chunk);
+            },
+            cancel() {
+              canceled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+  });
+  await assert.rejects(
+    new InferenceRunner(
+      provider,
+      newLog("definition", provider, "oversized"),
+      AbortSignal.timeout(2000),
+    ).run({ task: "definition", input: "A root." }),
+    { code: "provider_size" },
+  );
+  assert.equal(reads, INFERENCE_RESPONSE_BYTES / chunk.byteLength + 1);
+  assert.equal(canceled, true);
+});
+
+test("an oversized visible response settles its charge without keeping the payload", async () => {
   const answer = {
     ...completion({ text: "A root.", reason: "It fits." }),
-    usage: { completion_tokens: largest },
+    usage: { cost: 0.02 },
+    metadata: "R".repeat(INFERENCE_VISIBLE_RESPONSE_BYTES),
   };
-  answer.choices[0].message.reasoning_details[0].summary = "R".repeat(
-    envelope - Buffer.byteLength(JSON.stringify(answer)),
-  );
   const body = JSON.stringify(answer);
-  assert.equal(Buffer.byteLength(body), envelope);
-  provider.fetch = async () => new Response(body);
-  const log = newLog("definition", provider, "ceiling");
-  await new InferenceRunner(provider, log, AbortSignal.timeout(2000)).run({
-    task: "definition",
-    input: "A root.",
+  assert.ok(Buffer.byteLength(body) < INFERENCE_RESPONSE_BYTES);
+  const charges: unknown[] = [];
+  const provider = config({
+    fetch: async () => new Response(body),
+    onCost: async (cost) => {
+      charges.push(cost);
+    },
   });
-  assert.equal(log.output_tokens, largest);
+  const log = newLog("definition", provider, "oversized-visible");
+  await assert.rejects(
+    new InferenceRunner(provider, log, AbortSignal.timeout(2000)).run({
+      task: "definition",
+      input: "A root.",
+    }),
+    {
+      code: "provider_size",
+      message: "The visible provider response exceeded the byte limit.",
+    },
+  );
+  assert.deepEqual(charges, [0.02]);
+  assert.equal(log.exchanges[0].attempts[0].response, null);
+});
+
+test("a malformed response does not keep unfiltered text in the log", async () => {
+  const provider = config({
+    fetch: async () =>
+      new Response('{"type":"reasoning.encrypted","data":"ciphertext-canary"'),
+  });
+  const log = newLog("definition", provider, "malformed");
+  await assert.rejects(
+    new InferenceRunner(provider, log, AbortSignal.timeout(2000)).run({
+      task: "definition",
+      input: "A root.",
+    }),
+    { code: "provider_error", message: "The provider returned invalid JSON." },
+  );
+  assert.equal(log.exchanges[0].attempts[0].response, null);
 });
 
 test("effort caps and overrides agree across requests, reservations, and unknown charges", async () => {

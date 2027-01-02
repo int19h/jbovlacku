@@ -480,6 +480,8 @@ The largest startup probe reserves about 1.39 USD at the default model and price
 With the example settings, ordinary help with places reserves about 1.74 USD. Two such requests can run together under the default limits.
 Large requests can exceed the 7 USD hourly limit.
 All models use the same output limits for each task and effort. Set `JVC_AI_MAX_TOKENS` to override them.
+Long raw responses from the two tested models used about 17 to 20 bytes per output token, mostly for encrypted reasoning.
+The server reads up to 512 KiB per call and removes encrypted reasoning before it keeps a response or sends a follow-up.
 When the byte-limit probe exceeds the smallest server limit, startup logs `ai_limit_small`.
 
 Each call tells the provider to refuse a price above the configured one.
