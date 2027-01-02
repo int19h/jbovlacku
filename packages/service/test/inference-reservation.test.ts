@@ -320,7 +320,7 @@ test("explicit output limits accept the ceiling and reject values above it at st
     });
 });
 
-test("every output limit respects the ceiling and its response planning envelope", () => {
+test("output limits respect the ceiling and a response at the planned size fits", async () => {
   let largest = 0;
   for (const reasoningEffort of [
     "none",
@@ -330,44 +330,55 @@ test("every output limit respects the ceiling and its response planning envelope
     "high",
     "xhigh",
   ])
-    for (const decisionReports of [false, true])
-      for (const maxTokens of [undefined, 128, 20480, 32768, Infinity])
-        for (const task of [
-          "glosses",
-          "hints",
-          "mappings",
-          "sources",
-          "type",
-          "components",
-          "cmavo-class",
-          "definition",
-          "places",
-        ] as const) {
-          const cap = taskMaxTokens(
-            {
-              model: "openai/gpt-6-luna",
-              reasoningEffort,
-              decisionReports,
-              maxTokens,
-            },
-            task,
-          );
-          assert.ok(
-            cap <= 20480,
-            `${task}/${reasoningEffort}/${decisionReports}/${maxTokens}: ${cap}`,
-          );
-          largest = Math.max(largest, cap);
-        }
+    for (const maxTokens of [undefined, 128, 20480, 32768, Infinity])
+      for (const task of [
+        "glosses",
+        "hints",
+        "mappings",
+        "sources",
+        "type",
+        "components",
+        "cmavo-class",
+        "definition",
+        "places",
+      ] as const) {
+        const cap = taskMaxTokens(
+          {
+            reasoningEffort,
+            maxTokens,
+          },
+          task,
+        );
+        assert.ok(
+          cap <= 20480,
+          `${task}/${reasoningEffort}/${maxTokens}: ${cap}`,
+        );
+        largest = Math.max(largest, cap);
+      }
   assert.equal(largest, INFERENCE_MAX_OUTPUT_TOKENS);
-  const envelope = inferenceAnswerAllowance(
-    config({ maxTokens: largest }),
-    "type",
-  );
-  assert.equal(envelope, 249856);
+  const provider = config({ maxTokens: largest });
+  const envelope = inferenceAnswerAllowance(provider, "definition");
+  assert.equal(envelope, 86016);
   assert.ok(envelope <= INFERENCE_RESPONSE_BYTES);
+  const answer = {
+    ...completion({ text: "A root.", reason: "It fits." }),
+    usage: { completion_tokens: largest },
+  };
+  answer.choices[0].message.reasoning_details[0].summary = "R".repeat(
+    envelope - Buffer.byteLength(JSON.stringify(answer)),
+  );
+  const body = JSON.stringify(answer);
+  assert.equal(Buffer.byteLength(body), envelope);
+  provider.fetch = async () => new Response(body);
+  const log = newLog("definition", provider, "ceiling");
+  await new InferenceRunner(provider, log, AbortSignal.timeout(2000)).run({
+    task: "definition",
+    input: "A root.",
+  });
+  assert.equal(log.output_tokens, largest);
 });
 
-test("effort caps, decision reports, and explicit overrides agree across requests, reservations, and unknown charges", async () => {
+test("effort caps and overrides agree across requests, reservations, and unknown charges", async () => {
   const tasks: TaskCase["task"][] = [
     "glosses",
     "hints",
@@ -380,10 +391,10 @@ test("effort caps, decision reports, and explicit overrides agree across request
     "places",
   ];
   const caps = {
-    low: [1024, 1024, 1024, 1536, 1024, 1024, 1024, 1024, 1024],
-    medium: [1024, 1536, 1792, 3328, 2304, 2304, 2304, 1024, 2048],
-    high: [1536, 2560, 3072, 5632, 3328, 3072, 3072, 2048, 2560],
-    xhigh: [1536, 2048, 5120, 8192, 6656, 5632, 3584, 2560, 5120],
+    low: [1536, 1536, 1536, 1536, 1024, 1536, 1024, 1024, 1536],
+    medium: [2816, 2816, 2816, 5120, 3072, 3328, 3584, 1536, 2816],
+    high: [3840, 3840, 4608, 8704, 5120, 4608, 4608, 3072, 3840],
+    xhigh: [7680, 7680, 7936, 18944, 10496, 9216, 6912, 4864, 7680],
   };
   for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh"])
     for (const reports of [false, true])
@@ -391,14 +402,11 @@ test("effort caps, decision reports, and explicit overrides agree across request
         for (const [index, task] of tasks.entries()) {
           const cap =
             explicit === undefined
-              ? Math.min(
-                  20480,
-                  caps[
-                    effort === "none" || effort === "minimal"
-                      ? "low"
-                      : (effort as keyof typeof caps)
-                  ][index] * (reports ? 2 : 1),
-                )
+              ? caps[
+                  effort === "none" || effort === "minimal"
+                    ? "low"
+                    : (effort as keyof typeof caps)
+                ][index]
               : explicit === "direct-32768"
                 ? 20480
                 : Number(explicit);
@@ -464,7 +472,7 @@ test("effort caps, decision reports, and explicit overrides agree across request
           assert.equal(turns, 3, label);
           for (let i = 0; i < 6; i += 2)
             assert.equal(charges[i + 1], charges[i], label);
-          const correction = 12 * cap + 4096 + INFERENCE_FEEDBACK_BYTES;
+          const correction = 4 * cap + 4096 + INFERENCE_FEEDBACK_BYTES;
           const reservation =
             3 * inferenceTurnCost(provider, firstBytes + correction, cap);
           assert.equal(

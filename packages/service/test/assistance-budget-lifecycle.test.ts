@@ -277,13 +277,14 @@ test("a running settled charge gives no early promise and its terminal charge us
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const gate = deferred();
   let calls = 0;
+  const hold = estimateAssistanceCost(draft(), [], config());
   const provider = config({
     timeoutMs: 5000,
-    inputPrice: 0.97,
+    hourlyBudgetUsd: hold * 1.4,
     networkHourlyBudgetUsd: 1,
     fetch: (async () => {
       if (++calls === 1) {
-        const value = completion(0.95);
+        const value = completion(hold * 0.75);
         value.choices[0].message.tool_calls[0].function.arguments = "{}";
         return Response.json(value);
       }

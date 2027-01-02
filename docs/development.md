@@ -906,7 +906,7 @@ The Node server accepts these variables:
 | `JVC_AI_REASONING_EFFORT`          | Reasoning level. The default is `xhigh`.                                                                                                                            |
 | `JVC_AI_OPERATIONS`                | Comma-separated permitted operations. The default contains all six operations below. An empty value disables every operation.                                        |
 | `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                    |
-| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.            |
+| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces the automatic limit. The permitted range is 128 through 20,480.            |
 | `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time. |
 | `JVC_AI_CONCURRENCY`               | Maximum AI tasks that run at the same time. Embedding requests have the same number of places of their own. The default is four. Node permits one through four.      |
 | `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.125.                                                                                                    |
@@ -965,9 +965,9 @@ The service counts the UTF-8 bytes of the initial request, including its prompt 
 A byte-based tokenizer can use one token per byte. The estimate adds 1,024 tokens for the provider's message and tool formatting.
 
 For each task, let `B` be the initial request bytes, `M` the output limit, and `Pi` and `Po` the input and output prices.
-Let `C` be `12 × M + 4,096` bytes for the echoed answer and `102,400` bytes for the correction message and its feedback.
+Let `C` be `4 × M + 4,096` bytes for the echoed answer and `102,400` bytes for the correction message and its feedback.
 The feedback can contain 32 problems of 512 UTF-16 units each. JSON can use six bytes per unit.
-For tasks that follow a generated frame, let `G` be `12 × places_output_limit + 4,096` bytes. Otherwise, `G` is zero.
+For tasks that follow a generated frame, let `G` be `4 × places_output_limit + 4,096` bytes. Otherwise, `G` is zero.
 The estimate allows for escaped strings, message fields, and generated frame fields. The server removes encrypted reasoning before any echo.
 
 ```text
@@ -980,24 +980,26 @@ Before each call, the service prices the actual request bytes, the formatting al
 If this amount exceeds the job's remaining reservation, the service stops before it sends that call.
 This check covers larger echoes or frames.
 
-Output limits include reasoning tokens. These are the automatic limits for `openai/gpt-6-luna`.
+Output limits include reasoning tokens. Every model uses the same limits for each task and effort.
+Each limit is at least twice the measured maximum for that effort, up to the 20,480-token ceiling.
+The places-chain records group several tasks, so their maximum also sets a floor for the follow-up tasks.
 
 | Task | Low | Medium | High | Xhigh |
 | --- | ---: | ---: | ---: | ---: |
-| `glosses` | 1,024 | 1,024 | 1,536 | 1,536 |
-| `hints` | 1,024 | 1,536 | 2,560 | 2,048 |
-| `mappings` | 1,024 | 1,792 | 3,072 | 5,120 |
-| `sources` | 1,536 | 3,328 | 5,632 | 8,192 |
-| `type` | 1,024 | 2,304 | 3,328 | 6,656 |
-| `components` | 1,024 | 2,304 | 3,072 | 5,632 |
-| `cmavo-class` | 1,024 | 2,304 | 3,072 | 3,584 |
-| `definition` | 1,024 | 1,024 | 2,048 | 2,560 |
-| `places` | 1,024 | 2,048 | 2,560 | 5,120 |
+| `glosses` | 1,536 | 2,816 | 3,840 | 7,680 |
+| `hints` | 1,536 | 2,816 | 3,840 | 7,680 |
+| `mappings` | 1,536 | 2,816 | 4,608 | 7,936 |
+| `sources` | 1,536 | 5,120 | 8,704 | 18,944 |
+| `type` | 1,024 | 3,072 | 5,120 | 10,496 |
+| `components` | 1,536 | 3,328 | 4,608 | 9,216 |
+| `cmavo-class` | 1,024 | 3,584 | 4,608 | 6,912 |
+| `definition` | 1,024 | 1,536 | 3,072 | 4,864 |
+| `places` | 1,536 | 2,816 | 3,840 | 7,680 |
 
-Efforts `none` and `minimal` use the low column. `openai/gpt-6.1-terra` uses the low column at medium and the medium column at high.
-These limits exceed every measured result at those efforts. For another model, measure output before choosing a limit.
-Decision reports double the automatic limits, up to 20,480. An explicit `JVC_AI_MAX_TOKENS` replaces the automatic limits.
-The raw response limit is 262,144 bytes, including encrypted data that the provider returns.
+Efforts `none` and `minimal` use the low column. Decision reports use the same limits.
+Set `JVC_AI_MAX_TOKENS` to override the automatic limits.
+All 48 stored router responses fit within four bytes per output token plus 4,096 bytes. The largest was 4,491 bytes.
+The estimate projects 86,016 bytes at 20,480 tokens. The service measures the raw response against its separate 262,144-byte limit.
 
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
@@ -1013,10 +1015,10 @@ The durable ledger stores keyed SHA-256 hashes of these units. It stores no clie
 A private random key remains stable across restarts.
 
 The initial provider request has a byte limit of 2,097,152. The service allows extra bytes for a generated frame.
-At the default prices, a typical root word with a new frame reserves about 0.24 USD.
+At the default prices, a typical root word with a new frame reserves about 0.23 USD.
 The largest startup probe combines a request at the 262,144-byte body limit and 131,072-byte context limit with a full task chain.
-It reserves about 1.41 USD at the defaults, or 2.03 USD with a 20,480-token override.
-The full provider-request byte limit gives an upper estimate of 3.47 USD for a job at the default settings.
+It reserves about 1.39 USD at the defaults, or 1.60 USD with a 20,480-token override.
+The full provider-request byte limit gives an upper estimate of 3.44 USD for a job at the default settings.
 Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only.
 Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
 If the byte-limit probe exceeds the smallest server allowance, startup logs `ai_limit_small`.

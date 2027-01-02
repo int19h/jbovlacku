@@ -787,8 +787,8 @@ test("9.6.6 and 9.6.6c: one byte-limit request starts, and a second gets Retry-A
     provider,
   );
   assert.ok(
-    largestEstimate > 2 && largestEstimate < 2.1,
-    `Expected largest byte-limit reservation ~2.03 USD, got ${largestEstimate}`,
+    largestEstimate > 1.59 && largestEstimate < 1.61,
+    `Expected largest byte-limit reservation ~1.60 USD, got ${largestEstimate}`,
   );
   assert.ok(maximumAssistanceCost(provider) <= provider.hourlyBudgetUsd);
 

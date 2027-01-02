@@ -310,39 +310,30 @@ export const INFERENCE_FEEDBACK_BYTES = 32 * 512 * 6 + 4096;
 const INFERENCE_INPUT_OVERHEAD_TOKENS = 1024;
 export const INFERENCE_LOG_BYTES = 64 * 1024 * 1024;
 const LUNA = "openai/gpt-6-luna";
-const TERRA = "openai/gpt-6.1-terra";
-// The low through xhigh limits leave room above each measured answer.
+// Include the places-chain maxima for its follow-up tasks because the ledger
+// groups their outputs under one family.
 const taskTokenCaps = {
-  glosses: [1024, 1024, 1536, 1536],
-  hints: [1024, 1536, 2560, 2048],
-  mappings: [1024, 1792, 3072, 5120],
-  sources: [1536, 3328, 5632, 8192],
-  type: [1024, 2304, 3328, 6656],
-  components: [1024, 2304, 3072, 5632],
-  "cmavo-class": [1024, 2304, 3072, 3584],
-  definition: [1024, 1024, 2048, 2560],
-  places: [1024, 2048, 2560, 5120],
+  glosses: [1536, 2816, 3840, 7680],
+  hints: [1536, 2816, 3840, 7680],
+  mappings: [1536, 2816, 4608, 7936],
+  sources: [1536, 5120, 8704, 18944],
+  type: [1024, 3072, 5120, 10496],
+  components: [1536, 3328, 4608, 9216],
+  "cmavo-class": [1024, 3584, 4608, 6912],
+  definition: [1024, 1536, 3072, 4864],
+  places: [1536, 2816, 3840, 7680],
 } satisfies Record<Task, number[]>;
 export function taskMaxTokens(
-  config: Pick<
-    ProviderConfig,
-    "model" | "maxTokens" | "reasoningEffort" | "decisionReports"
-  >,
+  config: Pick<ProviderConfig, "maxTokens" | "reasoningEffort">,
   task: Task,
 ): number {
   if (config.maxTokens !== undefined)
     return Math.min(INFERENCE_MAX_OUTPUT_TOKENS, config.maxTokens);
-  const effort = ["low", "medium", "high", "xhigh"].indexOf(
-    config.reasoningEffort,
+  const level = Math.max(
+    0,
+    ["low", "medium", "high", "xhigh"].indexOf(config.reasoningEffort),
   );
-  const level =
-    config.model === TERRA && (effort === 1 || effort === 2)
-      ? effort - 1
-      : Math.max(0, effort);
-  return Math.min(
-    INFERENCE_MAX_OUTPUT_TOKENS,
-    taskTokenCaps[task][level] * (config.decisionReports ? 2 : 1),
-  );
+  return taskTokenCaps[task][level];
 }
 type ProviderEnv = Partial<
   Record<
@@ -1149,7 +1140,7 @@ export function inferenceAnswerAllowance(
   config: ProviderConfig,
   task: Task,
 ): number {
-  return 12 * taskMaxTokens(config, task) + 4096;
+  return 4 * taskMaxTokens(config, task) + 4096;
 }
 /** Byte-based upper estimate for a byte-tokenized provider. */
 export function inferenceTurnCost(

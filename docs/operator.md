@@ -476,8 +476,10 @@ For example, use `openai/gpt-6.1-terra`, `openai`, `medium`, 1.25, and 5.
 
 The reservation covers three turns per task. Each turn counts the request bytes, 1,024 formatting tokens, and the output limit.
 It also counts one correction per turn on average and includes any new frame in later turns. See the [reservation formula](development.md#optional-ai-assistance).
-The largest startup probe reserves about 1.41 USD at the default model and prices.
-With the example settings above, ordinary help with places still starts under the default limits. Large requests can exceed the 7 USD hourly limit.
+The largest startup probe reserves about 1.39 USD at the default model and prices.
+With the example settings, ordinary help with places reserves about 1.74 USD. Two such requests can run together under the default limits.
+Large requests can exceed the 7 USD hourly limit.
+All models use the same output limits for each task and effort. Set `JVC_AI_MAX_TOKENS` to override them.
 When the byte-limit probe exceeds the smallest server limit, startup logs `ai_limit_small`.
 
 Each call tells the provider to refuse a price above the configured one.
